@@ -62,7 +62,8 @@ git diff --check
 - `npm run smoke:codex`：真实 App Server 以 Desk Buddy `0.5.0` 初始化并只读 3 条最近线程成功。
 - v0.5.0 工厂镜像：16,711,680 bytes，SHA-256 `82e83236c49c14c7a479ff2fe7d083448d36b816b1a9b2edfa939165b82aea4b`。
 - v0.3.0 恢复基线：16,711,680 bytes，SHA-256 `2b278bd62f38543dd7b10ad4dd82e84fea27fd68c944571e41221c32a64eae57`。
-- `npm run test:live-tab5`：未通过，明确报告“真机固件必须为 0.5.0”；因此 v0.5 真机与 24 小时证据仍未完成。
+- v0.5.0 Bridge 已安装为当前 macOS 用户 LaunchAgent；真实设备 `tab5-e20af6e8`（Tab5 K145、固件 0.3.0、协议 v5）升级 Bridge 后仍保持原配对，并同时通过 USB/BLE 连接，证明旧固件兼容路径在真机成立。
+- `npm run test:live-tab5`：未通过，明确报告“真机固件必须为 0.5.0”；实际固件写入因尚未取得明确硬件烧录授权而未发生，因此 v0.5 真机与 24 小时证据仍未完成。
 
 ## v0.5 真机剩余清单
 
