@@ -37,6 +37,7 @@ const CARE_STATUSES = new Set([
 const ASSISTANT_EVENT_PRIORITIES = Object.freeze({
   "reminder.due": 600,
   "focus.completed": 500,
+  "focus.rest-completed": 500,
   "calendar.upcoming": 400,
   "codex.needs-input": 300,
   "codex.blocked": 300,
@@ -187,6 +188,9 @@ function normalizeAssistantState(value = {}) {
     ? value.focus
     : {};
   const focusStatus = ASSISTANT_FOCUS_STATUSES.has(focus.status) ? focus.status : "idle";
+  const focusStatistics = focus.statistics && typeof focus.statistics === "object" && !Array.isArray(focus.statistics)
+    ? focus.statistics
+    : {};
   const reminders = value.reminders && typeof value.reminders === "object" && !Array.isArray(value.reminders)
     ? value.reminders
     : {};
@@ -240,6 +244,12 @@ function normalizeAssistantState(value = {}) {
     focus: {
       status: focusStatus,
       presetId: boundedAssistantText(focus.presetId, 64) || null,
+      focusMinutes: Number.isInteger(focus.focusMinutes) && focus.focusMinutes >= 5 && focus.focusMinutes <= 180
+        ? focus.focusMinutes
+        : null,
+      restMinutes: Number.isInteger(focus.restMinutes) && focus.restMinutes >= 1 && focus.restMinutes <= 60
+        ? focus.restMinutes
+        : null,
       startedAt: assistantTimestamp(focus.startedAt),
       endsAt: assistantTimestamp(focus.endsAt),
       remainingMs: Number.isSafeInteger(focus.remainingMs) && focus.remainingMs >= 0
@@ -250,6 +260,11 @@ function normalizeAssistantState(value = {}) {
         : null,
       completedRounds: safeInteger(focus.completedRounds),
       reason: boundedAssistantText(focus.reason, 120) || null,
+      updatedAt: assistantTimestamp(focus.updatedAt),
+      statistics: {
+        minutes30Days: Math.min(2_000_000, safeInteger(focusStatistics.minutes30Days)),
+        rounds30Days: Math.min(10_000, safeInteger(focusStatistics.rounds30Days)),
+      },
     },
     reminders: {
       pendingCount: Math.min(200, safeInteger(reminders.pendingCount)),

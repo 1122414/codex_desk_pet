@@ -36,6 +36,7 @@ export class DeviceHub extends EventEmitter {
     voiceAgent = null,
     petAgent = null,
     visionAgent = null,
+    focusService = null,
   } = {}) {
     super();
     if (!store || !bridge || !catalog || !settings || !credentials) {
@@ -52,6 +53,7 @@ export class DeviceHub extends EventEmitter {
     this.voiceAgent = voiceAgent;
     this.petAgent = petAgent;
     this.visionAgent = visionAgent;
+    this.focusService = focusService;
     this.onStoreChange = (snapshot) => this.#broadcastSnapshot(snapshot);
   }
 
@@ -453,7 +455,8 @@ export class DeviceHub extends EventEmitter {
   }
 
   async #handleCommand(payload, session) {
-    if (!this.#globalCommands.accept(payload.commandId)) return { duplicate: true };
+    const focusCommand = payload.command.startsWith("focus.");
+    if (!focusCommand && !this.#globalCommands.accept(payload.commandId)) return { duplicate: true };
     switch (payload.command) {
       case "pet.select":
         await this.catalog.refresh();
@@ -496,6 +499,17 @@ export class DeviceHub extends EventEmitter {
         return payload.cancel === true
           ? this.voiceAgent.cancel(session.deviceId)
           : this.voiceAgent.stop(session.deviceId);
+      case "focus.start":
+      case "focus.pause":
+      case "focus.resume":
+      case "focus.stop":
+      case "focus.skip":
+        if (!this.focusService?.available) throw new Error("专注服务不可用");
+        return this.focusService.execute(
+          payload.command.slice("focus.".length),
+          payload.command === "focus.start" ? { presetId: payload.presetId } : {},
+          { commandId: payload.commandId },
+        );
       case "state.preview":
         this.store.setPreviewAnimation(payload.animation ?? null);
         return { animation: payload.animation ?? null };

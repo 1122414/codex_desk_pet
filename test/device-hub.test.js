@@ -53,6 +53,14 @@ test("USB pairing provisions a secret and authenticated device commands update t
   const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));
   const pairingCodes = new PairingCodeManager({ randomCode: () => 123456 });
   const bridge = { decideApproval: async () => null };
+  const focusCommands = [];
+  const focusService = {
+    available: true,
+    execute: async (action, args, options) => {
+      focusCommands.push({ action, args, options });
+      return { ok: true };
+    },
+  };
   const hub = new DeviceHub({
     store,
     bridge,
@@ -60,6 +68,7 @@ test("USB pairing provisions a secret and authenticated device commands update t
     settings: new SettingsRepository(path.join(root, "settings.json")),
     credentials,
     pairingCodes,
+    focusService,
   });
   await hub.start();
   t.after(() => hub.close());
@@ -111,7 +120,15 @@ test("USB pairing provisions a secret and authenticated device commands update t
     wifiRssi: -61,
     temperatureC: 42.75,
   }, randomUUID());
+  const focusCommandId = randomUUID();
+  device.sendCommand("focus.start", { presetId: "standard" }, focusCommandId);
   await waitFor(() => store.snapshot().telemetry.batteryPercent === 63);
+  await waitFor(() => focusCommands.length === 1);
+  assert.deepEqual(focusCommands[0], {
+    action: "start",
+    args: { presetId: "standard" },
+    options: { commandId: focusCommandId },
+  });
   assert.equal(store.snapshot().telemetry.transport, "usb");
   assert.equal(store.snapshot().telemetry.temperatureC, 42.8);
   assert.equal(hub.listDevices()[0].primaryTransport, "usb");

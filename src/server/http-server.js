@@ -113,6 +113,7 @@ export class DeskHttpServer {
     voiceAgent = null,
     observationScheduler = null,
     careMemory = null,
+    focusService = null,
     publicDirectory = path.join(PROJECT_ROOT, "public"),
   }) {
     this.store = store;
@@ -127,6 +128,7 @@ export class DeskHttpServer {
     this.voiceAgent = voiceAgent;
     this.observationScheduler = observationScheduler;
     this.careMemory = careMemory;
+    this.focusService = focusService;
     this.publicDirectory = path.resolve(publicDirectory);
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((error) => {
@@ -217,6 +219,11 @@ export class DeskHttpServer {
     }
     if (req.method === "GET" && route === "/api/assistant/settings") {
       json(res, 200, { assistant: (await this.settings.load()).assistant });
+      return;
+    }
+    if (req.method === "GET" && route === "/api/focus") {
+      if (!this.focusService?.available) throw new HttpError(503, "专注服务不可用");
+      json(res, 200, { focus: await this.focusService.refresh() });
       return;
     }
     if (req.method === "GET" && route === "/api/care/events") {
@@ -364,6 +371,28 @@ export class DeskHttpServer {
       this.#requireMutationAccess(req);
       const body = await readJson(req);
       requireCommandId(body);
+      const focusAction = route.match(/^\/api\/focus\/(start|pause|resume|stop|skip)$/)?.[1];
+      if (focusAction) {
+        if (!this.focusService?.available) throw new HttpError(503, "专注服务不可用");
+        try {
+          const result = await this.focusService.execute(
+            focusAction,
+            focusAction === "start" ? { presetId: body.presetId } : {},
+            { commandId: body.commandId },
+          );
+          json(res, 200, result);
+        } catch (error) {
+          throw new HttpError(
+            error?.code === "FOCUS_STATE_CONFLICT"
+              ? 409
+              : error instanceof TypeError || error instanceof RangeError
+                ? 400
+                : 503,
+            error.message,
+          );
+        }
+        return;
+      }
       if (!this.#deduplicator.accept(body.commandId)) {
         json(res, 202, { ok: true, duplicate: true });
         return;

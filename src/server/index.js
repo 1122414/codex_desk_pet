@@ -10,6 +10,8 @@ import { DeskStore } from "./desk-store.js";
 import { DeskHttpServer } from "./http-server.js";
 import { HookApprovalBroker } from "./hook-approval-broker.js";
 import { HookTokenRepository } from "./hook-token-repository.js";
+import { FocusRepository } from "./focus-repository.js";
+import { FocusService } from "./focus-service.js";
 import { PetCatalog } from "./pet-catalog.js";
 import { PetAgent } from "./pet-agent.js";
 import { SettingsRepository } from "./settings-repository.js";
@@ -51,6 +53,19 @@ const store = new DeskStore({
     deskAssistant: false,
   },
 });
+const focusService = new FocusService({
+  repository: new FocusRepository(),
+  settings,
+  store,
+});
+focusService.on("diagnostic", (message) => {
+  if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[focus] ${message}`);
+});
+try {
+  await focusService.start();
+} catch (error) {
+  console.warn(`Focus service is unavailable: ${error.message}`);
+}
 const careMemory = new CareMemoryRepository();
 const refreshCareMemory = (memory) => store.setCareMemory(memory);
 careMemory.on("diagnostic", ({ message }) => console.warn(`[care-memory] ${message}`));
@@ -115,6 +130,7 @@ const deviceHub = new DeviceHub({
   voiceAgent,
   petAgent,
   visionAgent,
+  focusService,
 });
 const observationScheduler = new ObservationScheduler({
   store,
@@ -261,6 +277,7 @@ const server = new DeskHttpServer({
   voiceAgent,
   observationScheduler,
   careMemory,
+  focusService,
 });
 server.onError = (error) => console.error(error);
 const address = await server.listen({ port: Number(process.env.PORT ?? 4317) });
@@ -285,6 +302,7 @@ async function shutdown() {
   await usbManager.close();
   observationScheduler.stop();
   careActionService.close();
+  focusService.close();
   deviceHub.off("deviceConnected", handleDeviceConnected);
   deviceHub.off("deviceDisconnected", handleDeviceDisconnected);
   deviceHub.off("cameraCaptureResult", handleCameraCaptureResult);

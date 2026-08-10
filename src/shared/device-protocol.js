@@ -57,6 +57,11 @@ export const DEVICE_COMMANDS = Object.freeze([
   "camera.capture",
   "device.brightness.set",
   "device.volume.set",
+  "focus.start",
+  "focus.pause",
+  "focus.resume",
+  "focus.stop",
+  "focus.skip",
   "state.preview",
   "wifi.provision",
 ]);
@@ -358,6 +363,9 @@ function validatePayload(type, payload) {
       (!Number.isInteger(payload.value) || payload.value < 0 || payload.value > 100)
     ) {
       throw new ProtocolError("device care value is invalid");
+    }
+    if (payload.command === "focus.start") {
+      requireString(payload.presetId, "focus presetId", /^[a-z0-9][a-z0-9-]{0,63}$/);
     }
     if (payload.command === "state.preview" && (
       payload.animation !== null &&

@@ -7,6 +7,8 @@ import { CodexBridge } from "../src/server/codex-bridge.js";
 import { DeskStore } from "../src/server/desk-store.js";
 import { DeskHttpServer } from "../src/server/http-server.js";
 import { HookApprovalBroker } from "../src/server/hook-approval-broker.js";
+import { FocusRepository } from "../src/server/focus-repository.js";
+import { FocusService } from "../src/server/focus-service.js";
 import { PetCatalog } from "../src/server/pet-catalog.js";
 import { SettingsRepository } from "../src/server/settings-repository.js";
 
@@ -48,6 +50,13 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   await catalog.refresh();
   const settings = new SettingsRepository(path.join(root, "settings.json"));
   const store = new DeskStore();
+  const focusService = new FocusService({
+    repository: new FocusRepository(path.join(root, "focus.json")),
+    settings,
+    store,
+  });
+  await focusService.start();
+  t.after(() => focusService.close());
   const hookApprovalBroker = new HookApprovalBroker({ store });
   const bridge = new CodexBridge({ store, mode: "mock", hookApprovalBroker });
   await bridge.start();
@@ -123,6 +132,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     voiceAgent,
     observationScheduler,
     careMemory,
+    focusService,
   });
   const address = await server.listen({ port: 0 });
   t.after(async () => server.close());
@@ -184,6 +194,9 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   const initialAssistantSettings = (await assistantSettingsResponse.json()).assistant;
   assert.equal(initialAssistantSettings.calendarEnabled, false);
   assert.equal(initialAssistantSettings.focusPresets.length, 2);
+  const initialFocusResponse = await fetch(`${base}/api/focus`);
+  assert.equal(initialFocusResponse.status, 200);
+  assert.equal((await initialFocusResponse.json()).focus.status, "idle");
   const careEventsResponse = await fetch(`${base}/api/care/events?limit=1`);
   assert.deepEqual(await careEventsResponse.json(), {
     events: [{
@@ -300,6 +313,51 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   });
   assert.equal(selected.status, 200);
   assert.equal((await selected.json()).selectedId, "codex-core");
+
+  const focusHeaders = {
+    "Content-Type": "application/json",
+    Cookie: cookie,
+    "X-Codex-Desk-CSRF": csrfToken,
+    Origin: base,
+  };
+  const missingFocusPreset = await fetch(`${base}/api/focus/start`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({ commandId: "focus-http-invalid-0001", presetId: "missing" }),
+  });
+  assert.equal(missingFocusPreset.status, 400);
+  const retriedMissingFocusPreset = await fetch(`${base}/api/focus/start`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({ commandId: "focus-http-invalid-0001", presetId: "missing" }),
+  });
+  assert.equal(retriedMissingFocusPreset.status, 400);
+  const startedFocus = await fetch(`${base}/api/focus/start`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({ commandId: "focus-http-start-0001", presetId: "standard" }),
+  });
+  assert.equal(startedFocus.status, 200);
+  assert.equal((await startedFocus.json()).focus.status, "focusing");
+  const conflictingFocus = await fetch(`${base}/api/focus/start`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({ commandId: "focus-http-start-0002", presetId: "standard" }),
+  });
+  assert.equal(conflictingFocus.status, 409);
+  for (const [action, commandId, expectedStatus] of [
+    ["pause", "focus-http-pause-0001", "paused"],
+    ["resume", "focus-http-resume-0001", "focusing"],
+    ["stop", "focus-http-stop-0001", "idle"],
+  ]) {
+    const response = await fetch(`${base}/api/focus/${action}`, {
+      method: "POST",
+      headers: focusHeaders,
+      body: JSON.stringify({ commandId }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).focus.status, expectedStatus);
+  }
 
   const invalidAssistantSettings = await fetch(`${base}/api/assistant/settings`, {
     method: "POST",

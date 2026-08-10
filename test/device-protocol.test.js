@@ -185,8 +185,34 @@ test("protocol rejects malformed command payloads before they reach the Bridge",
       value: 25,
     },
   }));
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 13,
+    type: "command",
+    payload: {
+      command: "focus.start",
+      commandId: "command-focus-start-0001",
+      presetId: "standard",
+    },
+  }));
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 14,
+    type: "command",
+    payload: {
+      command: "focus.pause",
+      commandId: "command-focus-pause-0001",
+    },
+  }));
   assert.throws(() => createEnvelope({
-    sequence: 12,
+    sequence: 15,
+    type: "command",
+    payload: {
+      command: "focus.start",
+      commandId: "command-focus-invalid-0001",
+      presetId: "Bad Preset",
+    },
+  }), /focus presetId/);
+  assert.throws(() => createEnvelope({
+    sequence: 16,
     type: "command",
     payload: {
       command: "device.volume.set",
