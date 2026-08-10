@@ -116,6 +116,7 @@ export class DeskHttpServer {
     focusService = null,
     reminderScheduler = null,
     dailySummaryService = null,
+    sceneService = null,
     publicDirectory = path.join(PROJECT_ROOT, "public"),
   }) {
     this.store = store;
@@ -133,6 +134,7 @@ export class DeskHttpServer {
     this.focusService = focusService;
     this.reminderScheduler = reminderScheduler;
     this.dailySummaryService = dailySummaryService;
+    this.sceneService = sceneService;
     this.publicDirectory = path.resolve(publicDirectory);
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((error) => {
@@ -247,6 +249,14 @@ export class DeskHttpServer {
       } catch (error) {
         throw new HttpError(error instanceof TypeError || error instanceof RangeError ? 400 : 503, error.message);
       }
+      return;
+    }
+    if (req.method === "GET" && route === "/api/scenes") {
+      if (!this.sceneService?.available) throw new HttpError(503, "桌面场景服务不可用");
+      json(res, 200, {
+        scenes: await this.sceneService.list(),
+        executions: this.sceneService.recentExecutions(),
+      });
       return;
     }
     if (req.method === "GET" && route === "/api/care/events") {
@@ -437,6 +447,30 @@ export class DeskHttpServer {
         } catch (error) {
           throw new HttpError(
             error?.code === "REMINDER_STATE_CONFLICT"
+              ? 409
+              : error instanceof TypeError || error instanceof RangeError
+                ? 400
+                : 503,
+            error.message,
+          );
+        }
+        return;
+      }
+      const sceneMatch = route.match(/^\/api\/scenes\/([a-z0-9][a-z0-9-]{0,63})\/run$/);
+      if (sceneMatch) {
+        if (!this.sceneService?.available) throw new HttpError(503, "桌面场景服务不可用");
+        if (Object.keys(body).some((key) => !["commandId", "deviceId"].includes(key))) {
+          throw new HttpError(400, "场景执行参数无效");
+        }
+        try {
+          const result = await this.sceneService.run(sceneMatch[1], {
+            commandId: body.commandId,
+            deviceId: body.deviceId ?? null,
+          });
+          json(res, 200, result);
+        } catch (error) {
+          throw new HttpError(
+            error?.code === "SCENE_STATE_CONFLICT"
               ? 409
               : error instanceof TypeError || error instanceof RangeError
                 ? 400

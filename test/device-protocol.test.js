@@ -258,8 +258,27 @@ test("protocol rejects malformed command payloads before they reach the Bridge",
       eventId: "reminder:due:1:0",
     },
   }));
-  assert.throws(() => createEnvelope({
+  assert.doesNotThrow(() => createEnvelope({
     sequence: 21,
+    type: "command",
+    payload: {
+      command: "scene.run",
+      commandId: "command-scene-run-0001",
+      sceneId: "start-work",
+    },
+  }));
+  assert.throws(() => createEnvelope({
+    sequence: 22,
+    type: "command",
+    payload: {
+      command: "scene.run",
+      commandId: "command-scene-run-0002",
+      sceneId: "start-work",
+      shell: "whoami",
+    },
+  }), /scene command fields/);
+  assert.throws(() => createEnvelope({
+    sequence: 23,
     type: "command",
     payload: {
       command: "device.volume.set",

@@ -66,6 +66,7 @@ export const DEVICE_COMMANDS = Object.freeze([
   "reminder.complete",
   "reminder.snooze",
   "reminder.dismiss",
+  "scene.run",
   "assistant.voice.start",
   "assistant.voice.stop",
   "event.dismiss",
@@ -392,6 +393,12 @@ function validatePayload(type, payload) {
     }
     if (payload.command === "reminder.snooze" && !["10m", "1h", "tomorrow"].includes(payload.option)) {
       throw new ProtocolError("reminder snooze option is invalid");
+    }
+    if (payload.command === "scene.run") {
+      requireString(payload.sceneId, "sceneId", /^[a-z0-9][a-z0-9-]{0,63}$/);
+      if (Object.keys(payload).some((key) => !["command", "commandId", "sceneId"].includes(key))) {
+        throw new ProtocolError("scene command fields are invalid");
+      }
     }
     if (
       payload.command === "assistant.voice.stop" &&

@@ -39,6 +39,7 @@ const ASSISTANT_EVENT_PRIORITIES = Object.freeze({
   "focus.completed": 500,
   "focus.rest-completed": 500,
   "calendar.upcoming": 400,
+  "scene.failed": 350,
   "codex.needs-input": 300,
   "codex.blocked": 300,
   "codex.completed": 200,

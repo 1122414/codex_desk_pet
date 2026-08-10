@@ -15,6 +15,8 @@ import { FocusRepository } from "./focus-repository.js";
 import { FocusService } from "./focus-service.js";
 import { ReminderRepository } from "./reminder-repository.js";
 import { ReminderScheduler } from "./reminder-scheduler.js";
+import { SceneExecutionRepository } from "./scene-execution-repository.js";
+import { SceneService } from "./scene-service.js";
 import { DailySummaryService } from "./daily-summary-service.js";
 import { MacosCalendarReader } from "./macos-calendar-reader.js";
 import { PetCatalog } from "./pet-catalog.js";
@@ -166,7 +168,30 @@ const voiceAgent = new VoiceAgent({
   reminderScheduler,
 });
 const visionAgent = new VisionAgent({ store, careAgent, settings });
-const deviceHub = new DeviceHub({
+const macosCareActions = new MacosCareActions({ settings });
+let deviceHub = null;
+const sceneService = new SceneService({
+  repository: new SceneExecutionRepository(),
+  settings,
+  macosActions: macosCareActions,
+  deviceActions: {
+    setBrightness: (deviceId, value) => deviceHub.setDeviceBrightness(deviceId, value),
+    setVolume: (deviceId, value) => deviceHub.setDeviceVolume(deviceId, value),
+  },
+  focusService,
+  store,
+});
+sceneService.on("completed", (execution) => {
+  if (process.env.CODEX_DESK_DEBUG === "1") {
+    console.log(`[scene] ${execution.sceneId} ${execution.status}`);
+  }
+});
+try {
+  await sceneService.start();
+} catch (error) {
+  console.warn(`Scene service is unavailable: ${error.message}`);
+}
+deviceHub = new DeviceHub({
   store,
   bridge,
   catalog,
@@ -177,6 +202,7 @@ const deviceHub = new DeviceHub({
   visionAgent,
   focusService,
   reminderScheduler,
+  sceneService,
 });
 const observationScheduler = new ObservationScheduler({
   store,
@@ -184,7 +210,6 @@ const observationScheduler = new ObservationScheduler({
   selectDevice: () => deviceHub.primaryCameraDeviceId(),
   capture: (deviceId, options) => deviceHub.requestCameraCapture(deviceId, options),
 });
-const macosCareActions = new MacosCareActions({ settings });
 const careActionService = new CareActionService({
   settings,
   deviceActions: {
@@ -326,6 +351,7 @@ const server = new DeskHttpServer({
   focusService,
   reminderScheduler,
   dailySummaryService,
+  sceneService,
 });
 server.onError = (error) => console.error(error);
 const address = await server.listen({ port: Number(process.env.PORT ?? 4317) });
@@ -350,6 +376,7 @@ async function shutdown() {
   await usbManager.close();
   observationScheduler.stop();
   careActionService.close();
+  sceneService.close();
   dailySummaryService.close();
   focusService.close();
   reminderScheduler.close();

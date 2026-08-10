@@ -38,6 +38,7 @@ export class DeviceHub extends EventEmitter {
     visionAgent = null,
     focusService = null,
     reminderScheduler = null,
+    sceneService = null,
   } = {}) {
     super();
     if (!store || !bridge || !catalog || !settings || !credentials) {
@@ -56,6 +57,7 @@ export class DeviceHub extends EventEmitter {
     this.visionAgent = visionAgent;
     this.focusService = focusService;
     this.reminderScheduler = reminderScheduler;
+    this.sceneService = sceneService;
     this.onStoreChange = (snapshot) => this.#broadcastSnapshot(snapshot);
   }
 
@@ -458,7 +460,8 @@ export class DeviceHub extends EventEmitter {
 
   async #handleCommand(payload, session) {
     const persistentAssistantCommand = payload.command.startsWith("focus.") ||
-      payload.command.startsWith("reminder.");
+      payload.command.startsWith("reminder.") ||
+      payload.command === "scene.run";
     if (!persistentAssistantCommand && !this.#globalCommands.accept(payload.commandId)) {
       return { duplicate: true };
     }
@@ -537,6 +540,12 @@ export class DeviceHub extends EventEmitter {
               : { reminderId: payload.reminderId },
           { commandId: payload.commandId },
         );
+      case "scene.run":
+        if (!this.sceneService?.available) throw new Error("桌面场景服务不可用");
+        return this.sceneService.run(payload.sceneId, {
+          commandId: payload.commandId,
+          deviceId: session.deviceId,
+        });
       case "event.dismiss":
         return { dismissed: this.store.dismissAssistantEvent(payload.eventId) };
       case "state.preview":

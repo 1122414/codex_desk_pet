@@ -69,6 +69,14 @@ test("USB pairing provisions a secret and authenticated device commands update t
       return { ok: true };
     },
   };
+  const sceneCommands = [];
+  const sceneService = {
+    available: true,
+    run: async (sceneId, options) => {
+      sceneCommands.push({ sceneId, options });
+      return { ok: true };
+    },
+  };
   const hub = new DeviceHub({
     store,
     bridge,
@@ -78,6 +86,7 @@ test("USB pairing provisions a secret and authenticated device commands update t
     pairingCodes,
     focusService,
     reminderScheduler,
+    sceneService,
   });
   await hub.start();
   t.after(() => hub.close());
@@ -137,9 +146,12 @@ test("USB pairing provisions a secret and authenticated device commands update t
     text: "拿快递",
     dueAt: reminderDueAt,
   }, reminderCommandId);
+  const sceneCommandId = randomUUID();
+  device.sendCommand("scene.run", { sceneId: "start-work" }, sceneCommandId);
   await waitFor(() => store.snapshot().telemetry.batteryPercent === 63);
   await waitFor(() => focusCommands.length === 1);
   await waitFor(() => reminderCommands.length === 1);
+  await waitFor(() => sceneCommands.length === 1);
   assert.deepEqual(focusCommands[0], {
     action: "start",
     args: { presetId: "standard" },
@@ -149,6 +161,10 @@ test("USB pairing provisions a secret and authenticated device commands update t
     action: "create",
     args: { text: "拿快递", dueAt: reminderDueAt },
     options: { commandId: reminderCommandId },
+  });
+  assert.deepEqual(sceneCommands[0], {
+    sceneId: "start-work",
+    options: { commandId: sceneCommandId, deviceId: "core-s3-1" },
   });
   assert.equal(store.snapshot().telemetry.transport, "usb");
   assert.equal(store.snapshot().telemetry.temperatureC, 42.8);

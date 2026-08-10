@@ -12,6 +12,8 @@ import { FocusRepository } from "../src/server/focus-repository.js";
 import { FocusService } from "../src/server/focus-service.js";
 import { ReminderRepository } from "../src/server/reminder-repository.js";
 import { ReminderScheduler } from "../src/server/reminder-scheduler.js";
+import { SceneExecutionRepository } from "../src/server/scene-execution-repository.js";
+import { SceneService } from "../src/server/scene-service.js";
 import { PetCatalog } from "../src/server/pet-catalog.js";
 import { SettingsRepository } from "../src/server/settings-repository.js";
 
@@ -91,6 +93,27 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   });
   await dailySummaryService.start();
   t.after(() => dailySummaryService.close());
+  let sceneActionRuns = 0;
+  const sceneService = new SceneService({
+    repository: new SceneExecutionRepository(path.join(root, "scene-executions.json")),
+    settings,
+    store,
+    focusService,
+    macosActions: {
+      openApp: async () => ({ message: "已打开应用" }),
+      openMediaPreset: async () => ({ message: "已打开媒体" }),
+      setVolume: async () => {
+        sceneActionRuns += 1;
+        return { message: "Mac 音量已调整" };
+      },
+    },
+    deviceActions: {
+      setBrightness: async () => ({ message: "Tab5 亮度已调整" }),
+      setVolume: async () => ({ message: "Tab5 音量已调整" }),
+    },
+  });
+  await sceneService.start();
+  t.after(() => sceneService.close());
   const hookApprovalBroker = new HookApprovalBroker({ store });
   const bridge = new CodexBridge({ store, mode: "mock", hookApprovalBroker });
   await bridge.start();
@@ -169,6 +192,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     focusService,
     reminderScheduler,
     dailySummaryService,
+    sceneService,
   });
   const address = await server.listen({ port: 0 });
   t.after(async () => server.close());
@@ -496,6 +520,12 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
       assistant: {
         calendarEnabled: true,
         eventSpeechEnabled: false,
+        scenes: [{
+          id: "quiet",
+          label: "安静模式",
+          icon: "volume",
+          actions: [{ type: "set_macos_volume", value: 25 }],
+        }],
       },
     }),
   });
@@ -509,6 +539,35 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   const calendarBody = (await calendarResponse.json()).calendar;
   assert.equal(calendarBody.nextEvent.title, "HTTP 日程");
   assert.equal(calendarBody.allDayCount, 1);
+  const sceneList = await (await fetch(`${base}/api/scenes`)).json();
+  assert.equal(sceneList.scenes[0].id, "quiet");
+  assert.equal(sceneList.scenes[0].ready, true);
+  const sceneHeaders = {
+    "Content-Type": "application/json",
+    Cookie: cookie,
+    "X-Codex-Desk-CSRF": csrfToken,
+    Origin: base,
+  };
+  const sceneRun = await fetch(`${base}/api/scenes/quiet/run`, {
+    method: "POST",
+    headers: sceneHeaders,
+    body: JSON.stringify({ commandId: "scene-http-run-0001" }),
+  });
+  assert.equal(sceneRun.status, 200);
+  assert.equal((await sceneRun.json()).execution.status, "succeeded");
+  const duplicateSceneRun = await fetch(`${base}/api/scenes/quiet/run`, {
+    method: "POST",
+    headers: sceneHeaders,
+    body: JSON.stringify({ commandId: "scene-http-run-0001" }),
+  });
+  assert.equal((await duplicateSceneRun.json()).duplicate, true);
+  assert.equal(sceneActionRuns, 1);
+  const unsafeSceneRun = await fetch(`${base}/api/scenes/quiet/run`, {
+    method: "POST",
+    headers: sceneHeaders,
+    body: JSON.stringify({ commandId: "scene-http-run-0002", shell: "whoami" }),
+  });
+  assert.equal(unsafeSceneRun.status, 400);
 
   const invalidCareSettings = await fetch(`${base}/api/care/settings`, {
     method: "POST",
