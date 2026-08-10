@@ -150,6 +150,90 @@ struct Clock {
   std::int16_t utc_offset_minutes = 0;
 };
 
+struct FocusPreset {
+  std::string id;
+  std::string label;
+  std::uint16_t focus_minutes = 25;
+  std::uint8_t rest_minutes = 5;
+};
+
+struct FocusState {
+  std::string status = "idle";
+  std::string preset_id;
+  std::uint16_t focus_minutes = 0;
+  std::uint8_t rest_minutes = 0;
+  std::uint64_t started_at = 0;
+  std::uint64_t ends_at = 0;
+  std::uint64_t remaining_ms = 0;
+  std::string paused_phase;
+  std::uint32_t completed_rounds = 0;
+  std::uint32_t minutes_today = 0;
+  std::uint16_t rounds_today = 0;
+
+  bool active() const {
+    return status == "focusing" || status == "resting" || status == "paused";
+  }
+};
+
+struct ReminderSummary {
+  bool present = false;
+  std::string id;
+  std::string text;
+  std::uint64_t due_at = 0;
+};
+
+struct CalendarEventSummary {
+  bool present = false;
+  std::string id;
+  std::string title;
+  std::uint64_t starts_at = 0;
+  std::uint64_t ends_at = 0;
+};
+
+struct CalendarSummary {
+  bool enabled = false;
+  std::string status = "disabled";
+  CalendarEventSummary next_event;
+  std::uint8_t all_day_count = 0;
+  std::string error;
+};
+
+struct SceneSummary {
+  std::string id;
+  std::string label;
+  std::string icon;
+};
+
+struct AssistantEvent {
+  bool present = false;
+  std::string id;
+  std::string type;
+  std::string subject_id;
+  std::string title;
+  std::string detail;
+  std::uint64_t occurred_at = 0;
+  std::vector<std::string> actions;
+};
+
+struct AssistantState {
+  bool event_speech_enabled = true;
+  bool voice_reminder_enabled = true;
+  std::vector<FocusPreset> focus_presets;
+  std::vector<SceneSummary> scenes;
+  FocusState focus;
+  std::uint16_t pending_reminder_count = 0;
+  ReminderSummary next_reminder;
+  CalendarSummary calendar;
+  AssistantEvent event;
+};
+
+struct RuntimeCapabilities {
+  bool voice = false;
+  bool vision = false;
+  bool sound = false;
+  bool desk_assistant = false;
+};
+
 struct Snapshot {
   std::uint64_t revision = 0;
   bool bridge_connected = false;
@@ -167,6 +251,8 @@ struct Snapshot {
   Clock clock;
   Approval approval;
   Companion companion;
+  AssistantState assistant;
+  RuntimeCapabilities capabilities;
   Telemetry telemetry;
 };
 

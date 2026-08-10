@@ -64,11 +64,19 @@ class DeviceProtocolClient {
   bool sendApprovalDecision(const String& request_id, bool accept);
   bool sendCompanionDecision(const String& request_id, bool accept);
   bool sendVoiceStart(const String& mode);
+  bool sendAssistantVoiceStart();
   bool sendVoiceAudio(
       const std::uint8_t* pcm,
       std::size_t byte_count,
       std::uint16_t samples_per_channel);
-  bool sendVoiceStop(bool cancel = false);
+  bool sendVoiceStop(bool cancel = false, bool assistant = false);
+  bool sendFocusAction(const String& action, const String& preset_id = "");
+  bool sendReminderAction(
+      const String& action,
+      const String& reminder_id,
+      const String& option = "");
+  bool sendSceneRun(const String& scene_id);
+  bool sendEventDismiss(const String& event_id);
   bool sendVisionBegin(
       const String& capture_id,
       std::size_t total_bytes,

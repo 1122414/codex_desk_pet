@@ -132,25 +132,11 @@ std::uint64_t renderFingerprint(
     const String& voice_mode,
     const bool phone_call_active,
     const bool camera_busy,
+    const UiPage page,
     const std::uint64_t minute_bucket) {
   std::uint64_t hash = 1469598103934665603ULL;
   hashValue(hash, snapshot.bridge_connected);
-  hashValue(hash, snapshot.state);
-  hashString(hash, snapshot.task_id);
-  hashString(hash, snapshot.task_title);
   hashString(hash, snapshot.selected_pet_id);
-  hashValue(hash, snapshot.tokens.total);
-  hashValue(hash, snapshot.tokens.level);
-  hashValue(hash, snapshot.tokens.current);
-  hashValue(hash, snapshot.tokens.target);
-  hashValue(hash, snapshot.account_tokens.lifetime);
-  hashValue(hash, snapshot.account_tokens.today);
-  hashValue(hash, snapshot.account_tokens.today_available);
-  hashValue(hash, snapshot.quota.available);
-  hashValue(hash, snapshot.quota.used_percent);
-  hashValue(hash, snapshot.quota.resets_at);
-  hashValue(hash, snapshot.quota.window_minutes);
-  hashString(hash, snapshot.quota.name);
   hashValue(hash, snapshot.approval.present);
   hashValue(hash, snapshot.approval.safe_to_approve);
   hashString(hash, snapshot.approval.request_id);
@@ -168,20 +154,58 @@ std::uint64_t renderFingerprint(
   hashValue(hash, snapshot.telemetry.charging);
   hashValue(hash, snapshot.telemetry.wifi_rssi);
   hashValue(hash, snapshot.telemetry.transport);
-  hashValue(hash, snapshot.task_counts.total);
-  hashValue(hash, snapshot.task_counts.active);
-  hashValue(hash, snapshot.task_counts.visible);
-  for (const auto& task : snapshot.tasks) {
-    hashString(hash, task.id);
-    hashString(hash, task.title);
-    hashValue(hash, task.state);
-    hashValue(hash, task.updated_at);
-    hashValue(hash, task.tokens);
-    hashValue(hash, task.progress.known);
-    hashValue(hash, task.progress.completed);
-    hashValue(hash, task.progress.total);
-    hashValue(hash, task.progress.percent);
+  hashValue(hash, snapshot.assistant.event_speech_enabled);
+  hashValue(hash, snapshot.assistant.voice_reminder_enabled);
+  hashString(hash, snapshot.assistant.focus.status);
+  hashString(hash, snapshot.assistant.focus.preset_id);
+  hashValue(hash, snapshot.assistant.focus.focus_minutes);
+  hashValue(hash, snapshot.assistant.focus.rest_minutes);
+  hashValue(hash, snapshot.assistant.focus.started_at);
+  hashValue(hash, snapshot.assistant.focus.ends_at);
+  hashValue(hash, snapshot.assistant.focus.remaining_ms);
+  hashString(hash, snapshot.assistant.focus.paused_phase);
+  hashValue(hash, snapshot.assistant.focus.completed_rounds);
+  hashValue(hash, snapshot.assistant.focus.minutes_today);
+  hashValue(hash, snapshot.assistant.focus.rounds_today);
+  hashValue(hash, snapshot.assistant.pending_reminder_count);
+  hashValue(hash, snapshot.assistant.next_reminder.present);
+  hashString(hash, snapshot.assistant.next_reminder.id);
+  hashString(hash, snapshot.assistant.next_reminder.text);
+  hashValue(hash, snapshot.assistant.next_reminder.due_at);
+  hashValue(hash, snapshot.assistant.calendar.enabled);
+  hashString(hash, snapshot.assistant.calendar.status);
+  hashValue(hash, snapshot.assistant.calendar.next_event.present);
+  hashString(hash, snapshot.assistant.calendar.next_event.id);
+  hashString(hash, snapshot.assistant.calendar.next_event.title);
+  hashValue(hash, snapshot.assistant.calendar.next_event.starts_at);
+  hashValue(hash, snapshot.assistant.calendar.next_event.ends_at);
+  hashValue(hash, snapshot.assistant.calendar.all_day_count);
+  hashString(hash, snapshot.assistant.calendar.error);
+  hashValue(hash, snapshot.assistant.event.present);
+  hashString(hash, snapshot.assistant.event.id);
+  hashString(hash, snapshot.assistant.event.type);
+  hashString(hash, snapshot.assistant.event.subject_id);
+  hashString(hash, snapshot.assistant.event.title);
+  hashString(hash, snapshot.assistant.event.detail);
+  hashValue(hash, snapshot.assistant.event.occurred_at);
+  for (const auto& action : snapshot.assistant.event.actions) {
+    hashString(hash, action);
   }
+  for (const auto& preset : snapshot.assistant.focus_presets) {
+    hashString(hash, preset.id);
+    hashString(hash, preset.label);
+    hashValue(hash, preset.focus_minutes);
+    hashValue(hash, preset.rest_minutes);
+  }
+  for (const auto& scene : snapshot.assistant.scenes) {
+    hashString(hash, scene.id);
+    hashString(hash, scene.label);
+    hashString(hash, scene.icon);
+  }
+  hashValue(hash, snapshot.capabilities.voice);
+  hashValue(hash, snapshot.capabilities.vision);
+  hashValue(hash, snapshot.capabilities.sound);
+  hashValue(hash, snapshot.capabilities.desk_assistant);
   for (const auto& pet : snapshot.pets) {
     hashString(hash, pet.id);
     hashString(hash, pet.display_name);
@@ -193,6 +217,19 @@ std::uint64_t renderFingerprint(
   hashValue(hash, voice_recording);
   hashValue(hash, phone_call_active);
   hashValue(hash, camera_busy);
+  hashValue(hash, page);
+  if (page == UiPage::WorkStatus) {
+    hashValue(hash, snapshot.state);
+    hashValue(hash, snapshot.tokens.total);
+    hashValue(hash, snapshot.account_tokens.lifetime);
+    hashValue(hash, snapshot.account_tokens.today);
+    hashValue(hash, snapshot.account_tokens.today_available);
+    hashValue(hash, snapshot.quota.available);
+    hashValue(hash, snapshot.quota.used_percent);
+    hashValue(hash, snapshot.quota.resets_at);
+    hashValue(hash, snapshot.quota.window_minutes);
+    hashString(hash, snapshot.quota.name);
+  }
   hashValue(hash, minute_bucket);
   return hash;
 }
@@ -280,13 +317,22 @@ void Tab5Ui::render(
         voice_mode_,
         phone_call_active_,
         camera_busy_,
+        page_,
         minute_bucket);
     if (normal_screen_rendered_ && fingerprint == rendered_fingerprint_) {
       if (!snapshot.approval.present &&
           !snapshot.companion.awaitingConfirmation() &&
-          !task_touch_active_) {
+          !snapshot.assistant.event.present) {
+        if (page_ == UiPage::Focus && snapshot.assistant.focus.active()) {
+          const auto focus_second = focusRemainingSeconds(snapshot, now_ms);
+          if (focus_second != rendered_focus_second_) {
+            drawFocusCountdown(snapshot, now_ms);
+            pushCanvasRegion(kFocusCountdownArea);
+          }
+        }
         const auto frame_index = frameIndex(snapshot, now_ms);
-        if (frame_index != rendered_pet_frame_index_) {
+        if ((page_ == UiPage::Home || phone_call_active_) &&
+            frame_index != rendered_pet_frame_index_) {
           canvas_.fillRect(
               kPetSpriteArea.x,
               kPetSpriteArea.y,
@@ -370,6 +416,14 @@ UiAction Tab5Ui::pollTouch(
     const auto phase = released ? TouchPhase::Released
                                 : (pressed ? TouchPhase::Pressed
                                            : TouchPhase::Moved);
+    if (pressed) {
+      touch_start_ = point;
+      touch_moved_ = false;
+    } else if (
+        std::abs(point.x - touch_start_.x) > 12 ||
+        std::abs(point.y - touch_start_.y) > 12) {
+      touch_moved_ = true;
+    }
     touch_active_ = !released;
     if (!paired) {
       if (released) {
@@ -391,50 +445,33 @@ UiAction Tab5Ui::pollTouch(
     const auto confirmation_visible =
         snapshot.approval.present ||
         snapshot.companion.awaitingConfirmation();
-    if (!confirmation_visible) {
-      if (pressed && kCameraButton.contains(point)) {
-        input_.cancel();
-        camera_touch_active_ = true;
-        return {};
-      }
-      if (camera_touch_active_) {
-        if (released) {
-          camera_touch_active_ = false;
-          return {UiActionType::CameraCapture, {}};
-        }
-        return {};
-      }
-      if (pressed && kPhoneCallButton.contains(point)) {
-        input_.cancel();
-        voice_touch_active_ = true;
-        voice_touch_mode_ = "phone";
-        return {};
-      }
-      if (voice_touch_active_) {
-        if (released) {
-          voice_touch_active_ = false;
-          voice_touch_mode_ = "";
-          return phone_call_active_
-              ? UiAction{UiActionType::VoiceEndCall, {}}
-              : UiAction{UiActionType::VoiceStart, "phone"};
-        }
-        return {};
-      }
-    }
     const auto safe = snapshot.companion.awaitingConfirmation() ||
         approvalCanAccept(snapshot.approval);
-    if (released && !confirmation_visible) {
-      if (kPreviousPetButton.contains(point)) {
-        input_.cancel();
-        return {UiActionType::PreviousPet, {}};
-      }
-      if (kNextPetButton.contains(point)) {
-        input_.cancel();
-        return {UiActionType::NextPet, {}};
-      }
+    if (confirmation_visible) {
+      return mapInputAction(input_.onTouch(
+          phase, point, now_ms, true, safe));
     }
-    return mapInputAction(input_.onTouch(
-        phase, point, now_ms, confirmation_visible, safe));
+
+    const auto was_page_touch = page_touch_active_;
+    const auto page_action = pageTouch(snapshot, point, phase, now_ms);
+    if (was_page_touch || page_touch_active_ ||
+        page_action.type != UiActionType::None) {
+      input_.cancel();
+      return page_action;
+    }
+    if (page_ != UiPage::Home || snapshot.assistant.event.present) return {};
+
+    const auto input_action = input_.onTouch(
+        phase, point, now_ms, false, safe);
+    if (
+        released && input_action.type == ActionType::LookAt &&
+        !touch_moved_ && kPetSpriteArea.contains(touch_start_) &&
+        kPetSpriteArea.contains(point)) {
+      return phone_call_active_
+          ? UiAction{UiActionType::VoiceEndCall, {}}
+          : UiAction{UiActionType::VoiceStart, "phone"};
+    }
+    return mapInputAction(input_action);
   }
   if (!touch_active_) return {};
   touch_active_ = false;
@@ -442,42 +479,221 @@ UiAction Tab5Ui::pollTouch(
     pairing_released_at_ = now_ms;
     return {};
   }
-  if (task_touch_active_) {
-    task_touch_active_ = false;
-    return {};
-  }
-  if (voice_touch_active_) {
-    voice_touch_active_ = false;
-    voice_touch_mode_ = "";
-    return phone_call_active_
-        ? UiAction{UiActionType::VoiceEndCall, {}}
-        : UiAction{UiActionType::VoiceStart, "phone"};
-  }
-  if (camera_touch_active_) {
-    camera_touch_active_ = false;
-    return {UiActionType::CameraCapture, {}};
-  }
   const auto confirmation_visible =
       snapshot.approval.present ||
       snapshot.companion.awaitingConfirmation();
   const auto safe = snapshot.companion.awaitingConfirmation() ||
       approvalCanAccept(snapshot.approval);
-  if (!confirmation_visible) {
-    if (kPreviousPetButton.contains(last_touch_)) {
-      input_.cancel();
-      return {UiActionType::PreviousPet, {}};
+  if (confirmation_visible) {
+    return mapInputAction(input_.onTouch(
+        TouchPhase::Released, last_touch_, now_ms, true, safe));
+  }
+  if (page_touch_active_) {
+    return pageTouch(snapshot, last_touch_, TouchPhase::Released, now_ms);
+  }
+  if (page_ != UiPage::Home || snapshot.assistant.event.present) return {};
+  const auto input_action = input_.onTouch(
+      TouchPhase::Released, last_touch_, now_ms, false, safe);
+  if (
+      input_action.type == ActionType::LookAt && !touch_moved_ &&
+      kPetSpriteArea.contains(touch_start_) &&
+      kPetSpriteArea.contains(last_touch_)) {
+    return phone_call_active_
+        ? UiAction{UiActionType::VoiceEndCall, {}}
+        : UiAction{UiActionType::VoiceStart, "phone"};
+  }
+  return mapInputAction(input_action);
+}
+
+UiAction Tab5Ui::pageTouch(
+    const Snapshot& snapshot,
+    const Point point,
+    const TouchPhase phase,
+    const std::uint64_t) {
+  if (phase == TouchPhase::Moved) return {};
+  if (phase == TouchPhase::Released) {
+    if (!page_touch_active_) return {};
+    const auto bounds = page_touch_bounds_;
+    const auto action = page_touch_action_;
+    page_touch_active_ = false;
+    page_touch_action_ = {};
+    if (touch_moved_ || !bounds.contains(point)) return {};
+    if (action.type == UiActionType::Navigate) {
+      if (action.value == "home") navigate(UiPage::Home);
+      else if (action.value == "focus") navigate(UiPage::Focus);
+      else if (action.value == "record") navigate(UiPage::Record);
+      else if (action.value == "scenes") navigate(UiPage::Scenes);
+      else if (action.value == "more") navigate(UiPage::More);
+      else if (action.value == "work") navigate(UiPage::WorkStatus);
     }
-    if (kNextPetButton.contains(last_touch_)) {
-      input_.cancel();
-      return {UiActionType::NextPet, {}};
+    return action;
+  }
+
+  auto latch = [this](const Rect bounds, const UiAction action) {
+    page_touch_active_ = true;
+    page_touch_bounds_ = bounds;
+    page_touch_action_ = action;
+  };
+  if (snapshot.assistant.event.present) {
+    const auto count = std::max<std::size_t>(
+        1, std::min<std::size_t>(snapshot.assistant.event.actions.size(), 4));
+    const auto gap = 16;
+    const auto width = static_cast<std::int16_t>(
+        (kEventCard.width - 80 - gap * (count - 1)) / count);
+    for (std::size_t index = 0; index < count; ++index) {
+      const Rect bounds{
+          static_cast<std::int16_t>(kEventCard.x + 40 + index * (width + gap)),
+          548,
+          width,
+          92};
+      if (bounds.contains(point)) {
+        latch(bounds, eventAction(snapshot, index));
+        return {};
+      }
+    }
+    return {};
+  }
+
+  if (page_ != UiPage::Home && kBackButton.contains(point)) {
+    if (
+        page_ == UiPage::Record && voice_recording_ &&
+        voice_mode_ == "assistant") {
+      latch(kBackButton, {UiActionType::VoiceStop, "assistant"});
+    } else {
+      latch(
+          kBackButton,
+          {UiActionType::Navigate,
+           page_ == UiPage::WorkStatus ? "more" : "home"});
+    }
+    return {};
+  }
+  if (page_ == UiPage::Home) {
+    if (kPreviousPetButton.contains(point)) {
+      latch(kPreviousPetButton, {UiActionType::PreviousPet, {}});
+    } else if (kNextPetButton.contains(point)) {
+      latch(kNextPetButton, {UiActionType::NextPet, {}});
+    } else if (kPhoneCallButton.contains(point)) {
+      latch(
+          kPhoneCallButton,
+          phone_call_active_
+              ? UiAction{UiActionType::VoiceEndCall, {}}
+              : UiAction{UiActionType::VoiceStart, "phone"});
+    } else if (!phone_call_active_ && kHomeFocusButton.contains(point)) {
+      latch(kHomeFocusButton, {UiActionType::Navigate, "focus"});
+    } else if (!phone_call_active_ && kHomeRecordButton.contains(point)) {
+      latch(kHomeRecordButton, {UiActionType::Navigate, "record"});
+    } else if (!phone_call_active_ && kHomeScenesButton.contains(point)) {
+      latch(kHomeScenesButton, {UiActionType::Navigate, "scenes"});
+    } else if (!phone_call_active_ && kHomeMoreButton.contains(point)) {
+      latch(kHomeMoreButton, {UiActionType::Navigate, "more"});
+    }
+    return {};
+  }
+  if (page_ == UiPage::Focus) {
+    if (!snapshot.assistant.focus.active()) {
+      const auto count = std::min<std::size_t>(
+          snapshot.assistant.focus_presets.size(), 8);
+      for (std::size_t index = 0; index < count; ++index) {
+        const Rect bounds{
+            static_cast<std::int16_t>(170 + (index % 2) * 470),
+            static_cast<std::int16_t>(330 + (index / 2) * 78),
+            440,
+            66};
+        if (bounds.contains(point)) {
+          latch(
+              bounds,
+              {UiActionType::FocusStart,
+               String(snapshot.assistant.focus_presets[index].id.c_str())});
+          return {};
+        }
+      }
+    } else if (kFocusPrimaryButton.contains(point)) {
+      latch(
+          kFocusPrimaryButton,
+          {snapshot.assistant.focus.status == "paused"
+               ? UiActionType::FocusResume
+               : UiActionType::FocusPause,
+           {}});
+    } else if (kFocusSecondaryButton.contains(point)) {
+      latch(kFocusSecondaryButton, {UiActionType::FocusSkip, {}});
+    } else if (kFocusTertiaryButton.contains(point)) {
+      latch(kFocusTertiaryButton, {UiActionType::FocusStop, {}});
+    }
+    return {};
+  }
+  if (page_ == UiPage::Record && kRecordVoiceButton.contains(point)) {
+    latch(
+        kRecordVoiceButton,
+        voice_recording_ && voice_mode_ == "assistant"
+            ? UiAction{UiActionType::VoiceStop, "assistant"}
+            : UiAction{UiActionType::VoiceStart, "assistant"});
+    return {};
+  }
+  if (page_ == UiPage::Scenes) {
+    const auto count = std::min<std::size_t>(snapshot.assistant.scenes.size(), 8);
+    for (std::size_t index = 0; index < count; ++index) {
+      const Rect bounds{
+          static_cast<std::int16_t>(170 + (index % 2) * 470),
+          static_cast<std::int16_t>(176 + (index / 2) * 116),
+          440,
+          94};
+      if (bounds.contains(point)) {
+        latch(
+            bounds,
+            {UiActionType::SceneRun,
+             String(snapshot.assistant.scenes[index].id.c_str())});
+        return {};
+      }
+    }
+    return {};
+  }
+  if (page_ == UiPage::More) {
+    if (kMoreWorkButton.contains(point)) {
+      latch(kMoreWorkButton, {UiActionType::Navigate, "work"});
+    } else if (kMoreCameraButton.contains(point)) {
+      latch(kMoreCameraButton, {UiActionType::CameraCapture, {}});
     }
   }
-  return mapInputAction(input_.onTouch(
-      TouchPhase::Released,
-      last_touch_,
-      now_ms,
-      confirmation_visible,
-      safe));
+  return {};
+}
+
+UiAction Tab5Ui::eventAction(
+    const Snapshot& snapshot,
+    const std::size_t action_index) {
+  const auto& event = snapshot.assistant.event;
+  const auto action = action_index < event.actions.size()
+      ? event.actions[action_index]
+      : std::string("dismiss");
+  if (action == "complete") {
+    return {UiActionType::ReminderComplete, String(event.subject_id.c_str())};
+  }
+  if (action == "snooze-10" || action == "snooze-60") {
+    return {
+        UiActionType::ReminderSnooze,
+        String(event.subject_id.c_str()),
+        action == "snooze-60" ? "1h" : "10m"};
+  }
+  if (action == "start-focus") {
+    if (!event.subject_id.empty()) {
+      return {
+          UiActionType::FocusStart,
+          String(event.subject_id.c_str()),
+          String(event.id.c_str())};
+    }
+    return {UiActionType::Navigate, "focus"};
+  }
+  if (action == "dismiss" && event.type == "reminder.due" &&
+      !event.subject_id.empty()) {
+    return {UiActionType::ReminderDismiss, String(event.subject_id.c_str())};
+  }
+  return {UiActionType::EventDismiss, String(event.id.c_str())};
+}
+
+void Tab5Ui::navigate(const UiPage page) {
+  if (page_ == page) return;
+  page_ = page;
+  normal_screen_rendered_ = false;
+  rendered_focus_second_ = UINT64_MAX;
 }
 
 UiAction Tab5Ui::mapInputAction(const InputAction& action) {
@@ -551,17 +767,40 @@ void Tab5Ui::drawNormal(
     drawCompanionCommand(snapshot.companion);
     return;
   }
-
-  canvas_.fillRoundRect(kPetArea.x, kPetArea.y, kPetArea.width, kPetArea.height, 20, kPanel);
-  drawPet(snapshot, now_ms);
-  if (phone_call_active_) {
-    drawConversation(snapshot, connection_detail);
-  } else {
-    drawQuota(snapshot);
-    drawTokenSummary(snapshot);
-    drawTaskList(snapshot, now_ms);
+  if (snapshot.assistant.event.present) {
+    drawAssistantEvent(snapshot.assistant.event);
+    return;
   }
+  if (phone_call_active_) {
+    drawPetPanel(snapshot, now_ms);
+    drawConversation(snapshot, connection_detail);
+    return;
+  }
+  switch (page_) {
+    case UiPage::Home:
+      drawHome(snapshot, now_ms);
+      if (transfer_progress > 0 && transfer_progress < 100) {
+        canvas_.setTextDatum(middle_center);
+        canvas_.setTextColor(kOrange, kPanel);
+        canvas_.drawString(
+            "同步 " + String(transfer_progress) + "%", 292, 606);
+        canvas_.setTextDatum(top_left);
+      }
+      break;
+    case UiPage::Focus: drawFocusPage(snapshot, now_ms); break;
+    case UiPage::Record: drawRecordPage(snapshot, now_ms); break;
+    case UiPage::Scenes: drawScenesPage(snapshot); break;
+    case UiPage::More: drawMorePage(snapshot); break;
+    case UiPage::WorkStatus: drawWorkStatusPage(snapshot); break;
+  }
+}
 
+void Tab5Ui::drawPetPanel(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
+  canvas_.fillRoundRect(
+      kPetArea.x, kPetArea.y, kPetArea.width, kPetArea.height, 20, kPanel);
+  drawPet(snapshot, now_ms);
   canvas_.fillRoundRect(
       kPreviousPetButton.x, kPreviousPetButton.y,
       kPreviousPetButton.width, kPreviousPetButton.height, 14, kPanelLight);
@@ -576,28 +815,431 @@ void Tab5Ui::drawNormal(
       kPhoneCallButton.x, kPhoneCallButton.y,
       kPhoneCallButton.width, kPhoneCallButton.height, 14,
       phone_call_active_ ? kRed : kGreen);
-  canvas_.fillRoundRect(
-      kCameraButton.x, kCameraButton.y,
-      kCameraButton.width, kCameraButton.height, 14,
-      camera_busy_ ? kOrange : kPanelLight);
   canvas_.setTextSize(1);
   canvas_.setTextColor(kText, phone_call_active_ ? kRed : kGreen);
   canvas_.drawString(
       phone_call_active_ ? "挂断" : "呼叫",
       kPhoneCallButton.x + kPhoneCallButton.width / 2,
       kPhoneCallButton.y + kPhoneCallButton.height / 2);
-  canvas_.setTextColor(kText, camera_busy_ ? kOrange : kPanelLight);
+  canvas_.setTextSize(1);
+  canvas_.setTextDatum(top_left);
+}
+
+void Tab5Ui::drawHome(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
+  drawPetPanel(snapshot, now_ms);
+  canvas_.fillRoundRect(
+      kHomeNextCard.x, kHomeNextCard.y,
+      kHomeNextCard.width, kHomeNextCard.height, 18, kPanel);
+  canvas_.setTextDatum(top_left);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.drawString("接下来", 492, 108);
+
+  const auto& reminder = snapshot.assistant.next_reminder;
+  const auto& calendar = snapshot.assistant.calendar.next_event;
+  const auto use_reminder = reminder.present &&
+      (!calendar.present || reminder.due_at <= calendar.starts_at);
+  if (use_reminder || calendar.present) {
+    const auto timestamp = use_reminder ? reminder.due_at : calendar.starts_at;
+    const auto title = use_reminder
+        ? String(reminder.text.c_str())
+        : String(calendar.title.c_str());
+    canvas_.setTextColor(use_reminder ? kOrange : kBlue, kPanel);
+    canvas_.drawString(use_reminder ? "提醒" : "日程", 492, 144);
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextSize(2);
+    drawTruncated(title, 566, 132, 468);
+    canvas_.setTextSize(1);
+    canvas_.setTextColor(kMuted, kPanel);
+    canvas_.setTextDatum(top_right);
+    canvas_.drawString(
+        formatLocalTime(timestamp, snapshot.clock.utc_offset_minutes),
+        1228,
+        144);
+  } else {
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextSize(2);
+    canvas_.drawString("今天暂时没有提醒", 492, 146);
+    canvas_.setTextColor(kMuted, kPanel);
+    canvas_.setTextSize(1);
+    canvas_.drawString("可以点“速记”说一句话创建提醒", 822, 152);
+  }
+  canvas_.setTextDatum(top_left);
+
+  drawActionButton(kHomeFocusButton, "专注");
+  drawActionButton(kHomeRecordButton, "速记");
+  drawActionButton(kHomeScenesButton, "快捷场景");
+  drawActionButton(kHomeMoreButton, "更多");
+  canvas_.setTextColor(kMuted, kPanelLight);
+  canvas_.setTextSize(1);
   canvas_.drawString(
-      camera_busy_ ? "发送中" : "拍照",
-      kCameraButton.x + kCameraButton.width / 2,
-      kCameraButton.y + kCameraButton.height / 2);
-  if (transfer_progress > 0 && transfer_progress < 100) {
+      snapshot.assistant.focus.active()
+          ? "正在进行 · 点此查看"
+          : "开始一个安静时段",
+      500,
+      372);
+  canvas_.drawString(
+      "语音便签与可靠提醒",
+      890,
+      372);
+  canvas_.drawString("一键执行白名单动作", 500, 598);
+  canvas_.drawString("相机、工作状态与能力", 890, 598);
+}
+
+void Tab5Ui::drawFocusPage(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
+  drawPageHeader("专注", "倒计时在设备本地持续显示");
+  drawFocusCountdown(snapshot, now_ms);
+  const auto& focus = snapshot.assistant.focus;
+  if (focus.active()) {
+    drawActionButton(
+        kFocusPrimaryButton,
+        focus.status == "paused" ? "继续" : "暂停",
+        focus.status == "paused" ? kGreen : kBlue);
+    drawActionButton(kFocusSecondaryButton, "跳过阶段");
+    drawActionButton(kFocusTertiaryButton, "结束", kRed);
+    canvas_.setTextColor(kMuted, kBackground);
+    canvas_.setTextSize(1);
+    canvas_.drawString(
+        "今日 " + String(focus.minutes_today) + " 分钟 · " +
+            String(focus.rounds_today) + " 轮",
+        190,
+        660);
+    return;
+  }
+
+  const auto count = std::min<std::size_t>(
+      snapshot.assistant.focus_presets.size(), 8);
+  if (count == 0) {
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kMuted, kBackground);
+    canvas_.drawString("还没有专注预设，请先在 Mac 端设置", 640, 420);
+    canvas_.setTextDatum(top_left);
+  }
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto& preset = snapshot.assistant.focus_presets[index];
+    const Rect bounds{
+        static_cast<std::int16_t>(170 + (index % 2) * 470),
+        static_cast<std::int16_t>(330 + (index / 2) * 78),
+        440,
+        66};
+    canvas_.fillRoundRect(
+        bounds.x, bounds.y, bounds.width, bounds.height, 14, kPanel);
+    canvas_.setTextDatum(middle_left);
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextSize(1);
+    drawTruncated(String(preset.label.c_str()), bounds.x + 22, bounds.y + 18, 230);
+    canvas_.setTextDatum(middle_right);
+    canvas_.setTextColor(kMuted, kPanel);
+    canvas_.drawString(
+        String(preset.focus_minutes) + "+" + String(preset.rest_minutes) + " 分钟",
+        bounds.x + bounds.width - 22,
+        bounds.y + bounds.height / 2);
+  }
+  canvas_.setTextDatum(top_left);
+  canvas_.setTextColor(kMuted, kBackground);
+  canvas_.drawString(
+      "今日 " + String(focus.minutes_today) + " 分钟 · " +
+          String(focus.rounds_today) + " 轮",
+      170,
+      656);
+}
+
+void Tab5Ui::drawFocusCountdown(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
+  const auto& focus = snapshot.assistant.focus;
+  const auto remaining = focusRemainingSeconds(snapshot, now_ms);
+  rendered_focus_second_ = focus.active() ? remaining : UINT64_MAX;
+  canvas_.fillRoundRect(
+      kFocusCountdownArea.x,
+      kFocusCountdownArea.y,
+      kFocusCountdownArea.width,
+      kFocusCountdownArea.height,
+      20,
+      kPanel);
+  canvas_.setTextDatum(middle_center);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.setTextSize(1);
+  String phase = "选择一个专注预设";
+  if (focus.status == "focusing") phase = "专注中";
+  else if (focus.status == "resting") phase = "休息中";
+  else if (focus.status == "paused") phase = "已暂停";
+  canvas_.drawString(phase, 640, 204);
+  if (focus.active()) {
+    char time_text[16]{};
+    snprintf(
+        time_text,
+        sizeof(time_text),
+        "%02llu:%02llu",
+        static_cast<unsigned long long>(remaining / 60),
+        static_cast<unsigned long long>(remaining % 60));
+    canvas_.setTextColor(
+        focus.status == "paused" ? kOrange : kText,
+        kPanel);
+    canvas_.setTextSize(3);
+    canvas_.drawString(time_text, 640, 258);
+  } else {
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextSize(2);
+    canvas_.drawString("准备好就开始", 640, 260);
+  }
+  canvas_.setTextSize(1);
+  canvas_.setTextDatum(top_left);
+}
+
+void Tab5Ui::drawRecordPage(
+    const Snapshot& snapshot,
+    const std::uint64_t) {
+  drawPageHeader("速记", "说完后自动识别为便签或提醒");
+  const auto recording = voice_recording_ && voice_mode_ == "assistant";
+  drawActionButton(
+      kRecordVoiceButton,
+      recording ? "完成并识别" : "开始说话",
+      recording ? kRed : kGreen);
+  canvas_.setTextDatum(middle_center);
+  canvas_.setTextColor(kMuted, kBackground);
+  canvas_.setTextSize(1);
+  canvas_.drawString(
+      recording ? "正在听 · 轻点完成" : "例如：明天下午三点提醒我交报告",
+      640,
+      412);
+  canvas_.setTextDatum(top_left);
+  canvas_.fillRoundRect(250, 462, 780, 162, 18, kPanel);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.drawString(
+      "待办提醒 " + String(snapshot.assistant.pending_reminder_count) + " 个",
+      282,
+      486);
+  if (snapshot.assistant.next_reminder.present) {
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextSize(2);
+    drawTruncated(
+        String(snapshot.assistant.next_reminder.text.c_str()),
+        282,
+        530,
+        560);
+    canvas_.setTextSize(1);
+    canvas_.setTextDatum(top_right);
     canvas_.setTextColor(kOrange, kPanel);
     canvas_.drawString(
-        "同步 " + String(transfer_progress) + "%",
-        228,
-        606);
+        formatLocalTime(
+            snapshot.assistant.next_reminder.due_at,
+            snapshot.clock.utc_offset_minutes,
+            true),
+        998,
+        544);
+  } else {
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextSize(2);
+    canvas_.drawString("暂无待触发提醒", 282, 538);
   }
+  canvas_.setTextDatum(top_left);
+  canvas_.setTextSize(1);
+}
+
+void Tab5Ui::drawScenesPage(const Snapshot& snapshot) {
+  drawPageHeader("快捷场景", "只执行已在 Mac 端配置的白名单动作");
+  const auto count = std::min<std::size_t>(snapshot.assistant.scenes.size(), 8);
+  if (count == 0) {
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kMuted, kBackground);
+    canvas_.drawString("还没有可用场景，请先在 Mac 端设置", 640, 390);
+    canvas_.setTextDatum(top_left);
+    return;
+  }
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto& scene = snapshot.assistant.scenes[index];
+    const Rect bounds{
+        static_cast<std::int16_t>(170 + (index % 2) * 470),
+        static_cast<std::int16_t>(176 + (index / 2) * 116),
+        440,
+        94};
+    canvas_.fillRoundRect(
+        bounds.x, bounds.y, bounds.width, bounds.height, 16, kPanel);
+    canvas_.fillCircle(bounds.x + 52, bounds.y + 47, 22, kBlue);
+    canvas_.setTextDatum(middle_left);
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextSize(2);
+    drawTruncated(String(scene.label.c_str()), bounds.x + 92, bounds.y + 28, 310);
+    canvas_.setTextDatum(top_left);
+  }
+}
+
+void Tab5Ui::drawMorePage(const Snapshot& snapshot) {
+  drawPageHeader("更多", "设备能力与次要状态");
+  drawActionButton(kMoreWorkButton, "工作状态");
+  drawActionButton(
+      kMoreCameraButton,
+      camera_busy_ ? "照片发送中" : "拍照",
+      camera_busy_ ? kOrange : kPanelLight);
+  canvas_.setTextColor(kMuted, kPanelLight);
+  canvas_.drawString("Codex 额度与 Token", 226, 292);
+  canvas_.drawString("拍照后加密发送到 Mac", 706, 292);
+
+  canvas_.fillRoundRect(190, 382, 900, 226, 18, kPanel);
+  canvas_.setTextColor(kText, kPanel);
+  canvas_.setTextSize(2);
+  canvas_.drawString("本机能力", 224, 410);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.drawString(
+      String("语音 ") + (snapshot.capabilities.voice ? "可用" : "不可用"),
+      224,
+      472);
+  canvas_.drawString(
+      String("相机 ") + (snapshot.capabilities.vision ? "可用" : "不可用"),
+      464,
+      472);
+  canvas_.drawString(
+      String("声音 ") + (snapshot.capabilities.sound ? "可用" : "不可用"),
+      704,
+      472);
+  canvas_.drawString(
+      String("桌面助理 ") +
+          (snapshot.capabilities.desk_assistant ? "已启用" : "未启用"),
+      224,
+      530);
+  canvas_.drawString(
+      String("日历 ") +
+          (snapshot.assistant.calendar.enabled
+               ? (snapshot.assistant.calendar.status == "ready" ? "只读已连接" : "需要授权")
+               : "未启用"),
+      704,
+      530);
+}
+
+void Tab5Ui::drawWorkStatusPage(const Snapshot& snapshot) {
+  drawPageHeader("工作状态", "Codex 信息集中在这里，不打扰陪伴首页");
+  canvas_.fillRoundRect(190, 184, 900, 112, 18, kPanel);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.drawString("当前状态", 220, 208);
+  canvas_.setTextColor(stateColor(snapshot.state), kPanel);
+  canvas_.setTextSize(2);
+  canvas_.drawString(stateLabel(snapshot.state), 220, 244);
+  canvas_.setTextSize(1);
+  canvas_.setTextDatum(top_right);
+  canvas_.setTextColor(snapshot.bridge_connected ? kGreen : kRed, kPanel);
+  canvas_.drawString(
+      snapshot.bridge_connected ? "Bridge 已连接" : "Bridge 离线",
+      1060,
+      240);
+  canvas_.setTextDatum(top_left);
+
+  canvas_.fillRoundRect(190, 320, 430, 264, 18, kPanel);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.drawString("额度", 220, 348);
+  const auto used = snapshot.quota.available ? snapshot.quota.used_percent : 0;
+  canvas_.setTextColor(snapshot.quota.available ? kText : kMuted, kPanel);
+  canvas_.setTextSize(3);
+  canvas_.drawString(
+      snapshot.quota.available ? String(100 - used) + "%" : "--",
+      220,
+      390);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.drawString("剩余", 222, 472);
+  canvas_.drawRoundRect(220, 526, 360, 12, 6, kPanelLight);
+  canvas_.fillRoundRect(
+      222, 528, 356 * used / 100, 8, 4, used >= 90 ? kRed : kBlue);
+
+  canvas_.fillRoundRect(660, 320, 430, 264, 18, kPanel);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.drawString("TOKEN", 690, 348);
+  canvas_.setTextColor(kText, kPanel);
+  canvas_.setTextSize(3);
+  canvas_.drawString(compactNumber(snapshot.tokens.total), 690, 390);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.drawString("当前任务", 692, 472);
+  canvas_.drawString(
+      snapshot.account_tokens.today_available
+          ? "今日 " + compactNumber(snapshot.account_tokens.today)
+          : "今日 --",
+      692,
+      526);
+  canvas_.setTextDatum(top_right);
+  canvas_.drawString(
+      "累计 " + compactNumber(snapshot.account_tokens.lifetime),
+      1060,
+      526);
+  canvas_.setTextDatum(top_left);
+}
+
+void Tab5Ui::drawAssistantEvent(const AssistantEvent& event) {
+  canvas_.fillRoundRect(
+      kEventCard.x, kEventCard.y, kEventCard.width, kEventCard.height, 22, kPanel);
+  canvas_.setTextDatum(top_left);
+  canvas_.setTextColor(kOrange, kPanel);
+  canvas_.setTextSize(1);
+  String kind = "桌面提醒";
+  if (event.type == "reminder.due") kind = "提醒到点";
+  else if (event.type == "focus.completed" || event.type == "focus.rest-completed") {
+    kind = event.type == "focus.completed" ? "专注完成" : "休息结束";
+  } else if (event.type == "calendar.upcoming") kind = "日程将开始";
+  else if (event.type == "scene.failed") kind = "场景执行失败";
+  canvas_.drawString(kind, 92, 142);
+  canvas_.setTextColor(kText, kPanel);
+  canvas_.setTextSize(3);
+  drawTruncated(String(event.title.c_str()), 92, 202, 1096);
+  canvas_.setTextSize(2);
+  canvas_.setTextColor(kMuted, kPanel);
+  drawWrapped(String(event.detail.c_str()), 92, 294, 1088, 4, 46);
+
+  const auto count = std::max<std::size_t>(
+      1, std::min<std::size_t>(event.actions.size(), 4));
+  const auto gap = 16;
+  const auto width = static_cast<std::int16_t>(
+      (kEventCard.width - 80 - gap * (count - 1)) / count);
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto action = index < event.actions.size()
+        ? event.actions[index]
+        : std::string("dismiss");
+    String label = "知道了";
+    if (action == "complete") label = "完成";
+    else if (action == "snooze-10") label = "10 分钟后";
+    else if (action == "snooze-60") label = "1 小时后";
+    else if (action == "start-focus") label = "开始专注";
+    else if (action == "open-mac") label = "去 Mac 查看";
+    const Rect bounds{
+        static_cast<std::int16_t>(kEventCard.x + 40 + index * (width + gap)),
+        548,
+        width,
+        92};
+    drawActionButton(bounds, label, index == 0 ? kGreen : kPanelLight);
+  }
+}
+
+void Tab5Ui::drawPageHeader(const String& title, const String& subtitle) {
+  drawActionButton(kBackButton, "返回");
+  canvas_.setTextDatum(top_left);
+  canvas_.setTextColor(kText, kBackground);
+  canvas_.setTextSize(2);
+  canvas_.drawString(title, 172, 102);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kMuted, kBackground);
+  if (!subtitle.isEmpty()) canvas_.drawString(subtitle, 172, 142);
+}
+
+void Tab5Ui::drawActionButton(
+    const Rect& bounds,
+    const String& label,
+    const std::uint16_t color) {
+  const auto background = color == 0 ? kPanelLight : color;
+  canvas_.fillRoundRect(
+      bounds.x, bounds.y, bounds.width, bounds.height, 18, background);
+  canvas_.setTextDatum(middle_center);
+  canvas_.setTextColor(
+      background == kGreen ? kBackground : kText,
+      background);
+  canvas_.setTextSize(bounds.height >= 100 ? 2 : 1);
+  canvas_.drawString(
+      label,
+      bounds.x + bounds.width / 2,
+      bounds.y + bounds.height / 2);
   canvas_.setTextSize(1);
   canvas_.setTextDatum(top_left);
 }
@@ -1302,6 +1944,47 @@ std::uint64_t Tab5Ui::currentUnixSeconds(
   }
   const auto local = std::time(nullptr);
   return local > 1'700'000'000 ? static_cast<std::uint64_t>(local) : 0;
+}
+
+std::uint64_t Tab5Ui::focusRemainingSeconds(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
+  const auto& focus = snapshot.assistant.focus;
+  if (!focus.active()) return 0;
+  if (focus.status == "paused") {
+    return (focus.remaining_ms + 999) / 1'000;
+  }
+  const auto now = currentUnixSeconds(snapshot, now_ms) * 1'000;
+  if (now == 0 || focus.ends_at <= now) return 0;
+  return (focus.ends_at - now + 999) / 1'000;
+}
+
+String Tab5Ui::formatLocalTime(
+    const std::uint64_t unix_ms,
+    const std::int16_t utc_offset_minutes,
+    const bool include_date) const {
+  if (unix_ms < 1'700'000'000'000ULL) {
+    return include_date ? "--/-- --:--" : "--:--";
+  }
+  const auto seconds = unix_ms / 1'000;
+  std::time_t value = static_cast<std::time_t>(
+      seconds + static_cast<std::int64_t>(utc_offset_minutes) * 60);
+  std::tm local{};
+  gmtime_r(&value, &local);
+  char text[24]{};
+  if (include_date) {
+    snprintf(
+        text,
+        sizeof(text),
+        "%02d/%02d %02d:%02d",
+        local.tm_mon + 1,
+        local.tm_mday,
+        local.tm_hour,
+        local.tm_min);
+  } else {
+    snprintf(text, sizeof(text), "%02d:%02d", local.tm_hour, local.tm_min);
+  }
+  return String(text);
 }
 
 void Tab5Ui::drawTruncated(

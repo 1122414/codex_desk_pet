@@ -211,14 +211,17 @@ test("desk store exposes bounded assistant state, prioritized events, and runtim
   assert.equal(store.addAssistantEvent({
     id: "reminder:due:1",
     type: "reminder.due",
+    subjectId: "reminder-1",
     title: "拿快递",
     occurredAt: 90,
     actions: ["complete", "snooze-10", "dismiss"],
   }), true);
   assert.equal(store.snapshot().assistant.event.id, "reminder:due:1");
+  assert.equal(store.snapshot().assistant.event.subjectId, "reminder-1");
   assert.equal(store.addAssistantEvent({
     id: "reminder:due:1",
     type: "reminder.due",
+    subjectId: "reminder-1",
     title: "拿快递",
     occurredAt: 90,
     actions: ["complete", "snooze-10", "dismiss"],

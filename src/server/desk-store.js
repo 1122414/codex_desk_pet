@@ -298,6 +298,12 @@ function normalizeAssistantEvent(value) {
     throw new TypeError("Assistant event type is invalid");
   }
   if (!title) throw new TypeError("Assistant event title is required");
+  const subjectId = value.subjectId === undefined || value.subjectId === null
+    ? null
+    : boundedAssistantText(value.subjectId, 128);
+  if (subjectId !== null && !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(subjectId)) {
+    throw new TypeError("Assistant event subject id is invalid");
+  }
   const actions = [];
   for (const action of Array.isArray(value.actions) ? value.actions : []) {
     if (!ASSISTANT_EVENT_ACTIONS.has(action) || actions.includes(action)) continue;
@@ -307,6 +313,7 @@ function normalizeAssistantEvent(value) {
   return {
     id,
     type,
+    subjectId,
     title,
     detail: boundedAssistantText(value.detail, 320),
     occurredAt: assistantTimestamp(value.occurredAt) ?? Date.now(),

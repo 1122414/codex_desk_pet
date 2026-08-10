@@ -25,14 +25,16 @@ bool DeviceVoice::start(
   if (
       recording_ ||
       (mode != "chat" && mode != "command" && mode != "care" &&
-       mode != "phone")) {
+       mode != "phone" && mode != "assistant")) {
     return false;
   }
   if (strcmp(client.transportKind(), "usb") != 0 &&
       strcmp(client.transportKind(), "wifi") != 0) {
     return false;
   }
-  if (!client.sendVoiceStart(mode)) return false;
+  if (!(mode == "assistant"
+            ? client.sendAssistantVoiceStart()
+            : client.sendVoiceStart(mode))) return false;
 
   M5.Speaker.stop();
   M5.Speaker.end();
@@ -42,7 +44,7 @@ bool DeviceVoice::start(
   mic_config.magnification = kMicMagnification;
   M5.Mic.config(mic_config);
   if (!M5.Mic.begin()) {
-    client.sendVoiceStop();
+    client.sendVoiceStop(false, mode == "assistant");
     M5.Speaker.begin();
     return false;
   }
@@ -110,7 +112,9 @@ bool DeviceVoice::stop(const VoiceStopReason reason, const bool cancel_host) {
   if (chunk_pending_ && M5.Mic.isRecording() == 0) sendCompletedChunk();
   M5.Mic.end();
   M5.Speaker.begin();
-  const auto sent = client_ != nullptr && client_->sendVoiceStop(cancel_host);
+  const auto sent = client_ != nullptr && client_->sendVoiceStop(
+      cancel_host,
+      mode_ == "assistant");
   client_ = nullptr;
   recording_ = false;
   chunk_pending_ = false;

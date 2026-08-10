@@ -90,11 +90,22 @@ try {
   }
   if (
     !tab5Ui.includes("if (phone_call_active_) {") ||
-    !tab5Ui.includes("drawQuota(snapshot);") ||
+    !tab5Ui.includes("drawHome(snapshot, now_ms);") ||
+    !tab5Ui.includes("drawWorkStatusPage(snapshot);") ||
     !tab5Ui.includes("setSpeechPlaybackActive") ||
     !tab5Ui.includes("speech_playback_active_ && normal_screen_rendered_")
   ) {
-    throw new Error("Tab5 待机时必须保留状态面板，播放远程语音时必须保护已完成画面");
+    throw new Error("Tab5 必须提供陪伴首页与独立工作状态页，并在播放远程语音时保护已完成画面");
+  }
+  if (
+    !tab5Ui.includes("drawFocusPage(snapshot, now_ms)") ||
+    !tab5Ui.includes("drawRecordPage(snapshot, now_ms)") ||
+    !tab5Ui.includes("drawScenesPage(snapshot)") ||
+    !tab5Ui.includes("drawMorePage(snapshot)") ||
+    !tab5Ui.includes("pushCanvasRegion(kFocusCountdownArea)") ||
+    !tab5Ui.includes("snapshot.assistant.event.present")
+  ) {
+    throw new Error("Tab5 v0.5 必须提供专注、速记、场景、更多和高优先级事件界面");
   }
   const bundledPetDirectory = path.join(
     root,
@@ -212,6 +223,19 @@ try {
     voiceAudio.includes("false)")
   ) {
     throw new Error("Tab5 语音音频事件必须使用递增的可靠序号，不能让后续音频或停止消息被判重");
+  }
+  if (
+    !deviceProtocol.includes('"assistant.voice.start"') ||
+    !deviceProtocol.includes('"focus." + action') ||
+    !deviceProtocol.includes('"reminder." + action') ||
+    !deviceProtocol.includes('"scene.run"') ||
+    !deviceProtocol.includes('payload["assistant"].is<JsonObjectConst>()') ||
+    !deviceVoice.includes('mode != "assistant"') ||
+    !firmwareApp.includes("UiActionType::FocusStart") ||
+    !firmwareApp.includes("UiActionType::ReminderSnooze") ||
+    !firmwareApp.includes("UiActionType::SceneRun")
+  ) {
+    throw new Error("Tab5 v0.5 必须端到端接入桌面助理语音、专注、提醒与白名单场景命令");
   }
   const ledcClockSourceIndex = firmwareApp.indexOf(
     "ledcSetClockSource(LEDC_USE_PLL_DIV_CLK);",

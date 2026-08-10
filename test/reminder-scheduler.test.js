@@ -59,6 +59,10 @@ test("reminder scheduler creates, fires, snoozes, completes, and deduplicates", 
   assert.equal(events.at(-1).announce, true);
   const firstEventId = testbed.store.snapshot().assistant.event.id;
   assert.match(firstEventId, /:0$/);
+  assert.equal(
+    testbed.store.snapshot().assistant.event.subjectId,
+    created.reminder.id,
+  );
 
   const snoozed = await testbed.scheduler.snooze(created.reminder.id, "10m", {
     commandId: "reminder-snooze-0001",

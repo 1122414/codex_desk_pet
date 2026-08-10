@@ -112,6 +112,7 @@ test("focus completion is persisted once, emits prioritized cards, and deduplica
     roundsToday: 1,
   });
   assert.equal(testbed.store.snapshot().assistant.event.type, "focus.completed");
+  assert.equal(testbed.store.snapshot().assistant.event.subjectId, "short");
   await testbed.service.refresh();
   assert.equal((await testbed.repository.load()).history.length, 1);
 
@@ -119,6 +120,7 @@ test("focus completion is persisted once, emits prioritized cards, and deduplica
   await testbed.service.refresh();
   assert.equal(testbed.service.snapshot().status, "idle");
   assert.equal(testbed.store.snapshot().assistant.event.type, "focus.rest-completed");
+  assert.equal(testbed.store.snapshot().assistant.event.subjectId, "short");
   testbed.store.dismissAssistantEvent(testbed.store.snapshot().assistant.event.id);
   assert.equal(testbed.store.snapshot().assistant.event, null);
 

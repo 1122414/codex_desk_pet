@@ -12,6 +12,15 @@
 
 namespace codex::firmware {
 
+enum class UiPage : std::uint8_t {
+  Home,
+  Focus,
+  Record,
+  Scenes,
+  More,
+  WorkStatus,
+};
+
 enum class UiActionType : std::uint8_t {
   None,
   PreviousPet,
@@ -22,12 +31,24 @@ enum class UiActionType : std::uint8_t {
   VoiceStop,
   VoiceEndCall,
   CameraCapture,
+  FocusStart,
+  FocusPause,
+  FocusResume,
+  FocusStop,
+  FocusSkip,
+  ReminderComplete,
+  ReminderSnooze,
+  ReminderDismiss,
+  SceneRun,
+  EventDismiss,
+  Navigate,
   SubmitPairingCode,
 };
 
 struct UiAction {
   UiActionType type = UiActionType::None;
   String value;
+  String option;
 };
 
 class Tab5Ui {
@@ -51,6 +72,13 @@ class Tab5Ui {
  private:
   UiAction pollTouch(const Snapshot& snapshot, std::uint64_t now_ms, bool paired);
   UiAction mapInputAction(const InputAction& action);
+  UiAction pageTouch(
+      const Snapshot& snapshot,
+      Point point,
+      TouchPhase phase,
+      std::uint64_t now_ms);
+  UiAction eventAction(const Snapshot& snapshot, std::size_t action_index);
+  void navigate(UiPage page);
   UiAction pairingTouch(Point point, TouchPhase phase);
   void drawPairingCode();
   void drawNormal(
@@ -68,6 +96,20 @@ class Tab5Ui {
   void drawConversation(
       const Snapshot& snapshot,
       const String& connection_detail);
+  void drawHome(const Snapshot& snapshot, std::uint64_t now_ms);
+  void drawPetPanel(const Snapshot& snapshot, std::uint64_t now_ms);
+  void drawFocusPage(const Snapshot& snapshot, std::uint64_t now_ms);
+  void drawFocusCountdown(const Snapshot& snapshot, std::uint64_t now_ms);
+  void drawRecordPage(const Snapshot& snapshot, std::uint64_t now_ms);
+  void drawScenesPage(const Snapshot& snapshot);
+  void drawMorePage(const Snapshot& snapshot);
+  void drawWorkStatusPage(const Snapshot& snapshot);
+  void drawAssistantEvent(const AssistantEvent& event);
+  void drawPageHeader(const String& title, const String& subtitle = "");
+  void drawActionButton(
+      const Rect& bounds,
+      const String& label,
+      std::uint16_t color = 0);
   void drawStatus(
       const Snapshot& snapshot,
       std::uint64_t now_ms,
@@ -89,6 +131,13 @@ class Tab5Ui {
   std::uint64_t currentUnixSeconds(
       const Snapshot& snapshot,
       std::uint64_t now_ms);
+  std::uint64_t focusRemainingSeconds(
+      const Snapshot& snapshot,
+      std::uint64_t now_ms);
+  String formatLocalTime(
+      std::uint64_t unix_ms,
+      std::int16_t utc_offset_minutes,
+      bool include_date = false) const;
 
   static constexpr std::int16_t kScreenWidth = 1280;
   static constexpr std::int16_t kScreenHeight = 720;
@@ -99,6 +148,20 @@ class Tab5Ui {
   static constexpr Rect kPhoneCallButton{112, 626, 132, 56};
   static constexpr Rect kCameraButton{254, 626, 96, 56};
   static constexpr Rect kConversationArea{464, 88, 792, 594};
+  static constexpr Rect kHomeNextCard{464, 88, 792, 134};
+  static constexpr Rect kHomeFocusButton{464, 242, 374, 204};
+  static constexpr Rect kHomeRecordButton{854, 242, 402, 204};
+  static constexpr Rect kHomeScenesButton{464, 462, 374, 220};
+  static constexpr Rect kHomeMoreButton{854, 462, 402, 220};
+  static constexpr Rect kBackButton{32, 94, 108, 54};
+  static constexpr Rect kFocusCountdownArea{190, 178, 900, 130};
+  static constexpr Rect kFocusPrimaryButton{190, 520, 360, 112};
+  static constexpr Rect kFocusSecondaryButton{580, 520, 260, 112};
+  static constexpr Rect kFocusTertiaryButton{870, 520, 220, 112};
+  static constexpr Rect kRecordVoiceButton{250, 226, 780, 156};
+  static constexpr Rect kMoreWorkButton{190, 196, 420, 146};
+  static constexpr Rect kMoreCameraButton{670, 196, 420, 146};
+  static constexpr Rect kEventCard{48, 100, 1184, 584};
   static constexpr Rect kTaskListArea{464, 288, 758, 390};
   static constexpr Rect kDeclineButton{540, 554, 292, 104};
   static constexpr Rect kAcceptButton{864, 554, 356, 104};
@@ -127,6 +190,11 @@ class Tab5Ui {
   bool voice_touch_active_ = false;
   String voice_touch_mode_;
   bool camera_touch_active_ = false;
+  bool page_touch_active_ = false;
+  Rect page_touch_bounds_{};
+  UiAction page_touch_action_{};
+  Point touch_start_{};
+  bool touch_moved_ = false;
   bool voice_recording_ = false;
   String voice_mode_;
   bool phone_call_active_ = false;
@@ -148,6 +216,8 @@ class Tab5Ui {
   std::uint64_t look_until_ = 0;
   std::uint64_t rendered_fingerprint_ = 0;
   std::uint8_t rendered_pet_frame_index_ = UINT8_MAX;
+  std::uint64_t rendered_focus_second_ = UINT64_MAX;
+  UiPage page_ = UiPage::Home;
   bool pairing_screen_rendered_ = false;
   bool normal_screen_rendered_ = false;
   String rendered_pairing_code_;

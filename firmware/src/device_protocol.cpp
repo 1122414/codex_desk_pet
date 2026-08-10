@@ -428,6 +428,10 @@ bool DeviceProtocolClient::sendVoiceStart(const String& mode) {
       [&mode](JsonObject payload) { payload["mode"] = mode; });
 }
 
+bool DeviceProtocolClient::sendAssistantVoiceStart() {
+  return sendCommand("assistant.voice.start", [](JsonObject) {});
+}
+
 bool DeviceProtocolClient::sendVoiceAudio(
     const std::uint8_t* pcm,
     const std::size_t byte_count,
@@ -465,12 +469,64 @@ bool DeviceProtocolClient::sendVoiceAudio(
       });
 }
 
-bool DeviceProtocolClient::sendVoiceStop(const bool cancel) {
+bool DeviceProtocolClient::sendVoiceStop(
+    const bool cancel,
+    const bool assistant) {
   return sendCommand(
-      "voice.stop",
+      assistant ? "assistant.voice.stop" : "voice.stop",
       [cancel](JsonObject payload) {
         if (cancel) payload["cancel"] = true;
       });
+}
+
+bool DeviceProtocolClient::sendFocusAction(
+    const String& action,
+    const String& preset_id) {
+  if (
+      action != "start" && action != "pause" && action != "resume" &&
+      action != "stop" && action != "skip") return false;
+  if (action == "start" && (preset_id.isEmpty() || preset_id.length() > 64)) {
+    return false;
+  }
+  return sendCommand(
+      "focus." + action,
+      [&action, &preset_id](JsonObject payload) {
+        if (action == "start") payload["presetId"] = preset_id;
+      });
+}
+
+bool DeviceProtocolClient::sendReminderAction(
+    const String& action,
+    const String& reminder_id,
+    const String& option) {
+  if (
+      (action != "complete" && action != "snooze" && action != "dismiss") ||
+      reminder_id.isEmpty() || reminder_id.length() > 128) {
+    return false;
+  }
+  if (
+      action == "snooze" && option != "10m" && option != "1h" &&
+      option != "tomorrow") return false;
+  return sendCommand(
+      "reminder." + action,
+      [&action, &reminder_id, &option](JsonObject payload) {
+        payload["reminderId"] = reminder_id;
+        if (action == "snooze") payload["option"] = option;
+      });
+}
+
+bool DeviceProtocolClient::sendSceneRun(const String& scene_id) {
+  if (scene_id.isEmpty() || scene_id.length() > 64) return false;
+  return sendCommand(
+      "scene.run",
+      [&scene_id](JsonObject payload) { payload["sceneId"] = scene_id; });
+}
+
+bool DeviceProtocolClient::sendEventDismiss(const String& event_id) {
+  if (event_id.isEmpty() || event_id.length() > 128) return false;
+  return sendCommand(
+      "event.dismiss",
+      [&event_id](JsonObject payload) { payload["eventId"] = event_id; });
 }
 
 bool DeviceProtocolClient::sendVisionBegin(
@@ -1022,6 +1078,157 @@ void DeviceProtocolClient::handleSnapshot(const JsonObjectConst payload) {
         boundedString(companion["reply"] | "", 240);
     snapshot.companion.error =
         boundedString(companion["error"] | "", 160);
+  }
+  if (payload["assistant"].is<JsonObjectConst>()) {
+    const auto assistant = payload["assistant"].as<JsonObjectConst>();
+    snapshot.assistant.event_speech_enabled =
+        assistant["eventSpeechEnabled"] | true;
+    snapshot.assistant.voice_reminder_enabled =
+        assistant["voiceReminderEnabled"] | true;
+    if (assistant["focusPresets"].is<JsonArrayConst>()) {
+      const auto presets = assistant["focusPresets"].as<JsonArrayConst>();
+      const auto count = std::min<std::size_t>(presets.size(), 8);
+      snapshot.assistant.focus_presets.reserve(count);
+      for (std::size_t index = 0; index < count; ++index) {
+        const auto value = presets[index].as<JsonObjectConst>();
+        FocusPreset preset;
+        preset.id = boundedString(value["id"] | "", 64);
+        preset.label = boundedString(value["label"] | "", 80);
+        preset.focus_minutes = static_cast<std::uint16_t>(
+            std::clamp<int>(value["focusMinutes"] | 25, 5, 180));
+        preset.rest_minutes = static_cast<std::uint8_t>(
+            std::clamp<int>(value["restMinutes"] | 5, 1, 60));
+        if (!preset.id.empty() && !preset.label.empty()) {
+          snapshot.assistant.focus_presets.push_back(std::move(preset));
+        }
+      }
+    }
+    if (assistant["scenes"].is<JsonArrayConst>()) {
+      const auto scenes = assistant["scenes"].as<JsonArrayConst>();
+      const auto count = std::min<std::size_t>(scenes.size(), 8);
+      snapshot.assistant.scenes.reserve(count);
+      for (std::size_t index = 0; index < count; ++index) {
+        const auto value = scenes[index].as<JsonObjectConst>();
+        SceneSummary scene;
+        scene.id = boundedString(value["id"] | "", 64);
+        scene.label = boundedString(value["label"] | "", 80);
+        scene.icon = boundedString(value["icon"] | "", 32);
+        if (!scene.id.empty() && !scene.label.empty()) {
+          snapshot.assistant.scenes.push_back(std::move(scene));
+        }
+      }
+    }
+    if (assistant["focus"].is<JsonObjectConst>()) {
+      const auto focus = assistant["focus"].as<JsonObjectConst>();
+      const auto status = boundedString(focus["status"] | "idle", 16);
+      snapshot.assistant.focus.status =
+          status == "focusing" || status == "resting" || status == "paused"
+          ? status
+          : "idle";
+      snapshot.assistant.focus.preset_id =
+          boundedString(focus["presetId"] | "", 64);
+      snapshot.assistant.focus.focus_minutes = static_cast<std::uint16_t>(
+          std::clamp<int>(focus["focusMinutes"] | 0, 0, 180));
+      snapshot.assistant.focus.rest_minutes = static_cast<std::uint8_t>(
+          std::clamp<int>(focus["restMinutes"] | 0, 0, 60));
+      snapshot.assistant.focus.started_at =
+          focus["startedAt"].as<std::uint64_t>();
+      snapshot.assistant.focus.ends_at =
+          focus["endsAt"].as<std::uint64_t>();
+      snapshot.assistant.focus.remaining_ms =
+          focus["remainingMs"].as<std::uint64_t>();
+      snapshot.assistant.focus.paused_phase =
+          boundedString(focus["pausedPhase"] | "", 16);
+      snapshot.assistant.focus.completed_rounds =
+          focus["completedRounds"] | 0;
+      snapshot.assistant.focus.minutes_today = static_cast<std::uint32_t>(
+          std::clamp<int>(focus["statistics"]["minutesToday"] | 0, 0, 1'440));
+      snapshot.assistant.focus.rounds_today = static_cast<std::uint16_t>(
+          std::clamp<int>(focus["statistics"]["roundsToday"] | 0, 0, 288));
+    }
+    if (assistant["reminders"].is<JsonObjectConst>()) {
+      const auto reminders = assistant["reminders"].as<JsonObjectConst>();
+      snapshot.assistant.pending_reminder_count = static_cast<std::uint16_t>(
+          std::clamp<int>(reminders["pendingCount"] | 0, 0, 200));
+      if (reminders["next"].is<JsonObjectConst>()) {
+        const auto next = reminders["next"].as<JsonObjectConst>();
+        snapshot.assistant.next_reminder.id =
+            boundedString(next["id"] | "", 128);
+        snapshot.assistant.next_reminder.text =
+            boundedString(next["text"] | "", 240);
+        snapshot.assistant.next_reminder.due_at =
+            next["dueAt"].as<std::uint64_t>();
+        snapshot.assistant.next_reminder.present =
+            !snapshot.assistant.next_reminder.id.empty() &&
+            !snapshot.assistant.next_reminder.text.empty() &&
+            snapshot.assistant.next_reminder.due_at > 0;
+      }
+    }
+    if (assistant["calendar"].is<JsonObjectConst>()) {
+      const auto calendar = assistant["calendar"].as<JsonObjectConst>();
+      snapshot.assistant.calendar.enabled = calendar["enabled"] | false;
+      snapshot.assistant.calendar.status =
+          boundedString(calendar["status"] | "disabled", 16);
+      snapshot.assistant.calendar.all_day_count = static_cast<std::uint8_t>(
+          std::clamp<int>(calendar["allDayCount"] | 0, 0, 20));
+      snapshot.assistant.calendar.error =
+          boundedString(calendar["error"] | "", 240);
+      if (calendar["nextEvent"].is<JsonObjectConst>()) {
+        const auto next = calendar["nextEvent"].as<JsonObjectConst>();
+        snapshot.assistant.calendar.next_event.id =
+            boundedString(next["id"] | "", 128);
+        snapshot.assistant.calendar.next_event.title =
+            boundedString(next["title"] | "", 120);
+        snapshot.assistant.calendar.next_event.starts_at =
+            next["startsAt"].as<std::uint64_t>();
+        snapshot.assistant.calendar.next_event.ends_at =
+            next["endsAt"].as<std::uint64_t>();
+        snapshot.assistant.calendar.next_event.present =
+            !snapshot.assistant.calendar.next_event.id.empty() &&
+            !snapshot.assistant.calendar.next_event.title.empty() &&
+            snapshot.assistant.calendar.next_event.starts_at > 0;
+      }
+    }
+    if (assistant["event"].is<JsonObjectConst>()) {
+      const auto event = assistant["event"].as<JsonObjectConst>();
+      snapshot.assistant.event.id =
+          boundedString(event["id"] | "", 128);
+      snapshot.assistant.event.type =
+          boundedString(event["type"] | "", 64);
+      snapshot.assistant.event.subject_id =
+          boundedString(event["subjectId"] | "", 128);
+      snapshot.assistant.event.title =
+          boundedString(event["title"] | "", 120);
+      snapshot.assistant.event.detail =
+          boundedString(event["detail"] | "", 320);
+      snapshot.assistant.event.occurred_at =
+          event["occurredAt"].as<std::uint64_t>();
+      if (event["actions"].is<JsonArrayConst>()) {
+        for (const auto action : event["actions"].as<JsonArrayConst>()) {
+          const auto* text = action.as<const char*>();
+          if (text == nullptr || snapshot.assistant.event.actions.size() >= 4) continue;
+          const auto value = boundedString(text, 16);
+          if (
+              value == "dismiss" || value == "complete" ||
+              value == "snooze-10" || value == "snooze-60" ||
+              value == "start-focus" || value == "open-mac") {
+            snapshot.assistant.event.actions.push_back(value);
+          }
+        }
+      }
+      snapshot.assistant.event.present =
+          !snapshot.assistant.event.id.empty() &&
+          !snapshot.assistant.event.type.empty() &&
+          !snapshot.assistant.event.title.empty();
+    }
+  }
+  if (payload["capabilities"].is<JsonObjectConst>()) {
+    const auto capabilities = payload["capabilities"].as<JsonObjectConst>();
+    snapshot.capabilities.voice = capabilities["voice"] | false;
+    snapshot.capabilities.vision = capabilities["vision"] | false;
+    snapshot.capabilities.sound = capabilities["sound"] | false;
+    snapshot.capabilities.desk_assistant =
+        capabilities["deskAssistant"] | false;
   }
   snapshot.telemetry.battery_percent =
       std::min<int>(payload["telemetry"]["batteryPercent"] | 100, 100);

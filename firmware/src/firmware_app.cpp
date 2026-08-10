@@ -193,6 +193,7 @@ void FirmwareApp::loop() {
   const auto voice_was_recording = voice_.recording();
   const auto voice_was_care = voice_.mode() == "care";
   const auto voice_was_phone = voice_.mode() == "phone";
+  const auto voice_was_assistant = voice_.mode() == "assistant";
   voice_.poll();
   if (voice_was_recording && !voice_.recording()) {
     audio_.setPaused(false);
@@ -200,7 +201,9 @@ void FirmwareApp::loop() {
     switch (voice_.lastStopReason()) {
       case VoiceStopReason::SpeechComplete:
       case VoiceStopReason::Manual:
-        connection_detail_ = voice_was_phone ? "……" : "正在识别";
+        connection_detail_ = voice_was_phone
+            ? "……"
+            : (voice_was_assistant ? "正在整理速记" : "正在识别");
         break;
       case VoiceStopReason::NoSpeechTimeout:
         connection_detail_ = voice_was_phone ? "没有听清，再说一次。" : "已结束聆听";
@@ -718,7 +721,9 @@ void FirmwareApp::handleUiAction(const UiAction& action) {
         break;
       }
       if (voice_.stop()) {
-        connection_detail_ = "正在识别";
+        connection_detail_ = action.value == "assistant"
+            ? "正在整理速记"
+            : "正在识别";
       }
       audio_.setPaused(false);
       ui_.setVoiceRecording(false);
@@ -744,6 +749,64 @@ void FirmwareApp::handleUiAction(const UiAction& action) {
           connection_detail_ = error;
         }
       }
+      break;
+    case UiActionType::FocusStart:
+      if (client != nullptr && client->sendFocusAction("start", action.value)) {
+        if (!action.option.isEmpty()) client->sendEventDismiss(action.option);
+        connection_detail_ = "专注已开始";
+      } else {
+        connection_detail_ = "无法开始专注";
+      }
+      break;
+    case UiActionType::FocusPause:
+      connection_detail_ = client != nullptr && client->sendFocusAction("pause")
+          ? "专注已暂停"
+          : "无法暂停专注";
+      break;
+    case UiActionType::FocusResume:
+      connection_detail_ = client != nullptr && client->sendFocusAction("resume")
+          ? "继续专注"
+          : "无法继续专注";
+      break;
+    case UiActionType::FocusStop:
+      connection_detail_ = client != nullptr && client->sendFocusAction("stop")
+          ? "专注已结束"
+          : "无法结束专注";
+      break;
+    case UiActionType::FocusSkip:
+      connection_detail_ = client != nullptr && client->sendFocusAction("skip")
+          ? "已切换专注阶段"
+          : "无法切换专注阶段";
+      break;
+    case UiActionType::ReminderComplete:
+      connection_detail_ = client != nullptr &&
+              client->sendReminderAction("complete", action.value)
+          ? "提醒已完成"
+          : "无法完成提醒";
+      break;
+    case UiActionType::ReminderSnooze:
+      connection_detail_ = client != nullptr &&
+              client->sendReminderAction("snooze", action.value, action.option)
+          ? "提醒已稍后"
+          : "无法推迟提醒";
+      break;
+    case UiActionType::ReminderDismiss:
+      connection_detail_ = client != nullptr &&
+              client->sendReminderAction("dismiss", action.value)
+          ? "提醒已忽略"
+          : "无法忽略提醒";
+      break;
+    case UiActionType::SceneRun:
+      connection_detail_ = client != nullptr && client->sendSceneRun(action.value)
+          ? "场景正在执行"
+          : "无法执行场景";
+      break;
+    case UiActionType::EventDismiss:
+      connection_detail_ = client != nullptr && client->sendEventDismiss(action.value)
+          ? "消息已关闭"
+          : "无法关闭消息";
+      break;
+    case UiActionType::Navigate:
       break;
     case UiActionType::SubmitPairingCode:
       usb_client_.setPairingCode(action.value);

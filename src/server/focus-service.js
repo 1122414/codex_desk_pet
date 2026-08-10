@@ -325,6 +325,7 @@ export class FocusService extends EventEmitter {
         events.push({
           id: `focus:completed:${historyId}`,
           type: "focus.completed",
+          subjectId: state.presetId,
           title: "专注完成",
           detail: `完成 ${state.focusMinutes} 分钟专注`,
           occurredAt,
@@ -341,6 +342,7 @@ export class FocusService extends EventEmitter {
       events.push({
         id: `focus:rest-completed:${occurredAt}`,
         type: "focus.rest-completed",
+        subjectId: state.presetId,
         title: "休息结束",
         detail: "可以开始下一轮专注了",
         occurredAt,

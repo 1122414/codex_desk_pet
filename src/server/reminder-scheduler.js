@@ -283,6 +283,7 @@ export class ReminderScheduler extends EventEmitter {
     return {
       id: eventId(reminder),
       type: "reminder.due",
+      subjectId: reminder.id,
       title: reminder.text,
       detail: "提醒时间到了",
       occurredAt: reminder.dueAt,
