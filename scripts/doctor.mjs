@@ -6,7 +6,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcClient } from "../src/server/json-rpc-client.js";
 import { inspectCodexHookInstallation } from "../src/server/codex-hook-installer.js";
-import { verifyFirmwareRelease } from "../src/server/firmware-release.js";
+import {
+  createFirmwareWritePlan,
+  sha256,
+  verifyFirmwareRelease,
+} from "../src/server/firmware-release.js";
 import { LocalSpeechRecognizer } from "../src/server/local-speech-recognizer.js";
 import {
   DEVICE_BOARD_ID,
@@ -23,6 +27,9 @@ const requiredMethods = [
   "item/fileChange/requestApproval",
   "item/permissions/requestApproval",
 ];
+const PREVIOUS_FACTORY_VERSION = "0.3.0";
+const NVS_START = 0x009000;
+const NVS_END = 0x00e000;
 
 function run(command, args) {
   const result = spawnSync(command, args, {
@@ -47,6 +54,33 @@ async function readTree(directory) {
     }
   }
   return contents;
+}
+
+async function verifyArchivedFactoryRelease(directory, expectedVersion) {
+  const rootDirectory = path.resolve(directory);
+  const manifest = JSON.parse(await readFile(path.join(rootDirectory, "manifest.json"), "utf8"));
+  if (
+    manifest?.product !== "codex-desk-buddy" ||
+    manifest?.releaseVersion !== expectedVersion ||
+    manifest?.firmwareVersion !== expectedVersion ||
+    typeof manifest?.factoryImage?.file !== "string" ||
+    !Number.isSafeInteger(manifest?.factoryImage?.bytes) ||
+    typeof manifest?.factoryImage?.sha256 !== "string"
+  ) {
+    throw new Error("旧版工厂镜像清单无效");
+  }
+  const target = path.resolve(rootDirectory, manifest.factoryImage.file);
+  if (path.dirname(target) !== rootDirectory) throw new Error("旧版工厂镜像路径越界");
+  const data = await readFile(target);
+  if (data.length !== manifest.factoryImage.bytes || sha256(data) !== manifest.factoryImage.sha256) {
+    throw new Error("旧版工厂镜像哈希不匹配");
+  }
+  return {
+    version: expectedVersion,
+    file: manifest.factoryImage.file,
+    bytes: data.length,
+    sha256: manifest.factoryImage.sha256,
+  };
 }
 
 const report = {
@@ -103,6 +137,13 @@ const report = {
     directory: `dist/firmware/v${DEVICE_FIRMWARE_VERSION}`,
     verified: false,
     factoryImage: null,
+    error: null,
+  },
+  recovery: {
+    previousReleaseDirectory: `dist/firmware/v${PREVIOUS_FACTORY_VERSION}`,
+    archivedFactoryVerified: false,
+    archivedFactoryImage: null,
+    normalUpgradePreservesNvs: false,
     error: null,
   },
 };
@@ -201,8 +242,25 @@ try {
     bytes: manifest.factoryImage.bytes,
     sha256: manifest.factoryImage.sha256,
   };
+  const updatePlan = createFirmwareWritePlan(manifest);
+  report.recovery.normalUpgradePreservesNvs = updatePlan.every((entry) => {
+    const component = manifest.components.find((candidate) => candidate.name === entry.name);
+    return component && (
+      component.offset + component.bytes <= NVS_START || component.offset >= NVS_END
+    );
+  });
 } catch (error) {
   report.firmwareRelease.error = error.message;
+}
+
+try {
+  report.recovery.archivedFactoryImage = await verifyArchivedFactoryRelease(
+    path.join(root, report.recovery.previousReleaseDirectory),
+    PREVIOUS_FACTORY_VERSION,
+  );
+  report.recovery.archivedFactoryVerified = true;
+} catch (error) {
+  report.recovery.error = error.message;
 }
 
 report.ok = Boolean(
@@ -215,7 +273,9 @@ report.ok = Boolean(
   report.platformio.available &&
   report.localWhisper.executable &&
   report.localWhisper.modelReady &&
-  report.firmwareRelease.verified
+  report.firmwareRelease.verified &&
+  report.recovery.archivedFactoryVerified &&
+  report.recovery.normalUpgradePreservesNvs
 );
 
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

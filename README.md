@@ -20,7 +20,7 @@ Codex Desk Buddy 是面向 M5Stack Tab5 Kit（SKU `K145`，ESP32-P4 + ESP32-C6�
 - 真机每 30 秒上报电量、充电状态、Wi‑Fi RSSI 和 ESP32-P4 芯片温度；Bridge 诊断同时提供 RSS/堆内存，供 24 小时验收记录器分析趋势。
 - Pet 对话通过临时只读 Codex 会话完成；Tab5 PCM 语音先在电脑用本地 `whisper-cli` 多语言模型转写，再进入对话；语音命令仍须在设备上明确确认后才创建可执行任务。
 - Tab5 自带 2MP MIPI 摄像头可手动拍照，ESP32-P4 硬件编码 JPEG，经已认证的 USB/Wi‑Fi 加密分块传输后交给临时只读多模态会话观察；图片分析后立即删除。
-- 主动关怀默认在 10～30 分钟内随机选择下一次观察；AI 可以保持安静、主动开口或建议更早复查。没有 6 小时冷却，只有默认 90 秒的技术性重复拍照保护。
+- 新安装默认关闭主动关怀；用户明确开启后才在 10～30 分钟内随机选择下一次观察。AI 可以保持安静、主动开口或建议更早复查；没有 6 小时冷却，只有默认 90 秒的技术性重复拍照保护。
 - 摄像头观察、用户回答、动作结果和后续对话使用同一个 Care 会话；会话失效时用本地摘要和近期事件恢复上下文。
 - 主动开口的 TTS 播放完成后自动进入半双工聆听，静音或超时后结束本轮；AI 可继续回答并再次聆听，用户也可以随时停止。
 - AI 动作严格限定为立即观察、安排复查、Tab5 亮度/音量、Mac 音量以及用户配置的应用和媒体预设；每个动作带幂等键，执行结果会回传给同一 Care 会话。
@@ -175,7 +175,7 @@ TTS 使用独立的 `voice_data` 分区；只烧录应用固件不会得到语�
 npm run flash:firmware -- --port /dev/cu.usbmodemXXXX
 ```
 
-脚本会在接触设备前校验清单、所有组件和整机镜像；不会自动猜测串口，也不会默认擦除整片 Flash。完整新手安装与恢复步骤见 [安装与恢复](docs/install-and-recovery.md)。当前 Tab5 已完成整机烧录、USB 枚举、真实账户配对、加密 USB 状态同步和触摸硬件诊断；扬声器试听、无线和长稳仍按真机清单验收。
+脚本会在接触设备前校验清单、所有组件和整机镜像；普通升级按组件写入并避开 NVS，只有显式 `--erase` 才使用工厂镜像并清除配对/Wi‑Fi。完整新手安装、v0.3 恢复基线与回退步骤见 [安装与恢复](docs/install-and-recovery.md)。旧版 Tab5 已有烧录、USB、配对和触摸证据；v0.5 仍按真机清单验收。
 
 ## 验证
 
@@ -190,17 +190,17 @@ npm run acceptance:hardware -- --device-id <已配对设备 ID>
 ```
 
 - `npm test`：运行领域、协议、审批、配对、传输、Pet 资源与 HTTP 安全测试。
-- `npm run test:virtual-tab5`：使用临时虚拟设备完成真实协议的一次性配对、加密 USB/Wi-Fi 双链路、28,114,944 Bytes V2 Pet 转换/安装、遥测、审批、USB 断开后的 Wi-Fi 接管，以及主动观察、三轮自动语音、白名单动作、重复抑制和故障恢复。
-- `npm run doctor`：检查 Node、Codex 实际连接与必要 Schema 方法、PlatformIO 和完整固件包；输出不包含线程标题或凭据。
+- `npm run test:virtual-tab5`：使用临时虚拟设备完成专注、提醒、场景、日历拒绝降级、有限 Codex 事件卡、服务重启、时间跳变、跨链路重复命令和损坏存储，并继续覆盖加密配对、28,114,944 Bytes V2 Pet、审批、USB→Wi-Fi 和主动关怀闭环。
+- `npm run doctor`：检查 Node、Codex 实际连接与必要 Schema、Hooks、本地语音、PlatformIO、v0.5 发布包、v0.3 恢复镜像和普通升级的 NVS 避让；输出不包含线程标题、提醒正文或凭据。
 - `npm run check`：先检查全部 JavaScript 语法，再运行测试。
 - `npm run test:firmware`：使用本机 C++17 编译器运行不依赖硬件的固件状态机、动画、输入、重连、序号与资源恢复测试。
 - `npm run setup:firmware-tts`：下载并校验 Espressif 官方离线中文 TTS 库、许可与语音数据。
 - `npm run build:firmware`：使用真实 ESP32-P4 工具链链接 TTS 并编译完整 Tab5 固件。
-- `npm run release:firmware`：重新构建并生成经过逐文件 SHA‑256 校验的完整工厂镜像。
-- `npm run flash:firmware -- --port <串口>`：验证发布包后写入明确指定的 Tab5；只有显式增加 `--erase` 才会先整片擦除。
+- `npm run release:firmware`：重新构建并生成经过逐文件 SHA‑256 校验的普通升级组件和完整恢复镜像。
+- `npm run flash:firmware -- --port <串口>`：默认写独立组件并保留 NVS；只有显式增加 `--erase` 才会擦除并写完整工厂镜像。
 - `npm run test:stability`：运行可复现的长循环与故障注入，打印每类实际完成次数，再运行固件核心压力测试。
 - `npm run smoke:codex`：真实启动 App Server 并读取最近线程，然后立即关闭。
-- `npm run acceptance:hardware`：连接真机后每 30 秒保存一次原子检查点，连续 24 小时记录定时观察、同一会话五轮对话、白名单动作、重复/失败、Wi‑Fi 重连、Bridge RSS、电量和芯片温度；中断后可用 `--resume <报告路径>` 继续。
+- `npm run acceptance:hardware`：连接真机后每 30 秒保存一次原子检查点，连续 24 小时记录专注/重启恢复、提醒、场景、日历降级、Codex 事件卡、关怀对话、重复/失败、Wi‑Fi 重连、Bridge RSS、电量和芯片温度；中断后可用 `--resume <报告路径>` 继续。
 
 ## 重要边界
 

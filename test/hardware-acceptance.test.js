@@ -12,6 +12,19 @@ const startedAt = 2_000_000_000_000;
 function sample(occurredAt, {
   connected = true,
   rssBytes = 80 * 1024 * 1024,
+  uptimeSeconds = 1_000,
+  focusStatus = "focusing",
+  focusReason = "started",
+  completedRounds = 0,
+  calendarStatus = "ready",
+  eventType = "codex.needs-input",
+  reminders = [{
+    id: "reminder-acceptance",
+    status: "pending",
+    dueAt: startedAt + 60_000,
+    snoozeCount: 0,
+  }],
+  sceneExecutions = [],
 } = {}) {
   return normalizeHardwareAcceptanceSample({
     occurredAt,
@@ -19,6 +32,22 @@ function sample(occurredAt, {
       care: { status: "idle", conversationId: "care-thread-1" },
       voice: { status: "idle" },
       vision: { status: "idle" },
+      capabilities: { deskAssistant: true },
+      assistant: {
+        focus: {
+          status: focusStatus,
+          presetId: focusStatus === "idle" ? null : "standard",
+          completedRounds,
+          reason: focusReason,
+        },
+        calendar: {
+          status: calendarStatus,
+          nextEvent: calendarStatus === "ready"
+            ? { startsAt: startedAt + 10 * 60_000 }
+            : null,
+        },
+        event: { type: eventType, occurredAt },
+      },
       telemetry: {
         deviceId: "tab5-acceptance",
         batteryPercent: 75,
@@ -37,7 +66,7 @@ function sample(occurredAt, {
       },
       codex: { connected: true },
       runtime: {
-        uptimeSeconds: 1_000,
+        uptimeSeconds,
         memory: { rssBytes, heapUsedBytes: 20 * 1024 * 1024 },
       },
     },
@@ -53,6 +82,8 @@ function sample(occurredAt, {
       },
       compatibility: { compatible: true },
     }],
+    reminders,
+    sceneExecutions,
     deviceId: "tab5-acceptance",
   });
 }
@@ -80,8 +111,66 @@ test("hardware acceptance proves the complete physical evidence contract", () =>
   });
   record.samples.push(
     sample(startedAt),
-    sample(startedAt + 60_000, { connected: false }),
-    sample(startedAt + 120_000, { rssBytes: 82 * 1024 * 1024 }),
+    sample(startedAt + 30_000, {
+      connected: false,
+      uptimeSeconds: 1_030,
+      focusStatus: "paused",
+      focusReason: "paused",
+      eventType: "codex.completed",
+      reminders: [{
+        id: "reminder-acceptance",
+        status: "fired",
+        dueAt: startedAt + 30_000,
+        snoozeCount: 0,
+      }],
+    }),
+    sample(startedAt + 60_000, {
+      uptimeSeconds: 10,
+      focusStatus: "paused",
+      focusReason: "paused",
+      calendarStatus: "denied",
+      eventType: "codex.blocked",
+      reminders: [{
+        id: "reminder-acceptance",
+        status: "pending",
+        dueAt: startedAt + 10 * 60_000,
+        snoozeCount: 1,
+      }],
+      sceneExecutions: [{
+        id: "scene-acceptance",
+        sceneId: "start-work",
+        status: "succeeded",
+        startedAt: startedAt + 50_000,
+        finishedAt: startedAt + 51_000,
+        steps: [
+          { type: "open_app" },
+          { type: "set_macos_volume" },
+          { type: "start_focus" },
+        ],
+      }],
+    }),
+    sample(startedAt + 90_000, {
+      uptimeSeconds: 40,
+      focusStatus: "focusing",
+      focusReason: "resumed",
+      calendarStatus: "denied",
+      eventType: "codex.blocked",
+      reminders: [{
+        id: "reminder-acceptance",
+        status: "pending",
+        dueAt: startedAt + 10 * 60_000,
+        snoozeCount: 1,
+      }],
+    }),
+    sample(startedAt + 120_000, {
+      rssBytes: 82 * 1024 * 1024,
+      uptimeSeconds: 70,
+      focusStatus: "idle",
+      focusReason: "stopped",
+      calendarStatus: "denied",
+      eventType: "codex.blocked",
+      reminders: [],
+    }),
   );
   const events = [
     completedEvent("scheduled", "observation.requested", 1_000, {
@@ -129,6 +218,9 @@ test("hardware acceptance proves the complete physical evidence contract", () =>
   });
   assert.equal(report.passed, true);
   assert.equal(report.checks.fiveRoundConversation.ok, true);
+  assert.equal(report.checks.focusRestartRecovery.ok, true);
+  assert.equal(report.checks.reminderLifecycle.ok, true);
+  assert.equal(report.checks.codexEventCards.ok, true);
   assert.equal(report.checks.wifiReconnect.ok, true);
   assert.equal(report.checks.temperatureRecorded.evidence.maximumC, 43.2);
 });

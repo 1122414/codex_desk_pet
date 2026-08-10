@@ -57,11 +57,19 @@
 - `telemetry.update`
 - `voice.start`
 - `voice.stop`
+- `assistant.voice.start`
+- `assistant.voice.stop`
+- `focus.start`、`focus.pause`、`focus.resume`、`focus.stop`、`focus.skip`
+- `reminder.create`、`reminder.complete`、`reminder.snooze`、`reminder.dismiss`
+- `scene.run`
+- `event.dismiss`
 - `camera.capture`
 - `device.brightness.set`
 - `device.volume.set`
 - `state.preview`
 - `wifi.provision`：只允许 Bridge 经已认证的 USB 会话发送，保存网络和 Bridge 地址后设备重启。
+
+固件 `0.5.0` 及以上收到的全量 `snapshot` 以 `assistant` 为桌面主线，包含专注、下一条提醒、只读日历摘要、白名单场景和一张有限事件卡；`task` 固定为 `null`，`tasks` 固定为空数组。旧于 `0.5.0` 且仍满足最低兼容版本的固件继续收到协议 v5 的旧任务字段，不会收到无法解析的助理状态。Codex 事件只包含标题、有限状态、发生时间和“回 Mac 查看”等动作，不包含工具名、推理文本或完整会话内容。
 
 ## 配对和双向认证
 
@@ -146,7 +154,7 @@
 - Bridge 把 PCM 汇成临时 WAV，使用本机 `whisper-cli` 多语言模型得到文字并立即删除临时音频；对话交给临时只读 Pet 会话，命令只进入设备确认队列，未确认时绝不创建可执行任务。
 - 手动拍照或 Bridge 的主动观察调度都会发送 `camera.capture`。P4 把相机 RGB565 帧硬件编码为不超过 512 KiB 的 JPEG，依次发送 `vision.capture.begin/chunk/end`。
 - Bridge 强制校验设备身份、USB/Wi‑Fi 链路、分块顺序、总大小与 SHA‑256；临时文件权限为 `0600`，多模态回合结束后立即删除。
-- 主动观察默认在 10～30 分钟内随机触发；AI 可根据本轮结果安排 1～120 分钟内的复查。没有固定 6 小时冷却，每台设备只保留默认 90 秒的技术性重复拍照保护。
+- 新安装默认关闭主动观察；用户明确开启后才在 10～30 分钟内随机触发，AI 可根据本轮结果安排 1～120 分钟内的复查。没有固定 6 小时冷却，每台设备只保留默认 90 秒的技术性重复拍照保护。
 - 图片、用户转写、动作执行结果和后续回复进入同一个只读、禁止工具的 Care 会话。AI 可以返回空话术保持安静，也可以用 `care.reply` 让设备朗读；朗读完成后设备自动进入半双工聆听，静音或超时后发送 `voice.stop`，再由同一个 Care 会话继续回答。
 - `care.reply` 带 `continueListening` 和 `autoListenSeconds`。设备只在 TTS 完成后启动麦克风，不会同时播放和录音；`care.stop` 会取消待启动或正在进行的自动聆听并停止当前关怀音频。
 - AI 只能提议 Bridge 设置中启用的动作：立即观察、安排复查、Tab5 亮度/音量、Mac 音量，以及用户预先配置的应用或媒体。Bridge 再做严格结构校验、范围校验、预设解析、超时和幂等去重；设备调整通过 `device.brightness.set` / `device.volume.set` 下发，并用 `command.result` 回传。

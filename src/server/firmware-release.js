@@ -40,10 +40,15 @@ function validArtifact(artifact) {
 
 export function createFirmwareManifest({
   releaseVersion = DEVICE_FIRMWARE_VERSION,
+  firmwareVersion = DEVICE_FIRMWARE_VERSION,
   components,
   factoryImage,
 } = {}) {
   if (
+    typeof releaseVersion !== "string" ||
+    typeof firmwareVersion !== "string" ||
+    !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(releaseVersion) ||
+    releaseVersion !== firmwareVersion ||
     !Array.isArray(components) ||
     components.length !== FIRMWARE_FLASH_LAYOUT.length ||
     !validArtifact(factoryImage)
@@ -66,7 +71,7 @@ export function createFirmwareManifest({
     schemaVersion: 1,
     product: "codex-desk-buddy",
     releaseVersion,
-    firmwareVersion: DEVICE_FIRMWARE_VERSION,
+    firmwareVersion,
     boardId: DEVICE_BOARD_ID,
     protocolVersion: DEVICE_PROTOCOL_VERSION,
     flashBytes: 16 * 1024 * 1024,
@@ -75,14 +80,17 @@ export function createFirmwareManifest({
   };
 }
 
-export function validateFirmwareManifest(manifest) {
+export function validateFirmwareManifest(
+  manifest,
+  { expectedFirmwareVersion = DEVICE_FIRMWARE_VERSION } = {},
+) {
   if (
     !manifest ||
     typeof manifest !== "object" ||
     Array.isArray(manifest) ||
     manifest.schemaVersion !== 1 ||
     manifest.product !== "codex-desk-buddy" ||
-    manifest.firmwareVersion !== DEVICE_FIRMWARE_VERSION ||
+    manifest.firmwareVersion !== expectedFirmwareVersion ||
     manifest.boardId !== DEVICE_BOARD_ID ||
     manifest.protocolVersion !== DEVICE_PROTOCOL_VERSION ||
     manifest.flashBytes !== 16 * 1024 * 1024
@@ -91,13 +99,17 @@ export function validateFirmwareManifest(manifest) {
   }
   return createFirmwareManifest({
     releaseVersion: manifest.releaseVersion,
+    firmwareVersion: expectedFirmwareVersion,
     components: manifest.components,
     factoryImage: manifest.factoryImage,
   });
 }
 
-export function createFirmwareWritePlan(manifest, { erase = false } = {}) {
-  const validated = validateFirmwareManifest(manifest);
+export function createFirmwareWritePlan(
+  manifest,
+  { erase = false, expectedFirmwareVersion = DEVICE_FIRMWARE_VERSION } = {},
+) {
+  const validated = validateFirmwareManifest(manifest, { expectedFirmwareVersion });
   if (erase) {
     return [{
       name: "factory",
@@ -124,11 +136,17 @@ async function verifyArtifact(directory, artifact) {
   return data;
 }
 
-export async function verifyFirmwareRelease(directory) {
+export async function verifyFirmwareRelease(
+  directory,
+  { expectedFirmwareVersion = DEVICE_FIRMWARE_VERSION } = {},
+) {
   const manifestPath = path.join(path.resolve(directory), "manifest.json");
   const raw = await readFile(manifestPath);
   if (raw.length > MAX_MANIFEST_BYTES) throw new Error("Firmware manifest is too large");
-  const manifest = validateFirmwareManifest(JSON.parse(raw.toString("utf8")));
+  const manifest = validateFirmwareManifest(
+    JSON.parse(raw.toString("utf8")),
+    { expectedFirmwareVersion },
+  );
   await Promise.all([
     verifyArtifact(directory, manifest.factoryImage),
     ...manifest.components.map((component) => verifyArtifact(directory, component)),

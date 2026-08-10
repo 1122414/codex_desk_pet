@@ -20,6 +20,8 @@ const REQUIRED_CAPABILITIES = Object.freeze([
   "camera",
 ]);
 const LIVE_EVIDENCE = new Set(["voice", "vision"]);
+const FOCUS_STATUSES = new Set(["idle", "focusing", "resting", "paused"]);
+const CALENDAR_STATUSES = new Set(["disabled", "unavailable", "denied", "ready", "failed"]);
 
 function parsePositiveInteger(value, name, fallback) {
   if (value === undefined) return fallback;
@@ -139,20 +141,27 @@ export function evaluateLiveTab5({ devices, snapshot, pets }) {
 
   requireCondition(snapshot?.connection?.status === "connected", "Codex Bridge 当前未连接");
   requireCondition(snapshot?.telemetry?.deviceId === device.deviceId, "遥测没有绑定当前真机");
+  requireCondition(snapshot?.capabilities?.deskAssistant === true, "Bridge 未开放 v0.5 桌面助理能力");
   requireCondition(snapshot?.capabilities?.voice === true, "Bridge 未开放语音能力");
   requireCondition(snapshot?.capabilities?.vision === true, "Bridge 未开放视觉能力");
-  requireCondition(snapshot?.accountTokens?.todayAvailable === true, "今日 Token 统计不可用");
-  requireCondition(Number.isSafeInteger(snapshot.accountTokens.today), "今日 Token 不是可靠整数");
-  requireCondition(Number.isSafeInteger(snapshot.tokens?.total), "当前任务 Token 不是可靠整数");
-
-  const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
-  requireCondition(tasks.length > 0, "Bridge 没有最近任务");
-  for (let index = 1; index < tasks.length; index += 1) {
-    requireCondition(
-      Number(tasks[index - 1].updatedAt) >= Number(tasks[index].updatedAt),
-      "最近任务没有按时间倒序排列",
-    );
-  }
+  requireCondition(
+    FOCUS_STATUSES.has(snapshot?.assistant?.focus?.status),
+    "专注状态不可用",
+  );
+  requireCondition(
+    Array.isArray(snapshot?.assistant?.focusPresets) && snapshot.assistant.focusPresets.length > 0,
+    "专注预设不可用",
+  );
+  requireCondition(
+    Number.isSafeInteger(snapshot?.assistant?.reminders?.pendingCount) &&
+      snapshot.assistant.reminders.pendingCount >= 0,
+    "提醒状态不可用",
+  );
+  requireCondition(
+    CALENDAR_STATUSES.has(snapshot?.assistant?.calendar?.status),
+    "日历降级状态不可用",
+  );
+  requireCondition(Array.isArray(snapshot?.assistant?.scenes), "场景摘要不可用");
 
   const availablePets = pets?.pets ?? [];
   requireCondition(
@@ -172,13 +181,19 @@ export function evaluateLiveTab5({ devices, snapshot, pets }) {
       storageReady: device.deviceInfo.health.storageReady,
       voiceDataReady: device.deviceInfo.health.voiceDataReady,
     },
+    assistant: {
+      focusStatus: snapshot.assistant.focus.status,
+      focusRoundsToday: snapshot.assistant.focus.statistics?.roundsToday ?? 0,
+      pendingReminders: snapshot.assistant.reminders.pendingCount,
+      calendarStatus: snapshot.assistant.calendar.status,
+      sceneCount: snapshot.assistant.scenes.length,
+    },
     codex: {
       connected: true,
-      visibleTasks: tasks.length,
-      newestTaskFirst: true,
-      currentTaskTokens: snapshot.tokens.total,
-      todayTokens: snapshot.accountTokens.today,
-      todayTokensAvailable: snapshot.accountTokens.todayAvailable,
+      workEventType: snapshot.assistant.event?.type?.startsWith("codex.")
+        ? snapshot.assistant.event.type
+        : null,
+      taskListExpectedOnDevice: false,
     },
     pet: {
       selectedId: snapshot.pet.selectedId,

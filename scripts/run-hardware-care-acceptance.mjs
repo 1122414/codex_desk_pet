@@ -39,7 +39,7 @@ function usage() {
     "  --device-id <Tab5 ID>         可选；默认选择已连接的 Tab5",
     "  --base-url <本机 Bridge URL>  默认 http://127.0.0.1:4317",
     "  --care-events <JSONL 路径>    默认 ~/.codex-desk/care-events.jsonl",
-    "  --output <报告路径>           默认 output/hardware-care-acceptance/<时间>.json",
+    "  --output <报告路径>           默认 output/hardware-v05-acceptance/<时间>.json",
     "  --resume <报告路径>           从已有原子检查点继续",
     "  --trigger-observation         启动后通过 CSRF API 立即观察一次",
     "  --no-require-wifi-reconnect   仅用于预检；最终验收必须验证 Wi-Fi 重连",
@@ -150,10 +150,12 @@ async function fetchJson(baseUrl, route) {
 async function sampleBridge(options) {
   const occurredAt = Date.now();
   try {
-    const [snapshot, diagnostics, deviceResult, events] = await Promise.all([
+    const [snapshot, diagnostics, deviceResult, reminderResult, sceneResult, events] = await Promise.all([
       fetchJson(options.baseUrl, "/api/snapshot"),
       fetchJson(options.baseUrl, "/api/diagnostics"),
       fetchJson(options.baseUrl, "/api/devices"),
+      fetchJson(options.baseUrl, "/api/reminders"),
+      fetchJson(options.baseUrl, "/api/scenes"),
       readCareEvents(options.careEventsPath),
     ]);
     return {
@@ -162,6 +164,8 @@ async function sampleBridge(options) {
         snapshot,
         diagnostics,
         devices: deviceResult.devices,
+        reminders: reminderResult.reminders,
+        sceneExecutions: sceneResult.executions,
         deviceId: options.deviceId,
       }),
       events,
@@ -234,7 +238,7 @@ async function loadRecord(filePath) {
 
 function defaultOutputPath(startedAt) {
   const stamp = new Date(startedAt).toISOString().replace(/[:.]/g, "-");
-  return path.resolve("output", "hardware-care-acceptance", `${stamp}.json`);
+  return path.resolve("output", "hardware-v05-acceptance", `${stamp}.json`);
 }
 
 function wait(milliseconds) {
@@ -297,6 +301,8 @@ while (!stopRequested) {
   process.stdout.write(
     `[${new Date(sample.occurredAt).toISOString()}] ` +
     `设备=${sample.device?.connected ? sample.device.primaryTransport : "离线"} ` +
+    `专注=${sample.assistant?.focus?.status ?? "未知"} ` +
+    `提醒=${sample.assistant?.reminders?.length ?? 0} ` +
     `关怀=${sample.care.status ?? "未知"} ` +
     `样本=${record.samples.length} 记录=${outputPath}\n`,
   );

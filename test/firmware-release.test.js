@@ -109,3 +109,31 @@ test("normal firmware updates preserve NVS while explicit erase uses the factory
     [{ name: "factory", file: "factory.bin", offset: 0 }],
   );
 });
+
+test("an archived v0.3 recovery image is accepted only with its explicit version", () => {
+  const components = FIRMWARE_FLASH_LAYOUT.map((layout) => ({
+    name: layout.name,
+    file: layout.file,
+    offset: layout.offset,
+    bytes: 1,
+    sha256: "a".repeat(64),
+  }));
+  const manifest = createFirmwareManifest({
+    releaseVersion: "0.3.0",
+    firmwareVersion: "0.3.0",
+    components,
+    factoryImage: {
+      file: "factory.bin",
+      bytes: 1,
+      sha256: "b".repeat(64),
+    },
+  });
+  assert.throws(() => createFirmwareWritePlan(manifest, { erase: true }), /incompatible/);
+  assert.deepEqual(
+    createFirmwareWritePlan(manifest, {
+      erase: true,
+      expectedFirmwareVersion: "0.3.0",
+    }),
+    [{ name: "factory", file: "factory.bin", offset: 0 }],
+  );
+});

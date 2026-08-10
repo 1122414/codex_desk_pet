@@ -91,6 +91,8 @@ test("hardware acceptance CLI checkpoints and completes against a controlled Bri
   );
 
   let observationRequests = 0;
+  let snapshotReads = 0;
+  let currentPhase = 0;
   const server = createServer((request, response) => {
     response.setHeader("Content-Type", "application/json");
     if (request.url === "/api/session") {
@@ -117,10 +119,35 @@ test("hardware acceptance CLI checkpoints and completes against a controlled Bri
       return;
     }
     if (request.url === "/api/snapshot") {
+      currentPhase = Math.min(snapshotReads, 4);
+      snapshotReads += 1;
+      const focusStates = ["focusing", "paused", "paused", "focusing", "idle"];
+      const focusReasons = ["started", "paused", "paused", "resumed", "stopped"];
+      const codexEvents = [
+        "codex.needs-input",
+        "codex.completed",
+        "codex.blocked",
+        "codex.blocked",
+        "codex.blocked",
+      ];
       response.end(JSON.stringify({
         care: { status: "idle", conversationId: "care-cli-thread" },
         voice: { status: "idle" },
         vision: { status: "idle" },
+        capabilities: { deskAssistant: true },
+        assistant: {
+          focus: {
+            status: focusStates[currentPhase],
+            presetId: currentPhase === 4 ? null : "standard",
+            completedRounds: 0,
+            reason: focusReasons[currentPhase],
+          },
+          calendar: {
+            status: currentPhase < 2 ? "ready" : "denied",
+            nextEvent: currentPhase < 2 ? { startsAt: Date.now() + 60_000 } : null,
+          },
+          event: { type: codexEvents[currentPhase], occurredAt: Date.now() },
+        },
         telemetry: {
           deviceId: "tab5-cli",
           batteryPercent: 80,
@@ -129,6 +156,36 @@ test("hardware acceptance CLI checkpoints and completes against a controlled Bri
           temperatureC: 41.5,
           transport: "wifi",
         },
+      }));
+      return;
+    }
+    if (request.url === "/api/reminders") {
+      const reminder = {
+        id: "reminder-cli",
+        status: currentPhase === 1 ? "fired" : "pending",
+        dueAt: Date.now() + 60_000,
+        snoozeCount: currentPhase >= 2 ? 1 : 0,
+      };
+      response.end(JSON.stringify({
+        reminders: currentPhase >= 4 ? [] : [reminder],
+      }));
+      return;
+    }
+    if (request.url === "/api/scenes") {
+      response.end(JSON.stringify({
+        scenes: [],
+        executions: currentPhase >= 2 ? [{
+          id: "scene-cli",
+          sceneId: "start-work",
+          status: "succeeded",
+          startedAt: occurredAt,
+          finishedAt: occurredAt + 100,
+          steps: [
+            { type: "open_app" },
+            { type: "set_macos_volume" },
+            { type: "start_focus" },
+          ],
+        }] : [],
       }));
       return;
     }
@@ -158,7 +215,7 @@ test("hardware acceptance CLI checkpoints and completes against a controlled Bri
         },
         codex: { connected: true },
         runtime: {
-          uptimeSeconds: 1_000,
+          uptimeSeconds: [1_000, 1_030, 10, 40, 70][currentPhase],
           memory: {
             rssBytes: 80 * 1024 * 1024,
             heapUsedBytes: 20 * 1024 * 1024,

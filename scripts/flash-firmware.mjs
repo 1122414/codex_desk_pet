@@ -1,13 +1,18 @@
 import { spawnSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifyFirmwareRelease } from "../src/server/firmware-release.js";
+import {
+  createFirmwareWritePlan,
+  verifyFirmwareRelease,
+} from "../src/server/firmware-release.js";
 import { DEVICE_FIRMWARE_VERSION } from "../src/shared/device-protocol.js";
 import { resolvePlatformioCommand } from "./platformio-command.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const arguments_ = process.argv.slice(2);
+const ARCHIVED_RECOVERY_VERSIONS = new Set(["0.3.0"]);
 
 function option(name) {
   const index = arguments_.indexOf(name);
@@ -36,7 +41,18 @@ if (
   );
 }
 
-const manifest = await verifyFirmwareRelease(releaseRoot);
+const rawManifest = await readFile(path.join(releaseRoot, "manifest.json"));
+if (rawManifest.length > 256 * 1024) throw new Error("固件发布清单过大");
+const declaredVersion = JSON.parse(rawManifest.toString("utf8"))?.firmwareVersion;
+if (declaredVersion !== DEVICE_FIRMWARE_VERSION) {
+  if (!erase) throw new Error("旧版固件只允许使用 --erase 进行完整恢复");
+  if (!ARCHIVED_RECOVERY_VERSIONS.has(declaredVersion)) {
+    throw new Error("固件版本不在允许的恢复基线中");
+  }
+}
+const manifest = await verifyFirmwareRelease(releaseRoot, {
+  expectedFirmwareVersion: declaredVersion,
+});
 const platformioRoot = process.env.PLATFORMIO_CORE_DIR ??
   path.join(os.homedir(), ".platformio");
 const esptoolPackage = path.join(platformioRoot, "packages", "tool-esptoolpy");
@@ -68,6 +84,10 @@ function runEsptool(args) {
 }
 
 if (erase) runEsptool(["erase-flash"]);
+const writePlan = createFirmwareWritePlan(manifest, {
+  erase,
+  expectedFirmwareVersion: declaredVersion,
+});
 runEsptool([
   "--baud",
   String(baud),
@@ -79,9 +99,12 @@ runEsptool([
   "80m",
   "--flash-size",
   "16MB",
-  "0x0",
-  path.join(releaseRoot, manifest.factoryImage.file),
+  ...writePlan.flatMap((entry) => [
+    `0x${entry.offset.toString(16)}`,
+    path.join(releaseRoot, entry.file),
+  ]),
 ]);
 process.stdout.write(
-  `Tab5 已写入固件 ${manifest.firmwareVersion}；请等待设备重启并显示配对界面。\n`,
+  `Tab5 已${erase ? "完整恢复" : "普通升级"}到固件 ${manifest.firmwareVersion}；` +
+  `${erase ? "配对凭据和 Wi-Fi 已清除" : "NVS 配对与 Wi-Fi 设置已保留"}。\n`,
 );

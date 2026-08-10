@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { verifyVirtualTab5 } from "../scripts/verify-virtual-tab5.mjs";
 
-test("virtual Tab5 completes pairing, encrypted dual-link operation, full V2 Pet install, and approval", async () => {
+test("virtual Tab5 completes the v0.5 assistant, device, Pet, and care paths", async () => {
   const report = await verifyVirtualTab5();
   assert.deepEqual({
     ...report,
@@ -29,6 +29,19 @@ test("virtual Tab5 completes pairing, encrypted dual-link operation, full V2 Pet
     previewAnimation: "review",
     approvalDecision: "decline",
     credentialsIsolated: true,
+    assistant: {
+      focusRestartRecovered: true,
+      reminderRestartRecovered: true,
+      reminderTimeJumpFired: true,
+      duplicateCommandsSuppressed: true,
+      sceneSteps: ["set_macos_volume", "start_focus"],
+      calendarReadyThenDenied: true,
+      calendarFailureIsolated: true,
+      codexEventType: "codex.needs-input",
+      deviceTaskListHidden: true,
+      corruptStorageRejected: true,
+      commandResults: report.assistant.commandResults,
+    },
     care: {
       scheduledObservation: true,
       openingText: "你看起来还在忙，要不要和我说说？",
@@ -50,5 +63,6 @@ test("virtual Tab5 completes pairing, encrypted dual-link operation, full V2 Pet
     },
   });
   assert.match(report.customPetResource.sha256, /^[a-f0-9]{64}$/);
+  assert.ok(report.assistant.commandResults >= 8);
   assert.ok(report.care.eventCount >= 10);
 });

@@ -18,6 +18,9 @@ const REQUIRED_ACTION_GROUPS = Object.freeze([
   Object.freeze(["capture_now"]),
   Object.freeze(["schedule_follow_up"]),
 ]);
+const FOCUS_STATUSES = new Set(["idle", "focusing", "resting", "paused"]);
+const CALENDAR_STATUSES = new Set(["disabled", "unavailable", "denied", "ready", "failed"]);
+const CODEX_EVENT_TYPES = new Set(["codex.needs-input", "codex.completed", "codex.blocked"]);
 
 function finite(value) {
   return Number.isFinite(value) ? value : null;
@@ -92,6 +95,8 @@ export function normalizeHardwareAcceptanceSample({
   snapshot,
   diagnostics,
   devices,
+  reminders = [],
+  sceneExecutions = [],
   deviceId = null,
   error = null,
 } = {}) {
@@ -128,12 +133,53 @@ export function normalizeHardwareAcceptanceSample({
     } : null,
     care: {
       ...normalizeStatus(snapshot?.care),
+      enabled: snapshot?.care?.enabled === true,
       conversationId: boundedText(snapshot?.care?.conversationId, 128) || null,
       lastObservationAt: finite(snapshot?.care?.lastObservationAt),
       nextObservationAt: finite(snapshot?.care?.nextObservationAt),
     },
     voice: normalizeStatus(snapshot?.voice),
     vision: normalizeStatus(snapshot?.vision),
+    assistant: {
+      available: snapshot?.capabilities?.deskAssistant === true,
+      focus: {
+        status: FOCUS_STATUSES.has(snapshot?.assistant?.focus?.status)
+          ? snapshot.assistant.focus.status
+          : null,
+        presetId: boundedText(snapshot?.assistant?.focus?.presetId, 64) || null,
+        endsAt: finite(snapshot?.assistant?.focus?.endsAt),
+        remainingMs: finite(snapshot?.assistant?.focus?.remainingMs),
+        completedRounds: finite(snapshot?.assistant?.focus?.completedRounds),
+        reason: boundedText(snapshot?.assistant?.focus?.reason, 120) || null,
+      },
+      reminders: (Array.isArray(reminders) ? reminders : []).slice(0, 200).map((reminder) => ({
+        id: boundedText(reminder?.id, 128) || null,
+        status: boundedText(reminder?.status, 32) || null,
+        dueAt: finite(reminder?.dueAt),
+        snoozeCount: finite(reminder?.snoozeCount),
+      })).filter((reminder) => reminder.id),
+      calendar: {
+        status: CALENDAR_STATUSES.has(snapshot?.assistant?.calendar?.status)
+          ? snapshot.assistant.calendar.status
+          : null,
+        hasNextEvent: Boolean(snapshot?.assistant?.calendar?.nextEvent),
+        nextEventStartsAt: finite(snapshot?.assistant?.calendar?.nextEvent?.startsAt),
+      },
+      event: {
+        type: boundedText(snapshot?.assistant?.event?.type, 64) || null,
+        occurredAt: finite(snapshot?.assistant?.event?.occurredAt),
+      },
+      scenes: (Array.isArray(sceneExecutions) ? sceneExecutions : []).slice(0, 100).map((execution) => ({
+        id: boundedText(execution?.id, 128) || null,
+        sceneId: boundedText(execution?.sceneId, 64) || null,
+        status: boundedText(execution?.status, 32) || null,
+        startedAt: finite(execution?.startedAt),
+        finishedAt: finite(execution?.finishedAt),
+        stepTypes: Array.isArray(execution?.steps)
+          ? execution.steps.map((step) => boundedText(step?.type, 32)).filter(Boolean).slice(0, 6)
+          : [],
+      })).filter((execution) => execution.id),
+    },
     telemetry: {
       deviceId: boundedText(telemetry.deviceId, 64) || null,
       batteryPercent: finite(telemetry.batteryPercent),
@@ -305,6 +351,82 @@ function check(ok, evidence) {
   return { ok: Boolean(ok), evidence };
 }
 
+function assistantEvidence(samples) {
+  const focusStatuses = new Set();
+  const focusReasons = new Set();
+  let maximumCompletedRounds = 0;
+  let focusRestartRecovered = false;
+  const reminders = new Map();
+  const sceneExecutions = new Map();
+  const calendarStatuses = new Set();
+  const codexEventTypes = new Set();
+
+  for (let index = 0; index < samples.length; index += 1) {
+    const sample = samples[index];
+    const assistant = sample.assistant ?? {};
+    const focus = assistant.focus ?? {};
+    if (focus.status) focusStatuses.add(focus.status);
+    if (focus.reason) focusReasons.add(focus.reason);
+    maximumCompletedRounds = Math.max(maximumCompletedRounds, focus.completedRounds ?? 0);
+    if (index > 0) {
+      const previous = samples[index - 1];
+      const previousFocus = previous.assistant?.focus ?? {};
+      if (
+        Number.isFinite(previous.bridge?.uptimeSeconds) &&
+        Number.isFinite(sample.bridge?.uptimeSeconds) &&
+        sample.bridge.uptimeSeconds < previous.bridge.uptimeSeconds &&
+        ["focusing", "resting", "paused"].includes(previousFocus.status) &&
+        focus.status === previousFocus.status &&
+        focus.presetId === previousFocus.presetId
+      ) {
+        focusRestartRecovered = true;
+      }
+    }
+    for (const reminder of assistant.reminders ?? []) {
+      const evidence = reminders.get(reminder.id) ?? {
+        id: reminder.id,
+        statuses: new Set(),
+        maximumSnoozeCount: 0,
+        firstSeenAt: sample.occurredAt,
+        lastSeenAt: sample.occurredAt,
+      };
+      if (reminder.status) evidence.statuses.add(reminder.status);
+      evidence.maximumSnoozeCount = Math.max(
+        evidence.maximumSnoozeCount,
+        reminder.snoozeCount ?? 0,
+      );
+      evidence.lastSeenAt = sample.occurredAt;
+      reminders.set(reminder.id, evidence);
+    }
+    for (const execution of assistant.scenes ?? []) {
+      sceneExecutions.set(execution.id, execution);
+    }
+    if (assistant.calendar?.status) calendarStatuses.add(assistant.calendar.status);
+    if (CODEX_EVENT_TYPES.has(assistant.event?.type)) codexEventTypes.add(assistant.event.type);
+  }
+
+  const lastAt = samples.at(-1)?.occurredAt ?? 0;
+  const reminderRows = [...reminders.values()].map((reminder) => ({
+    ...reminder,
+    statuses: [...reminder.statuses].sort(),
+    disappearedBeforeEnd: reminder.lastSeenAt < lastAt,
+  }));
+  const successfulScenes = [...sceneExecutions.values()].filter((execution) => (
+    execution.status === "succeeded" && execution.stepTypes.length > 0
+  ));
+  return {
+    assistantAvailableSamples: samples.filter((sample) => sample.assistant?.available).length,
+    focusStatuses: [...focusStatuses].sort(),
+    focusReasons: [...focusReasons].sort(),
+    maximumCompletedRounds,
+    focusRestartRecovered,
+    reminders: reminderRows,
+    successfulScenes,
+    calendarStatuses: [...calendarStatuses].sort(),
+    codexEventTypes: [...codexEventTypes].sort(),
+  };
+}
+
 export function analyzeHardwareAcceptance(record, {
   requiredDurationMs = record?.targetDurationMs,
 } = {}) {
@@ -383,6 +505,20 @@ export function analyzeHardwareAcceptance(record, {
     memory.samples >= 2 &&
     memory.growthBytes <= record.criteria.maximumRssGrowthBytes
   );
+  const assistant = assistantEvidence(successful);
+  const focusLifecycleComplete =
+    assistant.focusStatuses.includes("focusing") &&
+    assistant.focusStatuses.includes("paused") &&
+    (
+      assistant.maximumCompletedRounds > 0 ||
+      assistant.focusReasons.includes("stopped")
+    );
+  const reminderLifecycleComplete = assistant.reminders.some((reminder) => (
+    reminder.statuses.includes("fired") &&
+    reminder.maximumSnoozeCount >= 1 &&
+    reminder.disappearedBeforeEnd
+  ));
+  const requiredCodexEvents = ["codex.needs-input", "codex.completed", "codex.blocked"];
   const checks = {
     duration: check(
       durationMs >= requiredDurationMs - record.sampleIntervalMs,
@@ -416,6 +552,40 @@ export function analyzeHardwareAcceptance(record, {
         connectedSamples: successful.filter((sample) =>
           sample.bridge.codexConnected).length,
         totalSamples: successful.length,
+      },
+    ),
+    assistantAvailable: check(
+      successful.length > 0 && assistant.assistantAvailableSamples === successful.length,
+      {
+        availableSamples: assistant.assistantAvailableSamples,
+        totalSamples: successful.length,
+      },
+    ),
+    focusLifecycle: check(focusLifecycleComplete, {
+      statuses: assistant.focusStatuses,
+      reasons: assistant.focusReasons,
+      maximumCompletedRounds: assistant.maximumCompletedRounds,
+    }),
+    focusRestartRecovery: check(
+      assistant.focusRestartRecovered,
+      { recoveredAcrossBridgeUptimeReset: assistant.focusRestartRecovered },
+    ),
+    reminderLifecycle: check(reminderLifecycleComplete, {
+      reminders: assistant.reminders,
+    }),
+    sceneExecution: check(assistant.successfulScenes.length > 0, {
+      successful: assistant.successfulScenes,
+    }),
+    calendarPermissionDegrade: check(
+      assistant.calendarStatuses.includes("ready") &&
+        assistant.calendarStatuses.includes("denied"),
+      { statuses: assistant.calendarStatuses },
+    ),
+    codexEventCards: check(
+      requiredCodexEvents.every((type) => assistant.codexEventTypes.includes(type)),
+      {
+        observed: assistant.codexEventTypes,
+        required: requiredCodexEvents,
       },
     ),
     scheduledObservation: check(
@@ -478,6 +648,7 @@ export function analyzeHardwareAcceptance(record, {
       actions,
       scheduledObservations,
       observationFailures,
+      assistant,
       ...connections,
     },
   };

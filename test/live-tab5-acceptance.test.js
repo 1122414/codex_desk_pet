@@ -44,13 +44,18 @@ function fixture() {
     snapshot: {
       connection: { status: "connected" },
       telemetry: { deviceId: "tab5-test" },
-      capabilities: { voice: true, vision: true },
-      accountTokens: { today: 1234, todayAvailable: true },
-      tokens: { total: 5678 },
-      tasks: [
-        { id: "new", updatedAt: 200 },
-        { id: "old", updatedAt: 100 },
-      ],
+      capabilities: { deskAssistant: true, voice: true, vision: true },
+      assistant: {
+        focus: {
+          status: "paused",
+          statistics: { roundsToday: 2 },
+        },
+        focusPresets: [{ id: "standard", label: "专注 25 分钟" }],
+        reminders: { pendingCount: 1 },
+        calendar: { status: "ready" },
+        scenes: [{ id: "work", label: "开始工作" }],
+        event: { type: "codex.needs-input" },
+      },
       pet: { selectedId: "custom-pet" },
       voice: {
         status: "completed",
@@ -77,8 +82,11 @@ function fixture() {
 test("live Tab5 evaluator verifies real-device state without exposing content", () => {
   const report = evaluateLiveTab5(fixture());
   assert.deepEqual(report.device.transports, ["usb", "ble"]);
-  assert.equal(report.codex.newestTaskFirst, true);
-  assert.equal(report.codex.todayTokens, 1234);
+  assert.equal(report.assistant.focusStatus, "paused");
+  assert.equal(report.assistant.pendingReminders, 1);
+  assert.equal(report.assistant.calendarStatus, "ready");
+  assert.equal(report.codex.workEventType, "codex.needs-input");
+  assert.equal(report.codex.taskListExpectedOnDevice, false);
   assert.equal(report.pet.selectedId, "custom-pet");
   assert.equal(report.evidence.voice.completed, true);
   assert.equal(report.evidence.voice.transcriptCharacters, 2);
@@ -88,12 +96,12 @@ test("live Tab5 evaluator verifies real-device state without exposing content", 
   assert.equal("reply" in report.evidence.vision, false);
 });
 
-test("live Tab5 evaluator rejects stale task ordering and unhealthy storage", () => {
-  const unordered = fixture();
-  unordered.snapshot.tasks.reverse();
+test("live Tab5 evaluator rejects missing assistant state and unhealthy storage", () => {
+  const invalidAssistant = fixture();
+  invalidAssistant.snapshot.assistant.focus.status = "unknown";
   assert.throws(
-    () => evaluateLiveTab5(unordered),
-    /最近任务没有按时间倒序排列/,
+    () => evaluateLiveTab5(invalidAssistant),
+    /专注状态不可用/,
   );
 
   const unhealthy = fixture();
