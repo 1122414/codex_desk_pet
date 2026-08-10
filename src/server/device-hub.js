@@ -37,6 +37,7 @@ export class DeviceHub extends EventEmitter {
     petAgent = null,
     visionAgent = null,
     focusService = null,
+    reminderScheduler = null,
   } = {}) {
     super();
     if (!store || !bridge || !catalog || !settings || !credentials) {
@@ -54,6 +55,7 @@ export class DeviceHub extends EventEmitter {
     this.petAgent = petAgent;
     this.visionAgent = visionAgent;
     this.focusService = focusService;
+    this.reminderScheduler = reminderScheduler;
     this.onStoreChange = (snapshot) => this.#broadcastSnapshot(snapshot);
   }
 
@@ -455,8 +457,11 @@ export class DeviceHub extends EventEmitter {
   }
 
   async #handleCommand(payload, session) {
-    const focusCommand = payload.command.startsWith("focus.");
-    if (!focusCommand && !this.#globalCommands.accept(payload.commandId)) return { duplicate: true };
+    const persistentAssistantCommand = payload.command.startsWith("focus.") ||
+      payload.command.startsWith("reminder.");
+    if (!persistentAssistantCommand && !this.#globalCommands.accept(payload.commandId)) {
+      return { duplicate: true };
+    }
     switch (payload.command) {
       case "pet.select":
         await this.catalog.refresh();
@@ -499,6 +504,14 @@ export class DeviceHub extends EventEmitter {
         return payload.cancel === true
           ? this.voiceAgent.cancel(session.deviceId)
           : this.voiceAgent.stop(session.deviceId);
+      case "assistant.voice.start":
+        if (!this.voiceAgent) throw new Error("语音提醒服务不可用");
+        return this.voiceAgent.start(session, { mode: "assistant" });
+      case "assistant.voice.stop":
+        if (!this.voiceAgent) throw new Error("语音提醒服务不可用");
+        return payload.cancel === true
+          ? this.voiceAgent.cancel(session.deviceId)
+          : this.voiceAgent.stop(session.deviceId);
       case "focus.start":
       case "focus.pause":
       case "focus.resume":
@@ -510,6 +523,22 @@ export class DeviceHub extends EventEmitter {
           payload.command === "focus.start" ? { presetId: payload.presetId } : {},
           { commandId: payload.commandId },
         );
+      case "reminder.create":
+      case "reminder.complete":
+      case "reminder.snooze":
+      case "reminder.dismiss":
+        if (!this.reminderScheduler?.available) throw new Error("提醒服务不可用");
+        return this.reminderScheduler.execute(
+          payload.command.slice("reminder.".length),
+          payload.command === "reminder.create"
+            ? { text: payload.text, dueAt: payload.dueAt }
+            : payload.command === "reminder.snooze"
+              ? { reminderId: payload.reminderId, option: payload.option }
+              : { reminderId: payload.reminderId },
+          { commandId: payload.commandId },
+        );
+      case "event.dismiss":
+        return { dismissed: this.store.dismissAssistantEvent(payload.eventId) };
       case "state.preview":
         this.store.setPreviewAnimation(payload.animation ?? null);
         return { animation: payload.animation ?? null };

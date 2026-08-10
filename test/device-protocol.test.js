@@ -211,8 +211,55 @@ test("protocol rejects malformed command payloads before they reach the Bridge",
       presetId: "Bad Preset",
     },
   }), /focus presetId/);
-  assert.throws(() => createEnvelope({
+  assert.doesNotThrow(() => createEnvelope({
     sequence: 16,
+    type: "command",
+    payload: {
+      command: "reminder.create",
+      commandId: "command-reminder-create-0001",
+      text: "拿快递",
+      dueAt: 1_800_000_000_000,
+    },
+  }));
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 17,
+    type: "command",
+    payload: {
+      command: "reminder.snooze",
+      commandId: "command-reminder-snooze-0001",
+      reminderId: "reminder-1",
+      option: "tomorrow",
+    },
+  }));
+  assert.throws(() => createEnvelope({
+    sequence: 18,
+    type: "command",
+    payload: {
+      command: "reminder.snooze",
+      commandId: "command-reminder-snooze-0002",
+      reminderId: "reminder-1",
+      option: "two-weeks",
+    },
+  }), /snooze option/);
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 19,
+    type: "command",
+    payload: {
+      command: "assistant.voice.start",
+      commandId: "command-assistant-voice-0001",
+    },
+  }));
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 20,
+    type: "command",
+    payload: {
+      command: "event.dismiss",
+      commandId: "command-event-dismiss-0001",
+      eventId: "reminder:due:1:0",
+    },
+  }));
+  assert.throws(() => createEnvelope({
+    sequence: 21,
     type: "command",
     payload: {
       command: "device.volume.set",

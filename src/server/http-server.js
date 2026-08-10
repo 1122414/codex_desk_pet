@@ -114,6 +114,7 @@ export class DeskHttpServer {
     observationScheduler = null,
     careMemory = null,
     focusService = null,
+    reminderScheduler = null,
     publicDirectory = path.join(PROJECT_ROOT, "public"),
   }) {
     this.store = store;
@@ -129,6 +130,7 @@ export class DeskHttpServer {
     this.observationScheduler = observationScheduler;
     this.careMemory = careMemory;
     this.focusService = focusService;
+    this.reminderScheduler = reminderScheduler;
     this.publicDirectory = path.resolve(publicDirectory);
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((error) => {
@@ -224,6 +226,11 @@ export class DeskHttpServer {
     if (req.method === "GET" && route === "/api/focus") {
       if (!this.focusService?.available) throw new HttpError(503, "专注服务不可用");
       json(res, 200, { focus: await this.focusService.refresh() });
+      return;
+    }
+    if (req.method === "GET" && route === "/api/reminders") {
+      if (!this.reminderScheduler?.available) throw new HttpError(503, "提醒服务不可用");
+      json(res, 200, { reminders: await this.reminderScheduler.refresh() });
       return;
     }
     if (req.method === "GET" && route === "/api/care/events") {
@@ -384,6 +391,36 @@ export class DeskHttpServer {
         } catch (error) {
           throw new HttpError(
             error?.code === "FOCUS_STATE_CONFLICT"
+              ? 409
+              : error instanceof TypeError || error instanceof RangeError
+                ? 400
+                : 503,
+            error.message,
+          );
+        }
+        return;
+      }
+      const reminderMatch = route.match(
+        /^\/api\/reminders\/([A-Za-z0-9][A-Za-z0-9:._-]{0,127})\/(complete|snooze|dismiss)$/,
+      );
+      if (route === "/api/reminders" || reminderMatch) {
+        if (!this.reminderScheduler?.available) throw new HttpError(503, "提醒服务不可用");
+        const action = route === "/api/reminders" ? "create" : reminderMatch[2];
+        const args = action === "create"
+          ? { text: body.text, dueAt: body.dueAt }
+          : action === "snooze"
+            ? { reminderId: reminderMatch[1], option: body.option }
+            : { reminderId: reminderMatch[1] };
+        try {
+          const result = await this.reminderScheduler.execute(
+            action,
+            args,
+            { commandId: body.commandId },
+          );
+          json(res, action === "create" ? 201 : 200, result);
+        } catch (error) {
+          throw new HttpError(
+            error?.code === "REMINDER_STATE_CONFLICT"
               ? 409
               : error instanceof TypeError || error instanceof RangeError
                 ? 400

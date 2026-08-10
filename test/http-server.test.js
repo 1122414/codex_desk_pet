@@ -9,6 +9,8 @@ import { DeskHttpServer } from "../src/server/http-server.js";
 import { HookApprovalBroker } from "../src/server/hook-approval-broker.js";
 import { FocusRepository } from "../src/server/focus-repository.js";
 import { FocusService } from "../src/server/focus-service.js";
+import { ReminderRepository } from "../src/server/reminder-repository.js";
+import { ReminderScheduler } from "../src/server/reminder-scheduler.js";
 import { PetCatalog } from "../src/server/pet-catalog.js";
 import { SettingsRepository } from "../src/server/settings-repository.js";
 
@@ -57,6 +59,12 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   });
   await focusService.start();
   t.after(() => focusService.close());
+  const reminderScheduler = new ReminderScheduler({
+    repository: new ReminderRepository(path.join(root, "reminders.json")),
+    store,
+  });
+  await reminderScheduler.start();
+  t.after(() => reminderScheduler.close());
   const hookApprovalBroker = new HookApprovalBroker({ store });
   const bridge = new CodexBridge({ store, mode: "mock", hookApprovalBroker });
   await bridge.start();
@@ -133,6 +141,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     observationScheduler,
     careMemory,
     focusService,
+    reminderScheduler,
   });
   const address = await server.listen({ port: 0 });
   t.after(async () => server.close());
@@ -197,6 +206,9 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   const initialFocusResponse = await fetch(`${base}/api/focus`);
   assert.equal(initialFocusResponse.status, 200);
   assert.equal((await initialFocusResponse.json()).focus.status, "idle");
+  const initialRemindersResponse = await fetch(`${base}/api/reminders`);
+  assert.equal(initialRemindersResponse.status, 200);
+  assert.deepEqual((await initialRemindersResponse.json()).reminders, []);
   const careEventsResponse = await fetch(`${base}/api/care/events?limit=1`);
   assert.deepEqual(await careEventsResponse.json(), {
     events: [{
@@ -358,6 +370,62 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     assert.equal(response.status, 200);
     assert.equal((await response.json()).focus.status, expectedStatus);
   }
+
+  const reminderDueAt = Date.now() + 60 * 60_000;
+  const invalidReminder = await fetch(`${base}/api/reminders`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({
+      commandId: "reminder-http-invalid-0001",
+      text: "过去的提醒",
+      dueAt: Date.now() - 1,
+    }),
+  });
+  assert.equal(invalidReminder.status, 400);
+  const createdReminderResponse = await fetch(`${base}/api/reminders`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({
+      commandId: "reminder-http-create-0001",
+      text: "拿快递",
+      dueAt: reminderDueAt,
+    }),
+  });
+  assert.equal(createdReminderResponse.status, 201);
+  const createdReminder = (await createdReminderResponse.json()).reminder;
+  assert.equal(createdReminder.text, "拿快递");
+  assert.equal((await (await fetch(`${base}/api/reminders`)).json()).reminders.length, 1);
+  const snoozedReminder = await fetch(`${base}/api/reminders/${createdReminder.id}/snooze`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({ commandId: "reminder-http-snooze-0001", option: "10m" }),
+  });
+  assert.equal(snoozedReminder.status, 200);
+  assert.equal((await snoozedReminder.json()).reminder.snoozeCount, 1);
+  const completedReminder = await fetch(`${base}/api/reminders/${createdReminder.id}/complete`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({ commandId: "reminder-http-complete-0001" }),
+  });
+  assert.equal(completedReminder.status, 200);
+  assert.equal((await completedReminder.json()).reminder.status, "completed");
+
+  const secondReminderResponse = await fetch(`${base}/api/reminders`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({
+      commandId: "reminder-http-create-0002",
+      text: "明天继续排查 USB",
+      dueAt: reminderDueAt,
+    }),
+  });
+  const secondReminder = (await secondReminderResponse.json()).reminder;
+  const dismissedReminder = await fetch(`${base}/api/reminders/${secondReminder.id}/dismiss`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({ commandId: "reminder-http-dismiss-0001" }),
+  });
+  assert.equal((await dismissedReminder.json()).reminder.status, "dismissed");
 
   const invalidAssistantSettings = await fetch(`${base}/api/assistant/settings`, {
     method: "POST",

@@ -62,6 +62,13 @@ export const DEVICE_COMMANDS = Object.freeze([
   "focus.resume",
   "focus.stop",
   "focus.skip",
+  "reminder.create",
+  "reminder.complete",
+  "reminder.snooze",
+  "reminder.dismiss",
+  "assistant.voice.start",
+  "assistant.voice.stop",
+  "event.dismiss",
   "state.preview",
   "wifi.provision",
 ]);
@@ -366,6 +373,35 @@ function validatePayload(type, payload) {
     }
     if (payload.command === "focus.start") {
       requireString(payload.presetId, "focus presetId", /^[a-z0-9][a-z0-9-]{0,63}$/);
+    }
+    if (payload.command === "reminder.create") {
+      if (
+        typeof payload.text !== "string" ||
+        [...payload.text.trim()].length < 1 ||
+        [...payload.text.trim()].length > 240 ||
+        /[\u0000-\u001f\u007f]/u.test(payload.text)
+      ) {
+        throw new ProtocolError("reminder text is invalid");
+      }
+      if (!Number.isSafeInteger(payload.dueAt) || payload.dueAt < 0) {
+        throw new ProtocolError("reminder dueAt is invalid");
+      }
+    }
+    if (["reminder.complete", "reminder.snooze", "reminder.dismiss"].includes(payload.command)) {
+      requireString(payload.reminderId, "reminderId", /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/);
+    }
+    if (payload.command === "reminder.snooze" && !["10m", "1h", "tomorrow"].includes(payload.option)) {
+      throw new ProtocolError("reminder snooze option is invalid");
+    }
+    if (
+      payload.command === "assistant.voice.stop" &&
+      payload.cancel !== undefined &&
+      typeof payload.cancel !== "boolean"
+    ) {
+      throw new ProtocolError("assistant voice cancellation is invalid");
+    }
+    if (payload.command === "event.dismiss") {
+      requireString(payload.eventId, "assistant eventId", /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/);
     }
     if (payload.command === "state.preview" && (
       payload.animation !== null &&

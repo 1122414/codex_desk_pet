@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 const SAMPLE_RATE = 16_000;
 const MAX_AUDIO_CHUNK_BYTES = 2_048;
 const MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * 60;
@@ -10,6 +12,8 @@ const REMOTE_AUDIO_PREBUFFER_CHUNKS = 4;
 const REMOTE_AUDIO_PACE_NUMERATOR = 7;
 const REMOTE_AUDIO_PACE_DENOMINATOR = 8;
 const REMOTE_AUDIO_SLOT_TIMEOUT_MS = 5_000;
+const ASSISTANT_CONFIRMATION_TTL_MS = 10 * 60_000;
+const MAX_ASSISTANT_CONFIRMATIONS = 64;
 
 function voiceAbortError() {
   const error = new Error("语音回复已取消");
@@ -68,6 +72,7 @@ function validListeningTimeout(value, name) {
 
 export class VoiceAgent {
   #sessions = new Map();
+  #assistantConfirmations = new Map();
   #nextRemoteAudioId = 1;
 
   constructor({
@@ -77,6 +82,8 @@ export class VoiceAgent {
     settings = null,
     transcriber,
     speechSynthesizer = null,
+    assistantIntentAgent = null,
+    reminderScheduler = null,
     chatListeningTimeoutMs = DEFAULT_CHAT_LISTENING_TIMEOUT_MS,
     careListeningTimeoutMs = DEFAULT_CARE_LISTENING_TIMEOUT_MS,
   } = {}) {
@@ -99,6 +106,11 @@ export class VoiceAgent {
       throw new TypeError("VoiceAgent speechSynthesizer must provide available and synthesize");
     }
     this.speechSynthesizer = speechSynthesizer;
+    if ((assistantIntentAgent === null) !== (reminderScheduler === null)) {
+      throw new TypeError("VoiceAgent assistant intent and reminder services must be configured together");
+    }
+    this.assistantIntentAgent = assistantIntentAgent;
+    this.reminderScheduler = reminderScheduler;
     this.chatListeningTimeoutMs = validListeningTimeout(
       chatListeningTimeoutMs,
       "chatListeningTimeoutMs",
@@ -116,8 +128,14 @@ export class VoiceAgent {
     if (!["usb", "wifi"].includes(session.transport?.kind)) {
       throw new Error("语音对话首版需要 USB 或 Wi-Fi 链路");
     }
-    if (!["chat", "command", "care", "phone"].includes(mode)) throw new Error("语音模式无效");
+    if (!["chat", "command", "care", "phone", "assistant"].includes(mode)) throw new Error("语音模式无效");
     if (mode === "care" && !this.careAgent) throw new Error("主动关怀语音服务不可用");
+    if (mode === "assistant") {
+      if (!this.assistantIntentAgent || !this.reminderScheduler?.available) {
+        throw new Error("语音提醒服务不可用");
+      }
+      if (!await this.#assistantVoiceEnabled()) throw new Error("语音提醒当前已关闭");
+    }
     if (!await this.transcriber.available()) throw new Error("本地中文转写模型未准备好");
     this.#cancel(this.#sessions.get(session.deviceId));
 
@@ -189,6 +207,7 @@ export class VoiceAgent {
   async close() {
     for (const entry of this.#sessions.values()) this.#cancel(entry);
     this.#sessions.clear();
+    this.#assistantConfirmations.clear();
   }
 
   async cancel(deviceId) {
@@ -203,6 +222,7 @@ export class VoiceAgent {
       deviceId: null,
     });
     if (entry.mode === "care") this.store.setCare({ status: "idle", error: null });
+    if (entry.mode === "assistant") this.#assistantConfirmations.delete(deviceId);
     return { accepted: true };
   }
 
@@ -235,6 +255,7 @@ export class VoiceAgent {
       deviceId: null,
     });
     if (entry.mode === "care") this.store.setCare({ status: "idle", error: null });
+    if (entry.mode === "assistant") this.#assistantConfirmations.delete(entry.deviceId);
   }
 
   async #finalize(entry) {
@@ -299,6 +320,10 @@ export class VoiceAgent {
       return;
     }
     this.store.setVoice({ status: "processing", transcript, error: null });
+    if (entry.mode === "assistant") {
+      await this.#handleAssistantIntent(entry, transcript);
+      return;
+    }
     if (entry.mode === "command") {
       const command = this.petAgent.queueCommand(transcript);
       this.store.setVoice({ status: "awaiting-confirmation" });
@@ -410,6 +435,65 @@ export class VoiceAgent {
     } catch {
       return DEFAULT_AUTO_LISTEN_SECONDS;
     }
+  }
+
+  async #assistantVoiceEnabled() {
+    if (!this.settings?.load) return false;
+    try {
+      return (await this.settings.load())?.assistant?.voiceReminderEnabled === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async #handleAssistantIntent(entry, transcript) {
+    const storedConfirmation = this.#assistantConfirmations.get(entry.deviceId) ?? null;
+    const pending = storedConfirmation?.expiresAt >= Date.now()
+      ? { text: storedConfirmation.text, question: storedConfirmation.question }
+      : null;
+    if (storedConfirmation && !pending) this.#assistantConfirmations.delete(entry.deviceId);
+    const intent = await this.assistantIntentAgent.interpret(transcript, { pending });
+    if (intent.status === "needs-confirmation") {
+      const confirmation = { text: intent.text, question: intent.question };
+      this.#assistantConfirmations.delete(entry.deviceId);
+      this.#assistantConfirmations.set(entry.deviceId, {
+        ...confirmation,
+        expiresAt: Date.now() + ASSISTANT_CONFIRMATION_TTL_MS,
+      });
+      while (this.#assistantConfirmations.size > MAX_ASSISTANT_CONFIRMATIONS) {
+        this.#assistantConfirmations.delete(this.#assistantConfirmations.keys().next().value);
+      }
+      this.store.setVoice({ status: "awaiting-confirmation", error: null });
+      entry.session.sendEvent({
+        event: "assistant.intent.confirmation",
+        text: confirmation.text,
+        question: confirmation.question,
+      });
+      return;
+    }
+
+    this.#assistantConfirmations.delete(entry.deviceId);
+    if (intent.status === "ready") {
+      const result = await this.reminderScheduler.create(intent.text, intent.dueAt, {
+        commandId: randomUUID(),
+      });
+      this.store.setVoice({ status: "completed", error: null });
+      entry.session.sendEvent({
+        event: "assistant.reminder.created",
+        reminderId: result.reminder.id,
+        text: result.reminder.text,
+        dueAt: result.reminder.dueAt,
+      });
+      return;
+    }
+
+    const message = intent.message ?? "这句话不能创建提醒";
+    this.store.setVoice({ status: "completed", error: null });
+    entry.session.sendEvent({
+      event: "assistant.intent.result",
+      ok: intent.status === "cancelled",
+      text: this.#boundedDeviceText(message),
+    });
   }
 
   #nextAudioId() {

@@ -1,4 +1,5 @@
 import { CodexBridge } from "./codex-bridge.js";
+import { AssistantIntentAgent } from "./assistant-intent-agent.js";
 import { CareAgent } from "./care-agent.js";
 import { CareActionService } from "./care-action-service.js";
 import { CareMemoryRepository } from "./care-memory-repository.js";
@@ -12,6 +13,8 @@ import { HookApprovalBroker } from "./hook-approval-broker.js";
 import { HookTokenRepository } from "./hook-token-repository.js";
 import { FocusRepository } from "./focus-repository.js";
 import { FocusService } from "./focus-service.js";
+import { ReminderRepository } from "./reminder-repository.js";
+import { ReminderScheduler } from "./reminder-scheduler.js";
 import { PetCatalog } from "./pet-catalog.js";
 import { PetAgent } from "./pet-agent.js";
 import { SettingsRepository } from "./settings-repository.js";
@@ -66,6 +69,18 @@ try {
 } catch (error) {
   console.warn(`Focus service is unavailable: ${error.message}`);
 }
+const reminderScheduler = new ReminderScheduler({
+  repository: new ReminderRepository(),
+  store,
+});
+reminderScheduler.on("diagnostic", (message) => {
+  if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[reminder] ${message}`);
+});
+try {
+  await reminderScheduler.start();
+} catch (error) {
+  console.warn(`Reminder service is unavailable: ${error.message}`);
+}
 const careMemory = new CareMemoryRepository();
 const refreshCareMemory = (memory) => store.setCareMemory(memory);
 careMemory.on("diagnostic", ({ message }) => console.warn(`[care-memory] ${message}`));
@@ -91,6 +106,7 @@ try {
 const credentials = new DeviceCredentialRepository();
 const hookToken = await new HookTokenRepository().loadOrCreate();
 const conversation = new CodexConversation({ bridge });
+const assistantIntentAgent = new AssistantIntentAgent({ conversation });
 const petAgent = new PetAgent({ bridge, store, conversation });
 void petAgent.warmChat().catch(() => {});
 const careAgent = new CareAgent({
@@ -119,6 +135,8 @@ const voiceAgent = new VoiceAgent({
   settings,
   transcriber,
   speechSynthesizer,
+  assistantIntentAgent,
+  reminderScheduler,
 });
 const visionAgent = new VisionAgent({ store, careAgent, settings });
 const deviceHub = new DeviceHub({
@@ -131,6 +149,7 @@ const deviceHub = new DeviceHub({
   petAgent,
   visionAgent,
   focusService,
+  reminderScheduler,
 });
 const observationScheduler = new ObservationScheduler({
   store,
@@ -278,6 +297,7 @@ const server = new DeskHttpServer({
   observationScheduler,
   careMemory,
   focusService,
+  reminderScheduler,
 });
 server.onError = (error) => console.error(error);
 const address = await server.listen({ port: Number(process.env.PORT ?? 4317) });
@@ -303,6 +323,7 @@ async function shutdown() {
   observationScheduler.stop();
   careActionService.close();
   focusService.close();
+  reminderScheduler.close();
   deviceHub.off("deviceConnected", handleDeviceConnected);
   deviceHub.off("deviceDisconnected", handleDeviceDisconnected);
   deviceHub.off("cameraCaptureResult", handleCameraCaptureResult);
