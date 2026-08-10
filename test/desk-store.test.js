@@ -113,6 +113,26 @@ test("Codex work events deduplicate hook and App Server sources and clear resolv
   assert.equal(inputStore.snapshot(now).assistant.event, null);
 });
 
+test("Codex work events clear when a blocked task resumes", () => {
+  const now = Date.now();
+  const store = new DeskStore();
+  store.replaceThreads([{
+    id: "thread-resumed",
+    name: "继续升级设备",
+    updatedAt: now - 60_000,
+    status: { type: "idle" },
+    goal: { status: "blocked", updatedAt: now - 30_000 },
+    turns: [],
+  }]);
+  assert.equal(store.snapshot(now).assistant.event.type, "codex.blocked");
+
+  store.handleNotification("thread/status/changed", {
+    threadId: "thread-resumed",
+    status: { type: "active", activeFlags: [] },
+  });
+  assert.equal(store.snapshot(now).assistant.event, null);
+});
+
 test("desktop assistant capability remains true while any contributing service is available", () => {
   const store = new DeskStore();
   store.setRuntimeCapabilities(

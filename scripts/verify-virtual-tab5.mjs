@@ -346,6 +346,7 @@ export async function verifyVirtualTab5() {
       () => latestWifiSnapshot?.assistant?.event?.type === "codex.needs-input",
       "虚拟 Tab5 未同步 v0.5 助理快照",
     );
+    const observedCodexEventType = latestWifiSnapshot.assistant.event.type;
     assert.equal(latestWifiSnapshot.task, null);
     assert.deepEqual(latestWifiSnapshot.tasks, []);
     store.patchThread("virtual-codex-thread", {
@@ -439,7 +440,7 @@ export async function verifyVirtualTab5() {
         sceneSteps: sceneService.recentExecutions()[0].steps.map((step) => step.type),
         calendarReadyThenDenied: store.snapshot().assistant.calendar.status === "denied",
         calendarFailureIsolated: focusService.available && reminderScheduler.available,
-        codexEventType: latestWifiSnapshot.assistant.event.type,
+        codexEventType: observedCodexEventType,
         deviceTaskListHidden: latestWifiSnapshot.task === null && latestWifiSnapshot.tasks.length === 0,
         corruptStorageRejected: true,
         commandResults: commandResults.filter((event) => event.ok).length,

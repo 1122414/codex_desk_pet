@@ -867,14 +867,18 @@ export class DeskStore extends EventEmitter {
     const key = event?.id ?? state;
     const previous = this.#codexWorkStates.get(thread.id);
     this.#codexWorkStates.set(thread.id, { state, key });
-    if (!event || previous?.key === key) return false;
+    if (!event) {
+      this.#clearCodexWorkEvents(thread.id);
+      return false;
+    }
+    if (previous?.key === key) return false;
     return this.#queueAssistantEvent(event);
   }
 
-  #clearCodexWorkEvents(threadId, type) {
+  #clearCodexWorkEvents(threadId, type = null) {
     const subjectId = codexWorkSubjectId(threadId);
     for (const [id, event] of this.#assistantEvents) {
-      if (event.subjectId !== subjectId || event.type !== type) continue;
+      if (event.subjectId !== subjectId || (type !== null && event.type !== type)) continue;
       this.#assistantEvents.delete(id);
       this.#rememberDismissedAssistantEvent(id);
     }
