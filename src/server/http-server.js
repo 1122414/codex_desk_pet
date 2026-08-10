@@ -358,8 +358,10 @@ export class DeskHttpServer {
 
     const staticFiles = new Map([
       ["/", [path.join(this.publicDirectory, "index.html"), "text/html; charset=utf-8"]],
+      ["/debug", [path.join(this.publicDirectory, "debug.html"), "text/html; charset=utf-8"]],
       ["/app.css", [path.join(this.publicDirectory, "app.css"), "text/css; charset=utf-8"]],
       ["/app.js", [path.join(this.publicDirectory, "app.js"), "text/javascript; charset=utf-8"]],
+      ["/debug.js", [path.join(this.publicDirectory, "debug.js"), "text/javascript; charset=utf-8"]],
       ["/shared/pet-spec.js", [path.join(PROJECT_ROOT, "src", "shared", "pet-spec.js"), "text/javascript; charset=utf-8"]],
     ]);
     if (req.method === "GET" && staticFiles.has(route)) {
@@ -369,7 +371,7 @@ export class DeskHttpServer {
       res.writeHead(200, {
         "Content-Type": contentType,
         "Content-Length": data.length,
-        "Cache-Control": route === "/" ? "no-store" : "private, max-age=60",
+        "Cache-Control": ["/", "/debug"].includes(route) ? "no-store" : "private, max-age=60",
       });
       res.end(data);
       return;

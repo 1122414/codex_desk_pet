@@ -206,13 +206,39 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
   const pageText = await page.text();
-  assert.match(pageText, /Codex Desk Buddy/);
-  assert.match(pageText, /id="care-enabled"/);
-  assert.match(pageText, /id="care-observe-now"/);
-  assert.match(pageText, /id="care-stop"/);
+  assert.match(pageText, /今天想怎么工作/);
+  assert.match(pageText, /id="focus-presets"/);
+  assert.match(pageText, /id="reminder-form"/);
+  assert.match(pageText, /id="scene-list"/);
+  assert.match(pageText, /id="calendar-toggle"/);
+  assert.match(pageText, /id="care-persona"/);
+  assert.match(pageText, /id="care-app-presets"/);
+  assert.match(pageText, /id="start-pairing"/);
+  assert.match(pageText, /href="\/debug"/);
+  assert.doesNotMatch(pageText, /ANIMATION LAB/);
+  assert.doesNotMatch(pageText, /id="screen-task"/);
 
   const appModule = await fetch(`${base}/app.js`);
-  assert.match(await appModule.text(), /CARE_PRESENTATIONS/);
+  const appModuleText = await appModule.text();
+  assert.match(appModuleText, /\/api\/focus/);
+  assert.match(appModuleText, /\/api\/reminders/);
+  assert.match(appModuleText, /\/api\/scenes/);
+
+  const debugPage = await fetch(`${base}/debug`);
+  assert.equal(debugPage.status, 200);
+  assert.equal(debugPage.headers.get("cache-control"), "no-store");
+  const debugPageText = await debugPage.text();
+  assert.match(debugPageText, /开发诊断/);
+  assert.match(debugPageText, /id="device-screen"/);
+  assert.match(debugPageText, /ANIMATION LAB/);
+  assert.match(debugPageText, /id="diagnostics-output"/);
+  assert.match(debugPageText, /href="\/"/);
+  assert.doesNotMatch(debugPageText, /id="care-persona"/);
+  assert.doesNotMatch(debugPageText, /id="start-pairing"/);
+  const debugModule = await fetch(`${base}/debug.js`);
+  const debugModuleText = await debugModule.text();
+  assert.match(debugModuleText, /STANDARD_ANIMATIONS/);
+  assert.match(debugModuleText, /\/api\/diagnostics/);
 
   const sharedModule = await fetch(`${base}/shared/pet-spec.js`);
   assert.equal(sharedModule.status, 200);

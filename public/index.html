@@ -4,247 +4,209 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <title>Codex Desk Buddy</title>
+    <title>Codex Desk Buddy · 日常控制</title>
     <link rel="stylesheet" href="/app.css">
   </head>
-  <body>
-    <main class="app-shell">
-      <section class="hero" aria-labelledby="page-title">
-        <p class="eyebrow">CODEX · DESK COMPANION</p>
-        <h1 id="page-title">Codex Desk Buddy</h1>
-        <p class="subtitle">M5Stack Tab5 K145 的电脑端 MVP 与触摸交互模拟器</p>
+  <body class="daily-body">
+    <main class="daily-shell">
+      <header class="daily-hero">
+        <div>
+          <p class="eyebrow">DESK COMPANION · V0.5</p>
+          <h1>今天想怎么工作？</h1>
+          <p class="subtitle">专注、提醒、场景与宠物都在这里；Codex 只提供必要的工作事件。</p>
+        </div>
+        <div class="daily-header-actions">
+          <span id="bridge-status" class="status-chip"><i></i><span>正在连接</span></span>
+          <a class="secondary-link" href="/debug">开发诊断</a>
+        </div>
+      </header>
+
+      <section class="daily-overview" aria-label="今日概览">
+        <article class="overview-card pet-overview">
+          <span class="section-label">PET</span>
+          <strong id="pet-name">桌面伙伴</strong>
+          <span id="pet-state" class="overview-detail">正在载入状态</span>
+          <label class="field-label" for="pet-select">当前 Pet</label>
+          <select id="pet-select" aria-label="选择 Pet"></select>
+        </article>
+        <article class="overview-card">
+          <span class="section-label">NEXT</span>
+          <strong id="next-title">今天没有待处理事项</strong>
+          <span id="next-detail" class="overview-detail">可以从一轮专注开始</span>
+        </article>
+        <article class="overview-card">
+          <span class="section-label">TODAY</span>
+          <strong id="summary-title">今日概览</strong>
+          <span id="summary-detail" class="overview-detail">正在组合本地信息</span>
+        </article>
       </section>
 
-      <section class="workspace">
-        <div class="device-column">
-          <div class="device-shell" aria-label="Tab5 1280×720 触摸屏交互模拟器">
-            <div class="device-camera" aria-hidden="true"></div>
-            <div id="device-screen" class="device-screen" tabindex="0">
-              <header class="screen-statusbar">
-                <span class="brand-mark" aria-label="Codex">C</span>
-                <span id="screen-connection" class="connection-mark"><i></i>离线</span>
-                <span id="screen-time" class="screen-time">--:--</span>
-                <span id="screen-battery" class="battery" aria-label="电池 100%"><i></i></span>
-              </header>
-
-              <div id="pet-stage" class="pet-stage" aria-label="触摸宠物区域">
-                <button id="device-prev" class="screen-arrow screen-arrow-left" type="button" aria-label="上一个 Pet">‹</button>
-                <canvas id="pet-canvas" width="192" height="208" aria-label="Codex Pet"></canvas>
-                <button id="device-next" class="screen-arrow screen-arrow-right" type="button" aria-label="下一个 Pet">›</button>
-                <div class="pet-caption">
-                  <span id="screen-pet-name">Codex Core</span>
-                  <span id="screen-state">待命</span>
-                </div>
-              </div>
-
-              <div id="approval-card" class="approval-card" hidden>
-                <div class="approval-heading">
-                  <span class="approval-pulse"></span>
-                  <strong id="approval-title">需要确认</strong>
-                </div>
-                <code id="approval-detail">—</code>
-                <p id="approval-reason"></p>
-                <div class="approval-actions">
-                  <button id="approval-decline" class="touch-button decline" type="button">拒绝</button>
-                  <button id="approval-accept" class="touch-button accept" type="button">允许一次</button>
-                </div>
-              </div>
-
-              <div class="task-strip">
-                <span id="screen-task">暂无 Codex 任务</span>
-              </div>
-              <footer class="screen-footer">
-                <span id="screen-tokens">0 tk</span>
-                <div class="level-meter" aria-label="等级进度"><i id="level-progress"></i></div>
-                <span id="screen-level">Lv.1</span>
-                <span id="screen-transport">SIM</span>
-              </footer>
+      <section class="daily-grid">
+        <article class="daily-card" aria-labelledby="focus-heading">
+          <div class="card-heading">
+            <div>
+              <span class="section-label">FOCUS</span>
+              <h2 id="focus-heading">专注陪伴</h2>
             </div>
-            <div class="device-labels"><span>TAB5 K145 · 1280×720</span><span>CODEX DESK</span></div>
+            <span id="focus-status" class="state-pill">待命</span>
           </div>
-          <p class="touch-hint">触摸 Pet 看向指尖 · 左右滑动或按 ← → 换 Pet</p>
-        </div>
+          <p id="focus-countdown" class="focus-countdown">选择一个预设开始</p>
+          <div id="focus-presets" class="button-grid"></div>
+          <div class="inline-actions">
+            <button id="focus-pause" class="secondary-button" type="button">暂停</button>
+            <button id="focus-resume" class="primary-button" type="button">继续</button>
+            <button id="focus-skip" class="secondary-button" type="button">跳过休息</button>
+            <button id="focus-stop" class="danger-button" type="button">结束</button>
+          </div>
+          <p id="focus-stats" class="field-help">今日 0 分钟 · 0 轮</p>
+        </article>
 
-        <aside class="control-panel" aria-label="电脑控制面板">
-          <section class="panel-section connection-section">
+        <article class="daily-card" aria-labelledby="reminder-heading">
+          <div class="card-heading">
             <div>
-              <span class="section-label">BRIDGE</span>
-              <h2>连接状态</h2>
+              <span class="section-label">REMINDERS</span>
+              <h2 id="reminder-heading">提醒</h2>
             </div>
-            <div id="bridge-status" class="status-chip"><i></i><span>正在连接</span></div>
-          </section>
+            <span id="reminder-count" class="state-pill">0 条</span>
+          </div>
+          <form id="reminder-form" class="reminder-form">
+            <label>提醒内容<input id="reminder-text" maxlength="240" required placeholder="例如：拿快递"></label>
+            <label>提醒时间<input id="reminder-due" type="datetime-local" required></label>
+            <button class="primary-button" type="submit">创建提醒</button>
+          </form>
+          <div id="reminder-list" class="item-list"><p class="empty-state">暂无未完成提醒</p></div>
+        </article>
 
-          <section class="panel-section">
-            <label class="field-label" for="pet-select">当前 Pet</label>
-            <div class="select-row">
-              <select id="pet-select" aria-label="选择 Pet"></select>
-              <span id="pet-version" class="version-badge">V2</span>
-            </div>
-            <p id="pet-description" class="field-help">从电脑端 Pet 目录读取，并同步到所有设备。</p>
-          </section>
-
-          <section class="panel-section companion-section">
+        <article class="daily-card" aria-labelledby="scene-heading">
+          <div class="card-heading">
             <div>
-              <span class="section-label">PET INTELLIGENCE</span>
-              <h2>和宠物说话</h2>
+              <span class="section-label">SCENES</span>
+              <h2 id="scene-heading">桌面场景</h2>
             </div>
-            <p id="companion-reply" class="companion-reply">可以闲聊，也可以先提交一条 Codex 命令等待确认。</p>
-            <label class="field-label" for="companion-input">消息</label>
-            <textarea id="companion-input" maxlength="2000" rows="3" placeholder="例如：今天这个项目进展怎么样？"></textarea>
-            <div class="companion-actions">
-              <button id="companion-chat" class="primary-button" type="button">仅对话</button>
-              <button id="companion-command" class="command-button" type="button">作为 Codex 命令</button>
-            </div>
-            <div id="companion-confirm" class="companion-confirm" hidden>
-              <strong>这会创建一项可执行的 Codex 任务</strong>
-              <span id="companion-command-text"></span>
-              <div>
-                <button id="companion-decline" class="dialog-cancel" type="button">取消</button>
-                <button id="companion-accept" class="primary-button" type="button">确认执行</button>
-              </div>
-            </div>
-          </section>
+            <span id="scene-status" class="state-pill">未配置</span>
+          </div>
+          <p class="field-help">场景只运行已经配置的白名单动作，不接受临时脚本或 URL。</p>
+          <div id="scene-list" class="scene-grid"><p class="empty-state">尚未配置场景</p></div>
+          <p id="scene-result" class="result-line" aria-live="polite"></p>
+        </article>
 
-          <section class="panel-section care-section">
-            <div class="section-title-row">
-              <div>
-                <span class="section-label">PROACTIVE CARE</span>
-                <h2>主动关怀</h2>
-              </div>
-              <button id="care-enabled" class="toggle-button" type="button" aria-pressed="false">主动关怀 关</button>
-            </div>
-            <div class="care-runtime">
-              <span id="care-status" class="care-status" data-status="idle">待命</span>
-              <span id="care-next-observation">等待安排下一次观察</span>
-            </div>
-            <div class="care-number-grid">
-              <label>最短观察（分钟）<input id="care-minimum-minutes" type="number" min="1" max="120" step="1"></label>
-              <label>最长观察（分钟）<input id="care-maximum-minutes" type="number" min="1" max="120" step="1"></label>
-              <label>自动聆听（秒）<input id="care-auto-listen-seconds" type="number" min="5" max="60" step="1"></label>
-            </div>
-            <label class="field-label" for="care-persona">AI 人设</label>
-            <textarea id="care-persona" maxlength="2000" rows="4"></textarea>
-            <fieldset class="care-actions-fieldset">
-              <legend>允许执行的动作</legend>
-              <div id="care-action-list" class="care-action-list"></div>
-            </fieldset>
-            <details class="provision-panel care-presets">
-              <summary>应用与媒体预设</summary>
-              <div class="care-preset-fields">
-                <label for="care-app-presets">应用预设（每行：ID | 名称 | Bundle ID）</label>
-                <textarea id="care-app-presets" rows="3" placeholder="music | 网易云音乐 | com.netease.163music"></textarea>
-                <label for="care-media-presets">媒体预设（每行：ID | 名称 | HTTP(S) URL）</label>
-                <textarea id="care-media-presets" rows="3" placeholder="focus | 专注音乐 | https://example.com/focus"></textarea>
-              </div>
-            </details>
-            <div class="care-control-actions">
-              <button id="care-save" class="primary-button" type="button">保存设置</button>
-              <button id="care-observe-now" class="command-button" type="button">立即观察</button>
-              <button id="care-stop" class="dialog-cancel" type="button">停止本轮对话</button>
-            </div>
-            <div class="care-history">
-              <span class="field-label">最近活动</span>
-              <ol id="care-events"><li>暂无关怀活动</li></ol>
-            </div>
-          </section>
-
-          <section class="panel-section">
-            <div class="section-title-row">
-              <div>
-                <span class="section-label">ANIMATION LAB</span>
-                <h2>全部状态</h2>
-              </div>
-              <button id="restore-sync" class="text-button" type="button">恢复 Codex 同步</button>
-            </div>
-            <div id="animation-grid" class="animation-grid" aria-label="标准动画预览"></div>
-            <details class="look-panel">
-              <summary>16 个看向方向 <span id="look-support">V2</span></summary>
-              <div id="look-grid" class="look-grid" aria-label="看向方向预览"></div>
-            </details>
-          </section>
-
-          <section class="panel-section two-column-controls">
+        <article class="daily-card" aria-labelledby="calendar-heading">
+          <div class="card-heading">
             <div>
-              <span class="field-label">提示反馈</span>
-              <div class="toggle-row">
-                <button id="sound-toggle" class="toggle-button" type="button" aria-pressed="false">声音 关</button>
-                <button id="voice-toggle" class="toggle-button" type="button" aria-pressed="false">语音 关</button>
-              </div>
+              <span class="section-label">CALENDAR & PRIVACY</span>
+              <h2 id="calendar-heading">日程与隐私</h2>
             </div>
-            <div>
-              <label class="field-label" for="battery-slider">设备电量 <span id="battery-value">100%</span></label>
-              <input id="battery-slider" type="range" min="0" max="100" value="100">
-            </div>
-          </section>
+            <span id="calendar-status" class="state-pill">未启用</span>
+          </div>
+          <div class="setting-list">
+            <div><span>只读系统日历</span><button id="calendar-toggle" class="toggle-button" type="button" aria-pressed="false">日历 关</button></div>
+            <div><span>事件卡本地播报</span><button id="event-speech-toggle" class="toggle-button" type="button" aria-pressed="false">播报 关</button></div>
+            <div><span>语音创建提醒</span><button id="voice-reminder-toggle" class="toggle-button" type="button" aria-pressed="false">语音 关</button></div>
+            <div><span>主动摄像头关怀</span><button id="care-toggle" class="toggle-button" type="button" aria-pressed="false">关怀 关</button></div>
+          </div>
+          <p id="calendar-detail" class="result-line">不会读取备注、参与人、位置或会议链接。</p>
+        </article>
 
-          <section class="panel-section transport-section">
+        <article class="daily-card" aria-labelledby="companion-heading">
+          <div class="card-heading">
             <div>
-              <span class="section-label">TRANSPORT</span>
-              <h2>链路模拟</h2>
+              <span class="section-label">COMPANION</span>
+              <h2 id="companion-heading">和宠物聊两句</h2>
             </div>
-            <div class="segmented" role="group" aria-label="链路选择">
-              <button type="button" data-transport="simulator" class="active">模拟</button>
-              <button type="button" data-transport="usb">USB</button>
-              <button type="button" data-transport="wifi">Wi‑Fi</button>
-            </div>
-          </section>
+          </div>
+          <p id="companion-reply" class="companion-reply">可以聊聊近况；这里不直接创建 Codex 任务。</p>
+          <form id="companion-form" class="message-form">
+            <textarea id="companion-input" maxlength="2000" rows="3" required placeholder="今天有点难进入状态……"></textarea>
+            <button class="primary-button" type="submit">发送</button>
+          </form>
+        </article>
 
-          <section class="panel-section device-section">
-            <div class="section-title-row">
-              <div>
-                <span class="section-label">DEVICES</span>
-                <h2>设备、配对与恢复</h2>
-              </div>
-              <button id="start-pairing" class="primary-button" type="button">生成配对码</button>
-            </div>
-            <p id="pairing-code" class="pairing-code" hidden></p>
-            <details class="provision-panel">
-              <summary>通过已配对的 USB 连接配置 Wi‑Fi</summary>
-              <div class="provision-grid">
-                <label>目标 Tab5<select id="wifi-device-id" aria-label="目标 Tab5"><option value="">请先通过 USB 配对</option></select></label>
-                <label>Wi‑Fi 名称<input id="wifi-ssid" maxlength="32" autocomplete="off"></label>
-                <label>Wi‑Fi 密码<input id="wifi-password" type="password" maxlength="64" autocomplete="new-password"></label>
-                <label>电脑局域网 IPv4<input id="bridge-host" maxlength="253" inputmode="decimal" placeholder="例如 192.168.1.20" autocomplete="off"></label>
-                <label>设备端口<input id="bridge-port" type="number" min="1" max="65535" value="4318"></label>
-                <button id="provision-wifi" class="primary-button" type="button">通过 USB 写入并重启</button>
-              </div>
-            </details>
-            <details class="provision-panel recovery-panel">
-              <summary>首次安装与故障恢复</summary>
-              <ol>
-                <li>运行 <code>npm run release:firmware</code> 生成并校验完整镜像。</li>
-                <li>用 USB 连接 Tab5，运行 <code>npm run flash:firmware -- --port 设备串口</code>。</li>
-                <li>生成配对码并在设备屏幕输入；保持 USB 连接，在这里写入 Wi‑Fi 与电脑局域网 IPv4。</li>
-                <li>设备会重启并改用 Wi‑Fi；USB 始终是可靠备用和重新配网通道。</li>
-                <li>异常时先撤销旧凭据并重新配对；固件无法启动时追加 <code>--erase</code> 完整恢复。</li>
-              </ol>
-            </details>
-            <div id="device-list" class="device-list"><span>暂无已配对设备</span></div>
-          </section>
-
-          <section id="mock-tools" class="panel-section mock-tools" hidden>
+        <article class="daily-card" aria-labelledby="work-heading">
+          <div class="card-heading">
             <div>
-              <span class="section-label">DEMO</span>
-              <h2>审批演示</h2>
+              <span class="section-label">WORK STATUS</span>
+              <h2 id="work-heading">工作状态</h2>
             </div>
-            <button id="mock-approval" class="primary-button" type="button">生成一次审批请求</button>
-          </section>
-        </aside>
+          </div>
+          <dl class="status-list">
+            <div><dt>Codex</dt><dd id="codex-connection">未连接</dd></div>
+            <div><dt>七日额度剩余</dt><dd id="quota-remaining">--</dd></div>
+            <div><dt>今日 Token</dt><dd id="today-tokens">--</dd></div>
+          </dl>
+          <p class="field-help">任务详情、diff 与终端继续在 Codex Mac 端查看。</p>
+        </article>
       </section>
-    </main>
 
-    <dialog id="approval-dialog" class="approval-dialog">
-      <form method="dialog">
-        <span class="section-label">完整审批详情</span>
-        <h2 id="approval-dialog-title">需要确认</h2>
-        <pre id="approval-dialog-detail"></pre>
-        <p id="approval-dialog-reason"></p>
-        <div class="approval-dialog-actions">
-          <button id="approval-dialog-cancel" class="dialog-cancel" value="cancel" type="submit">返回检查</button>
-          <button id="approval-dialog-accept" class="primary-button" value="accept" type="button">确认允许一次</button>
+      <details class="daily-devices daily-settings">
+        <summary>陪伴、摄像头与白名单预设设置</summary>
+        <div class="device-settings">
+          <div class="card-heading">
+            <div>
+              <span class="section-label">COMPANION SETTINGS</span>
+              <h2>主动关怀</h2>
+            </div>
+            <button id="care-save" class="primary-button" type="button">保存设置</button>
+          </div>
+          <p class="field-help">主动摄像头关怀默认关闭；手动观察和停止不会改变长期设置。</p>
+          <div class="care-number-grid">
+            <label>最短观察（分钟）<input id="care-minimum-minutes" type="number" min="1" max="120" step="1"></label>
+            <label>最长观察（分钟）<input id="care-maximum-minutes" type="number" min="1" max="120" step="1"></label>
+            <label>自动聆听（秒）<input id="care-auto-listen-seconds" type="number" min="5" max="60" step="1"></label>
+          </div>
+          <label class="field-label" for="care-persona">陪伴人设</label>
+          <textarea id="care-persona" class="settings-textarea" maxlength="2000" rows="4"></textarea>
+          <fieldset class="care-actions-fieldset">
+            <legend>允许执行的动作</legend>
+            <div id="care-action-list" class="care-action-list"></div>
+          </fieldset>
+          <div class="preset-settings-grid">
+            <label for="care-app-presets">应用预设（每行：ID | 名称 | Bundle ID）</label>
+            <textarea id="care-app-presets" class="settings-textarea" rows="4" placeholder="music | 音乐 | com.example.music"></textarea>
+            <label for="care-media-presets">媒体预设（每行：ID | 名称 | HTTP(S) URL）</label>
+            <textarea id="care-media-presets" class="settings-textarea" rows="4" placeholder="focus | 专注音乐 | https://example.com/focus"></textarea>
+          </div>
+          <div class="settings-actions">
+            <button id="care-observe-now" class="secondary-button" type="button">手动观察一次</button>
+            <button id="care-stop" class="danger-button" type="button">停止本轮对话</button>
+          </div>
         </div>
-      </form>
-    </dialog>
+      </details>
+
+      <details class="daily-devices">
+        <summary>设备、首次配对与故障恢复</summary>
+        <div class="device-settings">
+          <div class="card-heading">
+            <div>
+              <span class="section-label">DEVICES</span>
+              <h2>Tab5 连接</h2>
+            </div>
+            <button id="start-pairing" class="primary-button" type="button">生成配对码</button>
+          </div>
+          <p id="pairing-code" class="pairing-code" hidden></p>
+          <div id="device-list" class="device-list"><span>暂无已配对设备</span></div>
+          <details class="provision-panel">
+            <summary>通过 USB 配置 Wi‑Fi</summary>
+            <div class="provision-grid">
+              <label>目标 Tab5<select id="wifi-device-id"><option value="">请先通过 USB 配对</option></select></label>
+              <label>Wi‑Fi 名称<input id="wifi-ssid" maxlength="32" autocomplete="off"></label>
+              <label>Wi‑Fi 密码<input id="wifi-password" type="password" maxlength="64" autocomplete="new-password"></label>
+              <label>电脑局域网 IPv4<input id="bridge-host" maxlength="253" placeholder="例如 192.168.1.20" autocomplete="off"></label>
+              <label>设备端口<input id="bridge-port" type="number" min="1" max="65535" value="4318"></label>
+              <button id="provision-wifi" class="primary-button" type="button">写入并重启</button>
+            </div>
+          </details>
+          <details class="provision-panel recovery-panel">
+            <summary>首次安装与恢复步骤</summary>
+            <ol>
+              <li>运行 <code>npm run release:firmware</code> 生成并校验镜像。</li>
+              <li>USB 连接 Tab5 后运行 <code>npm run flash:firmware -- --port 设备串口</code>。</li>
+              <li>生成配对码并在设备输入，再通过 USB 写入 Wi‑Fi。</li>
+              <li>异常时撤销旧凭据后重新配对；固件无法启动时使用 <code>--erase</code> 恢复。</li>
+            </ol>
+          </details>
+        </div>
+      </details>
+    </main>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/app.js"></script>

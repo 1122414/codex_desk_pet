@@ -212,8 +212,132 @@ input[type="range"] { width: 100%; accent-color: var(--green); }
 .device-status.degraded { border-color: #745b2f; color: var(--amber); background: #241b0d; }
 .device-status.incompatible { border-color: #7c3b3b; color: #ff9d9d; background: #2b1111; }
 .device-row button { border: 0; color: #ff9d9d; background: transparent; font-size: 9px; cursor: pointer; }
+.diagnostics-section pre { max-height: 360px; margin: 14px 0 0; padding: 12px; overflow: auto; border: 1px solid #2d3532; border-radius: 8px; color: #c6d0cc; background: #070908; font: 9px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .toast { position: fixed; z-index: 100; left: 50%; bottom: 24px; max-width: 440px; padding: 10px 14px; border: 1px solid #3b4642; border-radius: 9px; opacity: 0; pointer-events: none; transform: translate(-50%, 12px); background: #151a18; color: #eef5f2; box-shadow: 0 14px 40px #000; font-size: 11px; transition: .2s; }
 .toast.visible { opacity: 1; transform: translate(-50%, 0); }
+
+.daily-body { min-width: 0; }
+.daily-body a { color: var(--green); }
+.daily-shell { width: min(1120px, calc(100% - 40px)); margin: 0 auto; padding: 38px 0 64px; }
+.daily-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
+.daily-header-actions { display: flex; align-items: center; gap: 10px; }
+.secondary-link,
+.secondary-button,
+.danger-button,
+.mini-button,
+.preset-button,
+.scene-button {
+  border: 1px solid #333c39;
+  border-radius: 8px;
+  color: #c4ceca;
+  background: #0c0f0e;
+  cursor: pointer;
+}
+.secondary-link { display: grid; place-items: center; min-height: 36px; padding: 0 13px; font-size: 11px; text-decoration: none; }
+.secondary-link:hover { border-color: #337a53; background: #153020; }
+.daily-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.overview-card,
+.daily-card,
+.daily-devices {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(16, 19, 19, .88);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .18);
+}
+.overview-card { min-height: 150px; padding: 20px; }
+.overview-card strong { display: block; margin-top: 16px; color: #f2f8f5; font-size: 18px; line-height: 1.25; overflow-wrap: anywhere; }
+.overview-detail { display: block; min-height: 34px; margin-top: 7px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.pet-overview { display: grid; grid-template-columns: 1fr; }
+.pet-overview .field-label { margin: 12px 0 5px; }
+.pet-overview select { height: 36px; }
+.daily-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.daily-card { min-width: 0; padding: 22px; }
+.card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.card-heading h2 { margin: 0; font-size: 18px; }
+.state-pill { flex: none; padding: 5px 9px; border: 1px solid #315b43; border-radius: 999px; color: var(--green); background: var(--green-soft); font-size: 10px; font-weight: 800; }
+.focus-countdown { margin: 22px 0 16px; color: #f5fff9; font: 700 clamp(28px, 4vw, 44px) ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: -.04em; }
+.button-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.preset-button { min-height: 52px; padding: 8px 11px; color: #c8f8da; border-color: #315b43; background: #10281b; font-size: 11px; line-height: 1.4; }
+.inline-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-top: 10px; }
+.inline-actions button { min-height: 34px; padding: 0 8px; font-size: 10px; }
+.danger-button { border-color: #704242; color: #ffb0b0; background: #2c1617; }
+button:disabled { opacity: .42; cursor: not-allowed; }
+.reminder-form { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(150px, 1fr) auto; gap: 8px; margin: 18px 0 14px; align-items: end; }
+.reminder-form label { color: var(--muted); font-size: 10px; }
+.reminder-form input,
+.message-form textarea {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  border: 1px solid #37413e;
+  border-radius: 8px;
+  outline: 0;
+  background: #080a09;
+}
+.reminder-form input { height: 38px; padding: 0 9px; }
+.reminder-form input:focus,
+.message-form textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(86, 245, 157, .1); }
+.item-list { display: grid; gap: 8px; }
+.empty-state { margin: 12px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.reminder-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 11px; border: 1px solid #2d3532; border-radius: 10px; background: #0b0e0d; }
+.reminder-row strong { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.reminder-row small { display: block; margin-top: 4px; color: var(--muted); font-size: 9px; }
+.row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; max-width: 210px; }
+.mini-button { min-height: 27px; padding: 0 7px; font-size: 9px; }
+.mini-button.danger { border-color: #704242; color: #ffb0b0; }
+.scene-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 15px; }
+.scene-button { min-height: 66px; padding: 11px; text-align: left; }
+.scene-button strong,
+.scene-button span { display: block; }
+.scene-button strong { color: #dff9e9; font-size: 12px; }
+.scene-button span { margin-top: 5px; color: var(--muted); font-size: 9px; }
+.scene-button:hover:not(:disabled) { border-color: #337a53; background: #153020; }
+.result-line { min-height: 18px; margin: 13px 0 0; color: var(--muted); font-size: 10px; line-height: 1.55; overflow-wrap: anywhere; }
+.setting-list { display: grid; gap: 0; margin-top: 13px; }
+.setting-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; border-top: 1px solid #252c29; font-size: 11px; }
+.message-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; align-items: end; }
+.message-form textarea { min-height: 78px; padding: 10px; resize: vertical; }
+.status-list { margin: 16px 0 0; }
+.status-list > div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid #252c29; }
+.status-list dt { color: var(--muted); font-size: 11px; }
+.status-list dd { margin: 0; color: #e9f5ef; font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.daily-devices { margin-top: 14px; overflow: hidden; }
+.daily-devices > summary { padding: 18px 22px; color: #d7e3de; font-size: 13px; font-weight: 700; cursor: pointer; }
+.device-settings { padding: 4px 22px 22px; border-top: 1px solid var(--line); }
+.daily-settings .care-number-grid { margin-top: 18px; }
+.settings-textarea { width: 100%; padding: 10px; border: 1px solid #37413e; border-radius: 8px; outline: 0; color: var(--text); background: #080a09; resize: vertical; }
+.settings-textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(86, 245, 157, .1); }
+.preset-settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin-top: 14px; }
+.preset-settings-grid label { color: var(--muted); font-size: 10px; }
+.preset-settings-grid textarea { grid-row: 2; }
+.settings-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.settings-actions button { min-height: 36px; padding: 0 13px; }
+
+@media (max-width: 780px) {
+  .daily-shell { width: min(100% - 24px, 736px); padding-top: 24px; }
+  .daily-hero { align-items: flex-start; }
+  .daily-header-actions { flex-direction: column; align-items: stretch; }
+  .daily-overview { grid-template-columns: 1fr; }
+  .daily-grid { grid-template-columns: 1fr; }
+  .overview-card { min-height: 0; }
+  .reminder-form { grid-template-columns: 1fr 1fr; }
+  .reminder-form .primary-button { grid-column: 1 / -1; }
+}
+
+@media (max-width: 560px) {
+  .daily-hero { display: grid; }
+  .daily-header-actions { flex-direction: row; }
+  .button-grid,
+  .scene-grid,
+  .provision-grid,
+  .preset-settings-grid { grid-template-columns: 1fr; }
+  .preset-settings-grid textarea { grid-row: auto; }
+  .inline-actions { grid-template-columns: repeat(2, 1fr); }
+  .reminder-form,
+  .message-form,
+  .reminder-row { grid-template-columns: 1fr; }
+  .row-actions { justify-content: flex-start; max-width: none; }
+}
 
 @media (max-width: 900px) {
   body { min-width: 700px; }
