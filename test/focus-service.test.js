@@ -105,7 +105,12 @@ test("focus completion is persisted once, emits prioritized cards, and deduplica
   testbed.setNow(focusEndsAt);
   await testbed.service.refresh();
   assert.equal(testbed.service.snapshot().status, "resting");
-  assert.deepEqual(testbed.service.snapshot().statistics, { minutes30Days: 5, rounds30Days: 1 });
+  assert.deepEqual(testbed.service.snapshot().statistics, {
+    minutes30Days: 5,
+    rounds30Days: 1,
+    minutesToday: 5,
+    roundsToday: 1,
+  });
   assert.equal(testbed.store.snapshot().assistant.event.type, "focus.completed");
   await testbed.service.refresh();
   assert.equal((await testbed.repository.load()).history.length, 1);
@@ -149,7 +154,12 @@ test("focus service recovers expired phases without resetting the wall-clock dea
 
   assert.equal(testbed.service.snapshot().status, "idle");
   assert.equal(testbed.service.snapshot().completedRounds, 1);
-  assert.deepEqual(testbed.service.snapshot().statistics, { minutes30Days: 5, rounds30Days: 1 });
+  assert.deepEqual(testbed.service.snapshot().statistics, {
+    minutes30Days: 5,
+    rounds30Days: 1,
+    minutesToday: 5,
+    roundsToday: 1,
+  });
   assert.equal((await testbed.repository.load()).history.length, 1);
   assert.equal(testbed.store.snapshot().assistant.event.type, "focus.rest-completed");
 
@@ -178,5 +188,9 @@ test("focus statistics use an epoch-based rolling window independent of local ti
   process.env.TZ = "Pacific/Honolulu";
   const honolulu = testbed.service.snapshot().statistics;
   process.env.TZ = "Asia/Shanghai";
-  assert.deepEqual(testbed.service.snapshot().statistics, honolulu);
+  const shanghai = testbed.service.snapshot().statistics;
+  assert.deepEqual(
+    { minutes30Days: shanghai.minutes30Days, rounds30Days: shanghai.rounds30Days },
+    { minutes30Days: honolulu.minutes30Days, rounds30Days: honolulu.rounds30Days },
+  );
 });

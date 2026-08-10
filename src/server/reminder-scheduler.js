@@ -38,6 +38,14 @@ function tomorrowSameLocalTime(now) {
   return tomorrow.getTime();
 }
 
+function localDayBounds(now) {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start: start.getTime(), end: end.getTime() };
+}
+
 export class ReminderScheduler extends EventEmitter {
   #started = false;
   #timer = null;
@@ -115,6 +123,36 @@ export class ReminderScheduler extends EventEmitter {
       this.#arm();
       return this.list();
     });
+  }
+
+  dailySummary(now = this.now()) {
+    this.#requireStarted();
+    const { start, end } = localDayBounds(now);
+    const pending = this.#document.reminders
+      .filter((reminder) => ACTIVE_STATUSES.has(reminder.status))
+      .sort((left, right) => left.dueAt - right.dueAt || left.createdAt - right.createdAt);
+    const completed = this.#document.reminders
+      .filter((reminder) => (
+        reminder.status === "completed" &&
+        reminder.updatedAt >= start &&
+        reminder.updatedAt < end
+      ))
+      .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id));
+    return {
+      pendingCount: pending.length,
+      pending: pending.slice(0, 20).map((reminder) => ({
+        id: reminder.id,
+        text: reminder.text,
+        dueAt: reminder.dueAt,
+        status: reminder.status,
+      })),
+      completedCount: completed.length,
+      completed: completed.slice(0, 20).map((reminder) => ({
+        id: reminder.id,
+        text: reminder.text,
+        completedAt: reminder.updatedAt,
+      })),
+    };
   }
 
   create(text, dueAt, { commandId } = {}) {

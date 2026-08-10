@@ -10,6 +10,14 @@ import {
 const MAX_COMMAND_ITEMS = 512;
 const MAX_HISTORY_ITEMS = 10_000;
 
+function localDayBounds(now) {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start: start.getTime(), end: end.getTime() };
+}
+
 export class FocusStateError extends Error {
   constructor(message) {
     super(message);
@@ -113,12 +121,27 @@ export class FocusService extends EventEmitter {
     this.#requireStarted();
     const cutoff = now - FOCUS_HISTORY_RETENTION_MS;
     const history = this.#document.history.filter((entry) => entry.completedAt >= cutoff);
+    const today = this.dailyStatistics(now);
     return {
       ...this.#document.state,
       statistics: {
         minutes30Days: history.reduce((sum, entry) => sum + entry.focusMinutes, 0),
         rounds30Days: history.length,
+        minutesToday: today.minutes,
+        roundsToday: today.rounds,
       },
+    };
+  }
+
+  dailyStatistics(now = this.now()) {
+    this.#requireStarted();
+    const { start, end } = localDayBounds(now);
+    const history = this.#document.history.filter((entry) => (
+      entry.completedAt >= start && entry.completedAt < end
+    ));
+    return {
+      minutes: history.reduce((sum, entry) => sum + entry.focusMinutes, 0),
+      rounds: history.length,
     };
   }
 

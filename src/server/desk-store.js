@@ -44,7 +44,7 @@ const ASSISTANT_EVENT_PRIORITIES = Object.freeze({
   "codex.completed": 200,
 });
 const ASSISTANT_FOCUS_STATUSES = new Set(["idle", "focusing", "resting", "paused"]);
-const ASSISTANT_CALENDAR_STATUSES = new Set(["disabled", "unavailable", "ready", "failed"]);
+const ASSISTANT_CALENDAR_STATUSES = new Set(["disabled", "unavailable", "denied", "ready", "failed"]);
 const ASSISTANT_EVENT_ACTIONS = new Set([
   "dismiss",
   "complete",
@@ -264,6 +264,8 @@ function normalizeAssistantState(value = {}) {
       statistics: {
         minutes30Days: Math.min(2_000_000, safeInteger(focusStatistics.minutes30Days)),
         rounds30Days: Math.min(10_000, safeInteger(focusStatistics.rounds30Days)),
+        minutesToday: Math.min(1_440, safeInteger(focusStatistics.minutesToday)),
+        roundsToday: Math.min(288, safeInteger(focusStatistics.roundsToday)),
       },
     },
     reminders: {

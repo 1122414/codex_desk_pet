@@ -15,6 +15,8 @@ import { FocusRepository } from "./focus-repository.js";
 import { FocusService } from "./focus-service.js";
 import { ReminderRepository } from "./reminder-repository.js";
 import { ReminderScheduler } from "./reminder-scheduler.js";
+import { DailySummaryService } from "./daily-summary-service.js";
+import { MacosCalendarReader } from "./macos-calendar-reader.js";
 import { PetCatalog } from "./pet-catalog.js";
 import { PetAgent } from "./pet-agent.js";
 import { SettingsRepository } from "./settings-repository.js";
@@ -80,6 +82,31 @@ try {
   await reminderScheduler.start();
 } catch (error) {
   console.warn(`Reminder service is unavailable: ${error.message}`);
+}
+const dailySummaryService = new DailySummaryService({
+  reader: new MacosCalendarReader(),
+  settings,
+  store,
+  focusService,
+  reminderScheduler,
+});
+dailySummaryService.on("diagnostic", (message) => {
+  if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[calendar] ${message}`);
+});
+try {
+  await dailySummaryService.start();
+} catch (error) {
+  console.warn(`Calendar service is unavailable: ${error.message}`);
+  store.setAssistant({
+    calendar: {
+      enabled: saved.assistant.calendarEnabled,
+      status: "failed",
+      nextEvent: null,
+      allDayCount: 0,
+      error: error.message,
+      updatedAt: Date.now(),
+    },
+  });
 }
 const careMemory = new CareMemoryRepository();
 const refreshCareMemory = (memory) => store.setCareMemory(memory);
@@ -298,6 +325,7 @@ const server = new DeskHttpServer({
   careMemory,
   focusService,
   reminderScheduler,
+  dailySummaryService,
 });
 server.onError = (error) => console.error(error);
 const address = await server.listen({ port: Number(process.env.PORT ?? 4317) });
@@ -322,6 +350,7 @@ async function shutdown() {
   await usbManager.close();
   observationScheduler.stop();
   careActionService.close();
+  dailySummaryService.close();
   focusService.close();
   reminderScheduler.close();
   deviceHub.off("deviceConnected", handleDeviceConnected);

@@ -6,6 +6,7 @@ import path from "node:path";
 import { CodexBridge } from "../src/server/codex-bridge.js";
 import { DeskStore } from "../src/server/desk-store.js";
 import { DeskHttpServer } from "../src/server/http-server.js";
+import { DailySummaryService } from "../src/server/daily-summary-service.js";
 import { HookApprovalBroker } from "../src/server/hook-approval-broker.js";
 import { FocusRepository } from "../src/server/focus-repository.js";
 import { FocusService } from "../src/server/focus-service.js";
@@ -65,6 +66,31 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   });
   await reminderScheduler.start();
   t.after(() => reminderScheduler.close());
+  const dailySummaryService = new DailySummaryService({
+    reader: {
+      read: async () => {
+        const now = Date.now();
+        return {
+          status: "ready",
+          events: [{
+            id: "http-calendar-event",
+            title: "HTTP 日程",
+            startsAt: now + 30 * 60_000,
+            endsAt: now + 60 * 60_000,
+          }],
+          allDayCount: 1,
+          error: null,
+          updatedAt: now,
+        };
+      },
+    },
+    settings,
+    store,
+    focusService,
+    reminderScheduler,
+  });
+  await dailySummaryService.start();
+  t.after(() => dailySummaryService.close());
   const hookApprovalBroker = new HookApprovalBroker({ store });
   const bridge = new CodexBridge({ store, mode: "mock", hookApprovalBroker });
   await bridge.start();
@@ -142,6 +168,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     careMemory,
     focusService,
     reminderScheduler,
+    dailySummaryService,
   });
   const address = await server.listen({ port: 0 });
   t.after(async () => server.close());
@@ -209,6 +236,13 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   const initialRemindersResponse = await fetch(`${base}/api/reminders`);
   assert.equal(initialRemindersResponse.status, 200);
   assert.deepEqual((await initialRemindersResponse.json()).reminders, []);
+  const initialCalendarResponse = await fetch(`${base}/api/calendar`);
+  assert.equal(initialCalendarResponse.status, 200);
+  assert.equal((await initialCalendarResponse.json()).calendar.status, "disabled");
+  const initialSummaryResponse = await fetch(`${base}/api/assistant/summary?period=morning`);
+  assert.equal(initialSummaryResponse.status, 200);
+  assert.equal((await initialSummaryResponse.json()).summary.period, "morning");
+  assert.equal((await fetch(`${base}/api/assistant/summary?period=invalid`)).status, 400);
   const careEventsResponse = await fetch(`${base}/api/care/events?limit=1`);
   assert.deepEqual(await careEventsResponse.json(), {
     events: [{
@@ -470,6 +504,11 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   assert.equal(savedAssistant.calendarEnabled, true);
   assert.equal(savedAssistant.eventSpeechEnabled, false);
   assert.equal(store.snapshot().assistant.calendar.enabled, true);
+  assert.equal(store.snapshot().assistant.calendar.status, "ready");
+  const calendarResponse = await fetch(`${base}/api/calendar`);
+  const calendarBody = (await calendarResponse.json()).calendar;
+  assert.equal(calendarBody.nextEvent.title, "HTTP 日程");
+  assert.equal(calendarBody.allDayCount, 1);
 
   const invalidCareSettings = await fetch(`${base}/api/care/settings`, {
     method: "POST",

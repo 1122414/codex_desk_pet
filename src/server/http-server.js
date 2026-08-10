@@ -115,6 +115,7 @@ export class DeskHttpServer {
     careMemory = null,
     focusService = null,
     reminderScheduler = null,
+    dailySummaryService = null,
     publicDirectory = path.join(PROJECT_ROOT, "public"),
   }) {
     this.store = store;
@@ -131,6 +132,7 @@ export class DeskHttpServer {
     this.careMemory = careMemory;
     this.focusService = focusService;
     this.reminderScheduler = reminderScheduler;
+    this.dailySummaryService = dailySummaryService;
     this.publicDirectory = path.resolve(publicDirectory);
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((error) => {
@@ -231,6 +233,20 @@ export class DeskHttpServer {
     if (req.method === "GET" && route === "/api/reminders") {
       if (!this.reminderScheduler?.available) throw new HttpError(503, "提醒服务不可用");
       json(res, 200, { reminders: await this.reminderScheduler.refresh() });
+      return;
+    }
+    if (req.method === "GET" && route === "/api/calendar") {
+      if (!this.dailySummaryService?.available) throw new HttpError(503, "日历服务不可用");
+      json(res, 200, { calendar: await this.dailySummaryService.refresh() });
+      return;
+    }
+    if (req.method === "GET" && route === "/api/assistant/summary") {
+      if (!this.dailySummaryService?.available) throw new HttpError(503, "每日概览服务不可用");
+      try {
+        json(res, 200, { summary: await this.dailySummaryService.summary(url.searchParams.get("period") ?? "auto") });
+      } catch (error) {
+        throw new HttpError(error instanceof TypeError || error instanceof RangeError ? 400 : 503, error.message);
+      }
       return;
     }
     if (req.method === "GET" && route === "/api/care/events") {
@@ -448,6 +464,7 @@ export class DeskHttpServer {
           const assistant = validateAssistantSettingsPatch(body.assistant, current.assistant);
           const saved = await this.settings.save({ assistant });
           this.store.setAssistant(saved.assistant);
+          if (this.dailySummaryService?.available) await this.dailySummaryService.refreshSettings();
           json(res, 200, { ok: true, assistant: saved.assistant });
         } catch (error) {
           throw new HttpError(

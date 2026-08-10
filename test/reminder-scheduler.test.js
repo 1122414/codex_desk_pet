@@ -75,6 +75,16 @@ test("reminder scheduler creates, fires, snoozes, completes, and deduplicates", 
   });
   assert.equal(completed.reminder.status, "completed");
   assert.equal(testbed.scheduler.list().length, 0);
+  assert.deepEqual(testbed.scheduler.dailySummary(), {
+    pendingCount: 0,
+    pending: [],
+    completedCount: 1,
+    completed: [{
+      id: created.reminder.id,
+      text: "拿快递",
+      completedAt: testbed.now(),
+    }],
+  });
   assert.equal(testbed.store.snapshot().assistant.event, null);
   const duplicate = await testbed.scheduler.complete(created.reminder.id, {
     commandId: "reminder-complete-0001",
