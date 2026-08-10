@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  createCodexWorkEvent,
   computeLevel,
   extractTotalTokens,
   mapThreadToPresentation,
+  mapThreadToWorkState,
   selectDisplayThread,
   sortDisplayThreads,
   summarizeThread,
@@ -124,4 +126,40 @@ test("token usage produces a configurable level", () => {
 test("thread summary is compact and safe for a small display", () => {
   assert.equal(summarizeThread(null), "暂无 Codex 任务");
   assert.equal(summarizeThread(thread({ name: "  A\n  concise   title  " })), "A concise title");
+});
+
+test("Codex work states produce bounded device events without tool or reasoning content", () => {
+  const running = thread({ status: { type: "active", activeFlags: [] } });
+  assert.equal(mapThreadToWorkState(running, { now: NOW }), "running");
+  assert.equal(createCodexWorkEvent(running, { now: NOW }), null);
+
+  const needsInput = thread({
+    pendingUserInput: true,
+    status: { type: "active", activeFlags: ["waitingOnUserInput"] },
+    lastItem: { type: "reasoning", text: "private chain of thought" },
+  });
+  const inputEvent = createCodexWorkEvent(needsInput, { now: NOW });
+  assert.equal(inputEvent.type, "codex.needs-input");
+  assert.deepEqual(inputEvent.actions, ["open-mac", "dismiss"]);
+  assert.equal(JSON.stringify(inputEvent).includes("private chain of thought"), false);
+
+  const completed = thread({
+    name: "  完成\n工作  ",
+    lastTurn: {
+      id: "turn-1",
+      status: "completed",
+      completedAt: (NOW - 500) / 1_000,
+      items: [{ type: "tool", output: "secret output" }],
+    },
+  });
+  const completedEvent = createCodexWorkEvent(completed, { now: NOW });
+  assert.equal(completedEvent.type, "codex.completed");
+  assert.equal(completedEvent.title, "完成 工作");
+  assert.equal(JSON.stringify(completedEvent).includes("secret output"), false);
+
+  const approval = thread({
+    pendingApproval: true,
+    status: { type: "active", activeFlags: ["waitingOnApproval"] },
+  });
+  assert.equal(createCodexWorkEvent(approval, { now: NOW }), null);
 });

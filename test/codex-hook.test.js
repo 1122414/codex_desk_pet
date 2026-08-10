@@ -62,6 +62,11 @@ test("official hook lifecycle fills cross-client running, input, and completion 
 
   store.handleCodexHook(hook("Stop", { occurredAt: NOW + 1_000 }), NOW + 1_000);
   assert.equal(store.snapshot(NOW + 1_500).presentation.state, "completed");
+  assert.equal(store.snapshot(NOW + 1_500).assistant.event.type, "codex.completed");
+  assert.equal(
+    JSON.stringify(store.snapshot(NOW + 1_500).assistant.event).includes("tool"),
+    false,
+  );
   assert.equal(store.snapshot(NOW + 6_000).presentation.state, "ready");
 
   store.handleCodexHook(hook("UserPromptSubmit", {

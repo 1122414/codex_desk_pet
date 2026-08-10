@@ -104,7 +104,10 @@ export class FocusService extends EventEmitter {
     const transition = this.#advanceExpired(this.now());
     if (transition.changed) this.#document = await this.repository.save(this.#document);
     this.#started = true;
-    this.store.setRuntimeCapabilities({ deskAssistant: true });
+    this.store.setRuntimeCapabilities(
+      { deskAssistant: true },
+      { source: "focus-service" },
+    );
     this.#publish();
     this.#publishEvents(transition.events);
     this.#arm();
@@ -114,7 +117,10 @@ export class FocusService extends EventEmitter {
   close() {
     this.#cancelTimer();
     this.#started = false;
-    this.store.setRuntimeCapabilities({ deskAssistant: false });
+    this.store.setRuntimeCapabilities(
+      { deskAssistant: false },
+      { source: "focus-service" },
+    );
   }
 
   snapshot(now = this.now()) {

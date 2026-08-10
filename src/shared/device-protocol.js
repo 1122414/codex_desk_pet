@@ -191,7 +191,7 @@ export function createDeviceInfoHash(deviceInfo) {
   return createHash("sha256").update(deviceInfoMaterial(deviceInfo)).digest("hex");
 }
 
-function compareVersions(left, right) {
+export function compareVersions(left, right) {
   const leftParts = left.split(/[+-]/, 1)[0].split(".").map(Number);
   const rightParts = right.split(/[+-]/, 1)[0].split(".").map(Number);
   for (let index = 0; index < 3; index += 1) {

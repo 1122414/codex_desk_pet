@@ -16,6 +16,7 @@ import { SettingsRepository } from "../src/server/settings-repository.js";
 import { createMemoryTransportPair } from "../src/server/transports/memory-transport.js";
 import {
   AtomicPetResourceCache,
+  createDeviceInfo,
   createPetResourceManifest,
   createResourceChunks,
 } from "../src/shared/device-protocol.js";
@@ -24,6 +25,52 @@ const passthroughDeviceConverter = async ({ data }) => ({
   data: Buffer.from(data),
   sha256: "a".repeat(64),
   bytes: data.length,
+});
+
+test("legacy firmware keeps its task snapshot and does not receive v0.5 assistant fields", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-legacy-"));
+  await mkdir(path.join(root, "pets"));
+  const secret = "f".repeat(64);
+  const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));
+  await credentials.pair({ deviceId: "legacy-tab5", secret });
+  const store = new DeskStore();
+  store.replaceThreads([{
+    id: "legacy-task",
+    name: "旧固件任务",
+    updatedAt: Date.now(),
+    status: { type: "active", activeFlags: [] },
+    turns: [],
+  }]);
+  const hub = new DeviceHub({
+    store,
+    bridge: { decideApproval: async () => null },
+    catalog: new PetCatalog(path.join(root, "pets"), {
+      deviceAssetConverter: passthroughDeviceConverter,
+    }),
+    settings: new SettingsRepository(path.join(root, "settings.json")),
+    credentials,
+  });
+  await hub.start();
+  t.after(() => hub.close());
+
+  const transports = createMemoryTransportPair({ kind: "usb" });
+  const bridgeSession = hub.attachTransport(transports.left);
+  const device = new DeviceSession({
+    role: "device",
+    transport: transports.right,
+    deviceId: "legacy-tab5",
+    secret,
+    deviceInfo: createDeviceInfo({ firmwareVersion: "0.4.0" }),
+    nonceFactory: () => "legacy_device_nonce_1234",
+  });
+  t.after(() => device.close());
+  let received = null;
+  device.on("snapshot", (snapshot) => { received = snapshot; });
+  device.start();
+  await waitFor(() => bridgeSession.ready && device.ready && received !== null);
+  assert.equal(received.task.title, "旧固件任务");
+  assert.equal(received.tasks.length, 1);
+  assert.equal(Object.hasOwn(received, "assistant"), false);
 });
 
 async function waitFor(predicate, timeoutMs = 750) {
@@ -109,6 +156,18 @@ test("USB pairing provisions a secret and authenticated device commands update t
   device.start();
   await waitFor(() => bridgeSession.ready && device.ready && provisionedSecret !== null);
 
+  store.replaceThreads([{
+    id: "private-work-thread",
+    name: "不应常驻下发的任务标题",
+    updatedAt: Date.now(),
+    status: { type: "active", activeFlags: [] },
+    turns: [],
+  }]);
+  await waitFor(() => lastDeviceSnapshot?.revision === store.revision);
+  assert.equal(lastDeviceSnapshot.task, null);
+  assert.deepEqual(lastDeviceSnapshot.tasks, []);
+  assert.equal(lastDeviceSnapshot.assistant.focus.status, "idle");
+
   store.addApproval({
     id: "approval-compact-1",
     rpcId: 99,
@@ -130,6 +189,26 @@ test("USB pairing provisions a secret and authenticated device commands update t
   assert.equal(lastDeviceSnapshot.approval.detail, "npm test");
   assert.equal(lastDeviceSnapshot.approval.safeToApprove, true);
   assert.equal(Object.hasOwn(lastDeviceSnapshot.approval, "requestedPermissions"), false);
+
+  store.resolveApproval("approval-compact-1", "resolved-elsewhere");
+  store.addApproval({
+    id: "approval-complex-1",
+    rpcId: 100,
+    threadId: "approval-thread",
+    kind: "permission",
+    title: "Codex 请求额外权限",
+    displayDetail: "读写很多路径",
+    deviceDetail: "读写很多路径",
+    reason: "需要复杂权限",
+    availableDecisions: ["accept", "decline"],
+    safeToApprove: true,
+    deviceSafeToApprove: false,
+  });
+  await waitFor(() => lastDeviceSnapshot?.approval?.id === "approval-complex-1");
+  assert.equal(lastDeviceSnapshot.approval.safeToApprove, false);
+  assert.deepEqual(lastDeviceSnapshot.approval.availableDecisions, ["decline"]);
+  assert.equal(lastDeviceSnapshot.approval.detail, "详情较复杂，请在 Mac 端完整检查");
+  store.resolveApproval("approval-complex-1", "decline");
 
   device.sendCommand("pet.select", { petId: "codex-core" }, randomUUID());
   device.sendCommand("telemetry.update", {

@@ -73,11 +73,19 @@ export class SceneService extends EventEmitter {
     }
     if (changed) this.#document = await this.repository.save(this.#document);
     this.#started = true;
+    this.store.setRuntimeCapabilities(
+      { deskAssistant: true },
+      { source: "scene-service" },
+    );
     return this.recentExecutions();
   }
 
   close() {
     this.#started = false;
+    this.store.setRuntimeCapabilities(
+      { deskAssistant: false },
+      { source: "scene-service" },
+    );
   }
 
   recentExecutions(limit = 20) {

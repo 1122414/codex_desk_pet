@@ -11,6 +11,14 @@ export const DEVICE_STATES = Object.freeze({
   BLOCKED: "blocked",
 });
 
+export const CODEX_WORK_STATES = Object.freeze({
+  IDLE: "idle",
+  RUNNING: "running",
+  NEEDS_INPUT: "needs-input",
+  COMPLETED: "completed",
+  FAILED: "failed",
+});
+
 export function toEpochMs(value) {
   if (!Number.isFinite(value)) return 0;
   return value < 10_000_000_000 ? value * 1_000 : value;
@@ -176,4 +184,93 @@ export function summarizeThread(thread) {
   if (!thread) return "暂无 Codex 任务";
   const text = thread.name || thread.preview || "未命名 Codex 任务";
   return String(text).replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+function shortHash(value) {
+  let hash = 2166136261;
+  for (const character of String(value)) {
+    hash ^= character.codePointAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function codexWorkSubjectId(threadId) {
+  return `codex-thread-${shortHash(threadId ?? "unknown")}`;
+}
+
+export function mapThreadToWorkState(thread, options = {}) {
+  const presentation = mapThreadToPresentation(thread, options);
+  if (presentation.state === DEVICE_STATES.NEEDS_INPUT) {
+    return CODEX_WORK_STATES.NEEDS_INPUT;
+  }
+  if (presentation.state === DEVICE_STATES.BLOCKED) {
+    return CODEX_WORK_STATES.FAILED;
+  }
+  if (presentation.state === DEVICE_STATES.COMPLETED) {
+    return CODEX_WORK_STATES.COMPLETED;
+  }
+  if (
+    presentation.state === DEVICE_STATES.RUNNING ||
+    presentation.state === DEVICE_STATES.REVIEWING
+  ) {
+    return CODEX_WORK_STATES.RUNNING;
+  }
+  return CODEX_WORK_STATES.IDLE;
+}
+
+export function createCodexWorkEvent(thread, options = {}) {
+  if (!thread?.id) return null;
+  const now = options.now ?? Date.now();
+  const state = mapThreadToWorkState(thread, { ...options, now });
+  if (
+    state === CODEX_WORK_STATES.IDLE ||
+    state === CODEX_WORK_STATES.RUNNING ||
+    (state === CODEX_WORK_STATES.NEEDS_INPUT && !thread.pendingUserInput)
+  ) {
+    return null;
+  }
+  const lastTurn = getLastTurn(thread);
+  const occurredAt = Math.max(
+    toEpochMs(lastTurn?.completedAt),
+    toEpochMs(thread.hookUpdatedAt),
+    toEpochMs(thread.goal?.updatedAt),
+    getThreadRecency(thread),
+  ) || now;
+  const identity = lastTurn?.id ?? thread.hookTurnId ??
+    thread.goal?.updatedAt ?? Math.floor(occurredAt / 5_000);
+  const subjectId = codexWorkSubjectId(thread.id);
+  const id = `codex:${state}:${shortHash(thread.id)}:${shortHash(identity)}`;
+  const title = summarizeThread(thread).slice(0, 120);
+  if (state === CODEX_WORK_STATES.NEEDS_INPUT) {
+    return {
+      id,
+      type: "codex.needs-input",
+      subjectId,
+      title,
+      detail: "Codex 需要更多信息，请在 Mac 端继续。",
+      occurredAt,
+      actions: ["open-mac", "dismiss"],
+    };
+  }
+  if (state === CODEX_WORK_STATES.COMPLETED) {
+    return {
+      id,
+      type: "codex.completed",
+      subjectId,
+      title,
+      detail: "Codex 已完成，请在 Mac 端查看结果。",
+      occurredAt,
+      actions: ["dismiss", "open-mac"],
+    };
+  }
+  return {
+    id,
+    type: "codex.blocked",
+    subjectId,
+    title,
+    detail: "Codex 遇到问题，请在 Mac 端查看详情。",
+    occurredAt,
+    actions: ["open-mac", "dismiss"],
+  };
 }

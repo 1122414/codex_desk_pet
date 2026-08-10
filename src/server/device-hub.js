@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   CommandDeduplicator,
   DEVICE_PROTOCOL_VERSION,
+  compareVersions,
   evaluateDeviceCompatibility,
   normalizeWifiProvisioning,
 } from "../shared/device-protocol.js";
@@ -174,7 +175,7 @@ export class DeviceHub extends EventEmitter {
       transport,
       secretResolver: (deviceId) => this.credentials.getSecret(deviceId),
       pairClaimHandler: (request) => this.#claimPairing(request),
-      snapshotProvider: () => this.#deviceSnapshot(this.store.snapshot()),
+      snapshotProvider: () => this.#deviceSnapshot(this.store.snapshot(), session),
       commandHandler: (command) => this.#handleCommand(command, session),
     });
     this.#sessions.add(session);
@@ -583,14 +584,39 @@ export class DeviceHub extends EventEmitter {
 
   #broadcastSnapshot(snapshot) {
     for (const session of this.#sessions) {
-      if (session.ready) session.sendSnapshot(this.#deviceSnapshot(snapshot));
+      if (session.ready) {
+        session.sendSnapshot(this.#deviceSnapshot(snapshot, session));
+      }
     }
   }
 
-  #deviceSnapshot(snapshot) {
+  #deviceSnapshot(snapshot, session) {
     const carePresentation = CARE_PRESENTATIONS[snapshot.care?.status] ?? null;
+    const supportsDeskAssistant = Boolean(
+      session.deviceInfo?.firmwareVersion &&
+      compareVersions(session.deviceInfo.firmwareVersion, "0.5.0") >= 0,
+    );
+    const {
+      assistant,
+      task,
+      tasks,
+      taskCounts,
+      ...baseSnapshot
+    } = snapshot;
+    const approvalCanAccept = Boolean(
+      snapshot.approval?.deviceSafeToApprove &&
+      snapshot.approval?.availableDecisions?.includes("accept"),
+    );
     return {
-      ...snapshot,
+      ...baseSnapshot,
+      ...(supportsDeskAssistant
+        ? {
+            assistant,
+            task: null,
+            tasks: [],
+            taskCounts: { total: 0, active: 0, visible: 0 },
+          }
+        : { task, tasks, taskCounts }),
       presentation: carePresentation
         ? { ...snapshot.presentation, ...carePresentation, previewing: false }
         : snapshot.presentation,
@@ -598,10 +624,14 @@ export class DeviceHub extends EventEmitter {
         id: snapshot.approval.id,
         kind: snapshot.approval.kind,
         title: snapshot.approval.title,
-        detail: snapshot.approval.deviceDetail,
+        detail: approvalCanAccept
+          ? snapshot.approval.deviceDetail
+          : "详情较复杂，请在 Mac 端完整检查",
         reason: snapshot.approval.reason,
-        safeToApprove: snapshot.approval.deviceSafeToApprove,
-        availableDecisions: snapshot.approval.availableDecisions,
+        safeToApprove: approvalCanAccept,
+        availableDecisions: approvalCanAccept
+          ? snapshot.approval.availableDecisions
+          : ["decline"],
       } : null,
       pet: {
         ...snapshot.pet,

@@ -1,8 +1,11 @@
 import { EventEmitter } from "node:events";
 import {
+  codexWorkSubjectId,
   computeLevel,
+  createCodexWorkEvent,
   extractTotalTokens,
   getThreadRecency,
+  mapThreadToWorkState,
   mapThreadToPresentation,
   selectDisplayThread,
   sortDisplayThreads,
@@ -382,6 +385,8 @@ export class DeskStore extends EventEmitter {
   #approvals = new Map();
   #assistantEvents = new Map();
   #dismissedAssistantEvents = new Set();
+  #codexWorkStates = new Map();
+  #deskAssistantSources = new Set();
 
   constructor({
     selectedPetId = "codex-core",
@@ -440,6 +445,9 @@ export class DeskStore extends EventEmitter {
       ...DEFAULT_RUNTIME_CAPABILITIES,
       ...capabilities,
     });
+    if (this.runtimeCapabilities.deskAssistant) {
+      this.#deskAssistantSources.add("initial");
+    }
   }
 
   get revision() {
@@ -467,22 +475,31 @@ export class DeskStore extends EventEmitter {
       next.set(approval.threadId, { ...thread, pendingApproval: true });
     }
     this.#threads = next;
+    for (const thread of this.#threads.values()) this.#trackCodexWorkState(thread);
     this.#changed("threads");
   }
 
   upsertThread(thread) {
     if (!thread?.id) return;
-    this.#threads.set(thread.id, { ...(this.#threads.get(thread.id) ?? {}), ...thread, lastEventAt: Date.now() });
+    const next = {
+      ...(this.#threads.get(thread.id) ?? {}),
+      ...thread,
+      lastEventAt: Date.now(),
+    };
+    this.#threads.set(thread.id, next);
+    this.#trackCodexWorkState(next);
     this.#changed("thread");
   }
 
   patchThread(id, patch, { touchActivity = true } = {}) {
     const existing = this.#threads.get(id) ?? { id, preview: "", status: { type: "notLoaded" }, turns: [] };
-    this.#threads.set(id, {
+    const next = {
       ...existing,
       ...patch,
       ...(touchActivity ? { lastEventAt: Date.now() } : {}),
-    });
+    };
+    this.#threads.set(id, next);
+    this.#trackCodexWorkState(next);
     this.#changed("thread");
   }
 
@@ -567,6 +584,7 @@ export class DeskStore extends EventEmitter {
       case "thread/closed":
       case "thread/deleted":
         this.#threads.delete(params.threadId);
+        this.#codexWorkStates.delete(params.threadId);
         this.#changed("thread");
         return;
       default:
@@ -591,7 +609,7 @@ export class DeskStore extends EventEmitter {
     ) {
       return false;
     }
-    this.#threads.set(event.sessionId, {
+    const next = {
       ...existing,
       ...(event.title && !existing.name ? { preview: event.title } : {}),
       hookState: presentation.state,
@@ -602,7 +620,9 @@ export class DeskStore extends EventEmitter {
       hookUpdatedAt: event.occurredAt,
       ...(event.event === "Stop" ? { hookCompletedAt: event.occurredAt } : {}),
       lastEventAt: event.occurredAt,
-    });
+    };
+    this.#threads.set(event.sessionId, next);
+    this.#trackCodexWorkState(next, event.occurredAt);
     this.#changed("codex-hook");
     return true;
   }
@@ -664,7 +684,10 @@ export class DeskStore extends EventEmitter {
     if (requestId !== null && String(this.pendingUserInput.rpcId) !== String(requestId)) return false;
     const threadId = this.pendingUserInput.threadId;
     this.pendingUserInput = null;
-    if (threadId) this.patchThread(threadId, { pendingUserInput: false });
+    if (threadId) {
+      this.#clearCodexWorkEvents(threadId, "codex.needs-input");
+      this.patchThread(threadId, { pendingUserInput: false });
+    }
     else this.#changed("user-input");
     return true;
   }
@@ -773,13 +796,8 @@ export class DeskStore extends EventEmitter {
   }
 
   addAssistantEvent(value) {
-    const event = normalizeAssistantEvent(value);
-    if (this.#dismissedAssistantEvents.has(event.id)) return false;
-    if (this.#assistantEvents.has(event.id)) return false;
-    this.#assistantEvents.set(event.id, event);
-    while (this.#assistantEvents.size > MAX_ASSISTANT_EVENTS) {
-      this.#assistantEvents.delete(this.#assistantEvents.keys().next().value);
-    }
+    const added = this.#queueAssistantEvent(value);
+    if (!added) return false;
     this.#changed("assistant-event");
     return true;
   }
@@ -787,20 +805,24 @@ export class DeskStore extends EventEmitter {
   dismissAssistantEvent(id) {
     if (typeof id !== "string" || !this.#assistantEvents.has(id)) return false;
     this.#assistantEvents.delete(id);
-    this.#dismissedAssistantEvents.delete(id);
-    this.#dismissedAssistantEvents.add(id);
-    while (this.#dismissedAssistantEvents.size > MAX_DISMISSED_ASSISTANT_EVENTS) {
-      this.#dismissedAssistantEvents.delete(this.#dismissedAssistantEvents.values().next().value);
-    }
+    this.#rememberDismissedAssistantEvent(id);
     this.#changed("assistant-event-dismissed");
     return true;
   }
 
-  setRuntimeCapabilities(patch) {
+  setRuntimeCapabilities(patch, { source = "runtime" } = {}) {
     const candidate = patch && typeof patch === "object" && !Array.isArray(patch) ? patch : {};
+    if (typeof source !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(source)) {
+      throw new TypeError("Runtime capability source is invalid");
+    }
+    if (Object.hasOwn(candidate, "deskAssistant")) {
+      if (candidate.deskAssistant === true) this.#deskAssistantSources.add(source);
+      else this.#deskAssistantSources.delete(source);
+    }
     const next = normalizeRuntimeCapabilities({
       ...this.runtimeCapabilities,
       ...candidate,
+      deskAssistant: this.#deskAssistantSources.size > 0,
     });
     if (JSON.stringify(next) === JSON.stringify(this.runtimeCapabilities)) return;
     this.runtimeCapabilities = next;
@@ -813,6 +835,57 @@ export class DeskStore extends EventEmitter {
       right.occurredAt - left.occurredAt ||
       left.id.localeCompare(right.id)
     ))[0] ?? null;
+  }
+
+  #queueAssistantEvent(value) {
+    const event = normalizeAssistantEvent(value);
+    if (
+      this.#dismissedAssistantEvents.has(event.id) ||
+      this.#assistantEvents.has(event.id)
+    ) return false;
+    if (event.type.startsWith("codex.") && event.subjectId) {
+      for (const [id, existing] of this.#assistantEvents) {
+        if (
+          existing.type.startsWith("codex.") &&
+          existing.subjectId === event.subjectId
+        ) {
+          this.#assistantEvents.delete(id);
+        }
+      }
+    }
+    this.#assistantEvents.set(event.id, event);
+    while (this.#assistantEvents.size > MAX_ASSISTANT_EVENTS) {
+      this.#assistantEvents.delete(this.#assistantEvents.keys().next().value);
+    }
+    return true;
+  }
+
+  #trackCodexWorkState(thread, now = Date.now()) {
+    if (!thread?.id) return false;
+    const state = mapThreadToWorkState(thread, { now });
+    const event = createCodexWorkEvent(thread, { now });
+    const key = event?.id ?? state;
+    const previous = this.#codexWorkStates.get(thread.id);
+    this.#codexWorkStates.set(thread.id, { state, key });
+    if (!event || previous?.key === key) return false;
+    return this.#queueAssistantEvent(event);
+  }
+
+  #clearCodexWorkEvents(threadId, type) {
+    const subjectId = codexWorkSubjectId(threadId);
+    for (const [id, event] of this.#assistantEvents) {
+      if (event.subjectId !== subjectId || event.type !== type) continue;
+      this.#assistantEvents.delete(id);
+      this.#rememberDismissedAssistantEvent(id);
+    }
+  }
+
+  #rememberDismissedAssistantEvent(id) {
+    this.#dismissedAssistantEvents.delete(id);
+    this.#dismissedAssistantEvents.add(id);
+    while (this.#dismissedAssistantEvents.size > MAX_DISMISSED_ASSISTANT_EVENTS) {
+      this.#dismissedAssistantEvents.delete(this.#dismissedAssistantEvents.values().next().value);
+    }
   }
 
   snapshot(now = Date.now()) {

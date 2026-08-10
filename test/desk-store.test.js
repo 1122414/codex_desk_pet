@@ -70,6 +70,71 @@ test("desk store clears all request state after a transport loss", () => {
   assert.equal(store.snapshot().presentation.state, "ready");
 });
 
+test("Codex work events deduplicate hook and App Server sources and clear resolved input", () => {
+  const now = 2_000_000_000_000;
+  const store = new DeskStore();
+  store.handleCodexHook({
+    version: 1,
+    event: "Stop",
+    sessionId: "thread-work-1",
+    turnId: "turn-work-1",
+    title: "完成桌面改造",
+    occurredAt: now,
+  }, now);
+  const hookEvent = store.snapshot(now).assistant.event;
+  assert.equal(hookEvent.type, "codex.completed");
+
+  store.handleNotification("turn/completed", {
+    threadId: "thread-work-1",
+    turn: {
+      id: "turn-work-1",
+      status: "completed",
+      completedAt: now,
+      items: [{ type: "reasoning", text: "不得下发" }],
+    },
+  });
+  assert.equal(store.snapshot(now).assistant.event.id, hookEvent.id);
+  assert.equal(JSON.stringify(store.snapshot(now).assistant.event).includes("不得下发"), false);
+
+  const inputStore = new DeskStore();
+  inputStore.setPendingUserInput({
+    id: "input-1",
+    rpcId: 9,
+    threadId: "thread-input-1",
+    title: "包含私密问题",
+    questions: [{ prompt: "不要下发这段问题" }],
+  });
+  assert.equal(inputStore.snapshot(now).assistant.event.type, "codex.needs-input");
+  assert.equal(
+    JSON.stringify(inputStore.snapshot(now).assistant.event).includes("不要下发"),
+    false,
+  );
+  assert.equal(inputStore.clearPendingUserInput(9), true);
+  assert.equal(inputStore.snapshot(now).assistant.event, null);
+});
+
+test("desktop assistant capability remains true while any contributing service is available", () => {
+  const store = new DeskStore();
+  store.setRuntimeCapabilities(
+    { deskAssistant: true },
+    { source: "focus-service" },
+  );
+  store.setRuntimeCapabilities(
+    { deskAssistant: true },
+    { source: "reminder-scheduler" },
+  );
+  store.setRuntimeCapabilities(
+    { deskAssistant: false },
+    { source: "focus-service" },
+  );
+  assert.equal(store.snapshot().capabilities.deskAssistant, true);
+  store.setRuntimeCapabilities(
+    { deskAssistant: false },
+    { source: "reminder-scheduler" },
+  );
+  assert.equal(store.snapshot().capabilities.deskAssistant, false);
+});
+
 test("desk store exposes a bounded multi-task snapshot with plan progress and clock", () => {
   const store = new DeskStore();
   store.replaceThreads(Array.from({ length: 15 }, (_, index) => ({

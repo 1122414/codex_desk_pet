@@ -1181,6 +1181,9 @@ void Tab5Ui::drawAssistantEvent(const AssistantEvent& event) {
     kind = event.type == "focus.completed" ? "专注完成" : "休息结束";
   } else if (event.type == "calendar.upcoming") kind = "日程将开始";
   else if (event.type == "scene.failed") kind = "场景执行失败";
+  else if (event.type == "codex.needs-input") kind = "Codex 需要处理";
+  else if (event.type == "codex.completed") kind = "Codex 已完成";
+  else if (event.type == "codex.blocked") kind = "Codex 遇到问题";
   canvas_.drawString(kind, 92, 142);
   canvas_.setTextColor(kText, kPanel);
   canvas_.setTextSize(3);
@@ -1560,7 +1563,7 @@ void Tab5Ui::drawApproval(const Approval& approval) {
   canvas_.drawString("拒绝", kDeclineButton.x + kDeclineButton.width / 2,
                      kDeclineButton.y + kDeclineButton.height / 2);
   canvas_.setTextColor(safe ? kBackground : kMuted, safe ? kGreen : kPanelLight);
-  canvas_.drawString(safe ? "仅允许本次" : "请在电脑确认",
+  canvas_.drawString(safe ? "仅允许本次" : "回 Mac 处理",
                      kAcceptButton.x + kAcceptButton.width / 2,
                      kAcceptButton.y + kAcceptButton.height / 2);
   canvas_.setTextSize(1);

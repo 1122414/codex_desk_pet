@@ -88,7 +88,10 @@ export class ReminderScheduler extends EventEmitter {
     const transition = this.#markDue(this.now());
     if (transition.changed) this.#document = await this.repository.save(this.#document);
     this.#started = true;
-    this.store.setRuntimeCapabilities({ deskAssistant: true });
+    this.store.setRuntimeCapabilities(
+      { deskAssistant: true },
+      { source: "reminder-scheduler" },
+    );
     this.#publish();
     const announcedIds = new Set(transition.events.map((event) => event.id));
     this.#publishEvents(this.#document.reminders
@@ -101,6 +104,10 @@ export class ReminderScheduler extends EventEmitter {
   close() {
     this.#cancelTimer();
     this.#started = false;
+    this.store.setRuntimeCapabilities(
+      { deskAssistant: false },
+      { source: "reminder-scheduler" },
+    );
   }
 
   list() {
