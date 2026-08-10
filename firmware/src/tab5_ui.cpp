@@ -832,6 +832,7 @@ void Tab5Ui::drawHome(
   canvas_.fillRoundRect(
       kHomeNextCard.x, kHomeNextCard.y,
       kHomeNextCard.width, kHomeNextCard.height, 18, kPanel);
+  drawQuota(snapshot);
   canvas_.setTextDatum(top_left);
   canvas_.setTextSize(1);
   canvas_.setTextColor(kMuted, kPanel);
@@ -850,21 +851,21 @@ void Tab5Ui::drawHome(
     canvas_.drawString(use_reminder ? "提醒" : "日程", 492, 144);
     canvas_.setTextColor(kText, kPanel);
     canvas_.setTextSize(2);
-    drawTruncated(title, 566, 132, 468);
+    drawTruncated(title, 566, 132, 304);
     canvas_.setTextSize(1);
     canvas_.setTextColor(kMuted, kPanel);
     canvas_.setTextDatum(top_right);
     canvas_.drawString(
         formatLocalTime(timestamp, snapshot.clock.utc_offset_minutes),
-        1228,
+        1014,
         144);
   } else {
     canvas_.setTextColor(kText, kPanel);
     canvas_.setTextSize(2);
-    canvas_.drawString("今天暂时没有提醒", 492, 146);
+    canvas_.drawString("今天暂时没有提醒", 492, 136);
     canvas_.setTextColor(kMuted, kPanel);
     canvas_.setTextSize(1);
-    canvas_.drawString("可以点“速记”说一句话创建提醒", 822, 152);
+    canvas_.drawString("点“速记”说一句话创建提醒", 492, 182);
   }
   canvas_.setTextDatum(top_left);
 
@@ -1721,31 +1722,27 @@ void Tab5Ui::drawStatus(
 }
 
 void Tab5Ui::drawQuota(const Snapshot& snapshot) {
-  constexpr Rect panel{448, 88, 390, 130};
-  canvas_.fillRoundRect(panel.x, panel.y, panel.width, panel.height, 16, kPanel);
+  constexpr std::int16_t kQuotaX = 1042;
+  constexpr std::int16_t kQuotaWidth = 186;
+  canvas_.drawFastVLine(kQuotaX - 18, 104, 102, kPanelLight);
   canvas_.setTextDatum(top_left);
   canvas_.setTextColor(kMuted, kPanel);
   canvas_.setTextSize(1);
-  canvas_.drawString("本周额度", 470, 106);
+  canvas_.drawString("CODEX 周额度", kQuotaX, 104);
   const auto used = snapshot.quota.available ? snapshot.quota.used_percent : 0;
   const auto remaining = snapshot.quota.available ? 100 - used : 0;
-  canvas_.setTextColor(snapshot.quota.available ? kText : kMuted, kPanel);
+  const auto quota_color = used >= 90 ? kRed : kBlue;
+  canvas_.setTextColor(snapshot.quota.available ? quota_color : kMuted, kPanel);
   canvas_.setTextSize(2);
   canvas_.drawString(
       snapshot.quota.available
-          ? String(remaining) + "%"
+          ? String(remaining) + "% 剩余"
           : "--",
-      470,
+      kQuotaX,
       136);
   canvas_.setTextSize(1);
   canvas_.setTextColor(kMuted, kPanel);
-  if (snapshot.quota.available) {
-    canvas_.drawString(
-        "剩余 · 已用 " + String(used) + "%",
-        578,
-        146);
-  }
-  String reset_text = "等待 Bridge 同步";
+  String reset_text = "等待同步";
   if (snapshot.quota.available && snapshot.quota.resets_at > 0) {
     auto reset = static_cast<std::time_t>(
         snapshot.quota.resets_at + snapshot.clock.utc_offset_minutes * 60);
@@ -1755,16 +1752,24 @@ void Tab5Ui::drawQuota(const Snapshot& snapshot) {
     snprintf(
         text,
         sizeof(text),
-        "重置 %02d/%02d %02d:%02d",
+        "%02d/%02d %02d:%02d 重置",
         local.tm_mon + 1,
         local.tm_mday,
         local.tm_hour,
         local.tm_min);
     reset_text = text;
   }
-  canvas_.drawString(reset_text, 470, 178);
-  canvas_.drawRoundRect(470, 198, 344, 10, 5, kPanelLight);
-  canvas_.fillRoundRect(472, 200, 340 * used / 100, 6, 3, used >= 90 ? kRed : kBlue);
+  canvas_.drawString(reset_text, kQuotaX, 178);
+  canvas_.drawRoundRect(kQuotaX, 198, kQuotaWidth, 8, 4, kPanelLight);
+  if (snapshot.quota.available && used > 0) {
+    canvas_.fillRoundRect(
+        kQuotaX + 2,
+        200,
+        (kQuotaWidth - 4) * used / 100,
+        4,
+        2,
+        quota_color);
+  }
 }
 
 void Tab5Ui::drawTokenSummary(const Snapshot& snapshot) {

@@ -107,6 +107,16 @@ try {
   ) {
     throw new Error("Tab5 v0.5 必须提供专注、速记、场景、更多和高优先级事件界面");
   }
+  const homeSource = tab5Ui.slice(
+    tab5Ui.indexOf("void Tab5Ui::drawHome("),
+    tab5Ui.indexOf("void Tab5Ui::drawFocusPage("),
+  );
+  if (
+    !homeSource.includes("drawQuota(snapshot);") ||
+    !tab5Ui.includes('canvas_.drawString("CODEX 周额度"')
+  ) {
+    throw new Error("Tab5 主界面必须常驻显示 Codex 周额度");
+  }
   const bundledPetDirectory = path.join(
     root,
     "firmware",
