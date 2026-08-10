@@ -162,4 +162,16 @@ test("Codex work states produce bounded device events without tool or reasoning 
     status: { type: "active", activeFlags: ["waitingOnApproval"] },
   });
   assert.equal(createCodexWorkEvent(approval, { now: NOW }), null);
+
+  const recentFailure = thread({
+    goal: { status: "blocked", updatedAt: (NOW - 1_000) / 1_000 },
+    updatedAt: (NOW - 2_000) / 1_000,
+  });
+  assert.equal(createCodexWorkEvent(recentFailure, { now: NOW }).type, "codex.blocked");
+
+  const historicalFailure = thread({
+    goal: { status: "blocked", updatedAt: (NOW - 3_600_000) / 1_000 },
+    updatedAt: (NOW - 3_600_000) / 1_000,
+  });
+  assert.equal(createCodexWorkEvent(historicalFailure, { now: NOW }), null);
 });

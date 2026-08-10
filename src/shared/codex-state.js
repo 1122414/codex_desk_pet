@@ -1,6 +1,7 @@
 const DEFAULT_COMPLETION_WINDOW_MS = 4_000;
 const DEFAULT_HOOK_ACTIVITY_WINDOW_MS = 30 * 60_000;
 const DEFAULT_RECENT_UNLOADED_WINDOW_MS = 90_000;
+const DEFAULT_FAILED_EVENT_WINDOW_MS = 5 * 60_000;
 
 export const DEVICE_STATES = Object.freeze({
   READY: "ready",
@@ -222,6 +223,7 @@ export function mapThreadToWorkState(thread, options = {}) {
 export function createCodexWorkEvent(thread, options = {}) {
   if (!thread?.id) return null;
   const now = options.now ?? Date.now();
+  const failedEventWindowMs = options.failedEventWindowMs ?? DEFAULT_FAILED_EVENT_WINDOW_MS;
   const state = mapThreadToWorkState(thread, { ...options, now });
   if (
     state === CODEX_WORK_STATES.IDLE ||
@@ -237,6 +239,12 @@ export function createCodexWorkEvent(thread, options = {}) {
     toEpochMs(thread.goal?.updatedAt),
     getThreadRecency(thread),
   ) || now;
+  if (
+    state === CODEX_WORK_STATES.FAILED &&
+    Math.max(0, now - occurredAt) > failedEventWindowMs
+  ) {
+    return null;
+  }
   const identity = lastTurn?.id ?? thread.hookTurnId ??
     thread.goal?.updatedAt ?? Math.floor(occurredAt / 5_000);
   const subjectId = codexWorkSubjectId(thread.id);
