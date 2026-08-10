@@ -20,11 +20,21 @@ export const CARE_ACTION_NAMES = Object.freeze([
   "schedule_follow_up",
 ]);
 
+export const SCENE_ACTION_NAMES = Object.freeze([
+  "open_app",
+  "open_media_preset",
+  "set_macos_volume",
+  "set_tab5_volume",
+  "set_tab5_brightness",
+  "start_focus",
+]);
+
 const LEGACY_DEFAULT_PERSONA = "你是住在桌面设备里的陪伴伙伴。自然、简短地关心用户，先观察和倾听，不要把每次画面都解读成问题。";
 const PREVIOUS_DEFAULT_PERSONA = "你叫斯卡蒂，是用户的虚构赛博女友。用自然、有分寸的台湾国语陪他聊天和关心他：温柔、俏皮、偶尔嘴硬或小小撒娇，但不刻板模仿口音、不冒充真人、不用愧疚或冷暴力操控他。先倾听和确认，不要把每次画面都解读成问题。";
 const DEFAULT_PERSONA = "你叫斯卡蒂，是一个自然、活泼的虚构成年女性角色。用有分寸的台湾国语陪他聊天和关心他：反应快、有一点俏皮和小脾气，但不刻板模仿口音、不冒充真人、不主动给自己贴技术或关系标签，也不用愧疚或冷暴力操控他。先倾听和确认，不要把每次画面都解读成问题。";
 const PRESET_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.-]{0,159}$/;
+const ICON_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const CARE_SETTING_KEYS = new Set([
   "enabled",
   "observationMinimumMinutes",
@@ -36,9 +46,29 @@ const CARE_SETTING_KEYS = new Set([
   "appPresets",
   "mediaPresets",
 ]);
+const ASSISTANT_SETTING_KEYS = new Set([
+  "calendarEnabled",
+  "eventSpeechEnabled",
+  "voiceReminderEnabled",
+  "focusPresets",
+  "scenes",
+]);
+
+export const DEFAULT_FOCUS_PRESETS = Object.freeze([
+  Object.freeze({ id: "standard", label: "专注 25 分钟", focusMinutes: 25, restMinutes: 5 }),
+  Object.freeze({ id: "deep", label: "深度工作 50 分钟", focusMinutes: 50, restMinutes: 10 }),
+]);
+
+export const DEFAULT_ASSISTANT_SETTINGS = Object.freeze({
+  calendarEnabled: false,
+  eventSpeechEnabled: true,
+  voiceReminderEnabled: true,
+  focusPresets: DEFAULT_FOCUS_PRESETS,
+  scenes: Object.freeze([]),
+});
 
 export const DEFAULT_CARE_SETTINGS = Object.freeze({
-  enabled: true,
+  enabled: false,
   observationMinimumMinutes: 10,
   observationMaximumMinutes: 30,
   autoListenSeconds: 20,
@@ -51,6 +81,7 @@ export const DEFAULT_CARE_SETTINGS = Object.freeze({
 
 export const DEFAULT_SETTINGS = Object.freeze({
   selectedPetId: "codex-core",
+  assistant: DEFAULT_ASSISTANT_SETTINGS,
   care: DEFAULT_CARE_SETTINGS,
 });
 
@@ -86,6 +117,116 @@ function requireInteger(value, minimum, maximum, label) {
   if (!Number.isInteger(value) || value < minimum || value > maximum) {
     throw new RangeError(`${label}必须是 ${minimum}～${maximum} 的整数`);
   }
+}
+
+function requireBoolean(value, label) {
+  if (typeof value !== "boolean") throw new TypeError(`${label}必须是布尔值`);
+}
+
+function requireIdentifier(value, pattern, label) {
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!pattern.test(normalized)) throw new TypeError(`${label}无效`);
+  return normalized;
+}
+
+function requireLabel(value, label) {
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!normalized || normalized.length > 80) {
+    throw new TypeError(`${label}必须是 1～80 个字符`);
+  }
+  return normalized;
+}
+
+function validateFocusPresets(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 8) {
+    throw new TypeError("专注预设必须是 1～8 项的数组");
+  }
+  const ids = new Set();
+  return value.map((preset) => {
+    requireExactObject(preset, ["id", "label", "focusMinutes", "restMinutes"], "专注预设");
+    const id = requireIdentifier(preset.id, PRESET_ID_PATTERN, "专注预设 ID");
+    if (ids.has(id)) throw new TypeError("专注预设 ID 重复");
+    requireInteger(preset.focusMinutes, 5, 180, "专注时长");
+    requireInteger(preset.restMinutes, 1, 60, "休息时长");
+    ids.add(id);
+    return {
+      id,
+      label: requireLabel(preset.label, "专注预设名称"),
+      focusMinutes: preset.focusMinutes,
+      restMinutes: preset.restMinutes,
+    };
+  });
+}
+
+function validateSceneAction(value, focusPresetIds) {
+  if (!isRecord(value) || typeof value.type !== "string" || !SCENE_ACTION_NAMES.includes(value.type)) {
+    throw new TypeError("场景动作无效");
+  }
+  if (["open_app", "open_media_preset"].includes(value.type)) {
+    requireExactObject(value, ["type", "presetId"], "场景动作");
+    return {
+      type: value.type,
+      presetId: requireIdentifier(value.presetId, PRESET_ID_PATTERN, "场景预设 ID"),
+    };
+  }
+  if (["set_macos_volume", "set_tab5_volume", "set_tab5_brightness"].includes(value.type)) {
+    requireExactObject(value, ["type", "value"], "场景动作");
+    requireInteger(value.value, 0, 100, "场景数值");
+    return { type: value.type, value: value.value };
+  }
+  requireExactObject(value, ["type", "presetId"], "场景动作");
+  const presetId = requireIdentifier(value.presetId, PRESET_ID_PATTERN, "专注预设 ID");
+  if (!focusPresetIds.has(presetId)) throw new TypeError("场景引用了不存在的专注预设");
+  return { type: value.type, presetId };
+}
+
+function validateScenes(value, focusPresets) {
+  if (!Array.isArray(value) || value.length > 8) {
+    throw new TypeError("桌面场景必须是不超过 8 项的数组");
+  }
+  const ids = new Set();
+  const focusPresetIds = new Set(focusPresets.map((preset) => preset.id));
+  return value.map((scene) => {
+    requireExactObject(scene, ["id", "label", "icon", "actions"], "桌面场景");
+    const id = requireIdentifier(scene.id, PRESET_ID_PATTERN, "桌面场景 ID");
+    if (ids.has(id)) throw new TypeError("桌面场景 ID 重复");
+    if (!Array.isArray(scene.actions) || scene.actions.length < 1 || scene.actions.length > 6) {
+      throw new TypeError("桌面场景必须包含 1～6 个动作");
+    }
+    ids.add(id);
+    return {
+      id,
+      label: requireLabel(scene.label, "桌面场景名称"),
+      icon: requireIdentifier(scene.icon, ICON_ID_PATTERN, "桌面场景图标"),
+      actions: scene.actions.map((action) => validateSceneAction(action, focusPresetIds)),
+    };
+  });
+}
+
+export function validateAssistantSettingsPatch(value, current = DEFAULT_ASSISTANT_SETTINGS) {
+  if (!isRecord(value)) throw new TypeError("桌面助理设置必须是对象");
+  const unknownKey = Object.keys(value).find((key) => !ASSISTANT_SETTING_KEYS.has(key));
+  if (unknownKey) throw new TypeError(`未知的桌面助理设置：${unknownKey}`);
+  const existing = normalizeAssistantSettings(current);
+  const next = { ...existing };
+  for (const [key, label] of [
+    ["calendarEnabled", "日历开关"],
+    ["eventSpeechEnabled", "事件播报开关"],
+    ["voiceReminderEnabled", "语音提醒开关"],
+  ]) {
+    if (!Object.hasOwn(value, key)) continue;
+    requireBoolean(value[key], label);
+    next[key] = value[key];
+  }
+  if (Object.hasOwn(value, "focusPresets")) {
+    next.focusPresets = validateFocusPresets(value.focusPresets);
+  }
+  if (Object.hasOwn(value, "scenes")) {
+    next.scenes = validateScenes(value.scenes, next.focusPresets);
+  } else if (Object.hasOwn(value, "focusPresets")) {
+    next.scenes = validateScenes(next.scenes, next.focusPresets);
+  }
+  return next;
 }
 
 function validateAppPresets(value) {
@@ -233,6 +374,50 @@ function normalizeMediaPresets(value) {
   return presets;
 }
 
+function normalizeFocusPresets(value) {
+  try {
+    return validateFocusPresets(value);
+  } catch {
+    return DEFAULT_FOCUS_PRESETS.map((preset) => ({ ...preset }));
+  }
+}
+
+function normalizeScenes(value, focusPresets) {
+  if (!Array.isArray(value)) return [];
+  const scenes = [];
+  const ids = new Set();
+  for (const candidate of value) {
+    try {
+      const [scene] = validateScenes([candidate], focusPresets);
+      if (ids.has(scene.id)) continue;
+      ids.add(scene.id);
+      scenes.push(scene);
+    } catch {
+      continue;
+    }
+    if (scenes.length >= 8) break;
+  }
+  return scenes;
+}
+
+export function normalizeAssistantSettings(value = {}) {
+  const candidate = isRecord(value) ? value : {};
+  const focusPresets = normalizeFocusPresets(candidate.focusPresets);
+  return {
+    calendarEnabled: candidate.calendarEnabled === undefined
+      ? DEFAULT_ASSISTANT_SETTINGS.calendarEnabled
+      : candidate.calendarEnabled === true,
+    eventSpeechEnabled: candidate.eventSpeechEnabled === undefined
+      ? DEFAULT_ASSISTANT_SETTINGS.eventSpeechEnabled
+      : candidate.eventSpeechEnabled === true,
+    voiceReminderEnabled: candidate.voiceReminderEnabled === undefined
+      ? DEFAULT_ASSISTANT_SETTINGS.voiceReminderEnabled
+      : candidate.voiceReminderEnabled === true,
+    focusPresets,
+    scenes: normalizeScenes(candidate.scenes, focusPresets),
+  };
+}
+
 export function normalizeCareSettings(value = {}) {
   const candidate = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const observationMinimumMinutes = boundedInteger(
@@ -282,8 +467,21 @@ function normalizeSettings(value) {
     : DEFAULT_SETTINGS.selectedPetId;
   return {
     selectedPetId,
+    assistant: normalizeAssistantSettings(candidate.assistant),
     care: normalizeCareSettings(candidate.care),
   };
+}
+
+function normalizeExistingSettings(value) {
+  if (!isRecord(value)) return normalizeSettings(value);
+  const care = isRecord(value.care) ? value.care : {};
+  return normalizeSettings({
+    ...value,
+    care: {
+      ...care,
+      enabled: care.enabled === undefined ? true : care.enabled,
+    },
+  });
 }
 
 export class SettingsRepository {
@@ -296,9 +494,13 @@ export class SettingsRepository {
   async load() {
     try {
       const parsed = JSON.parse(await readFile(this.filePath, "utf8"));
-      return normalizeSettings(parsed);
+      const settings = normalizeExistingSettings(parsed);
+      if (JSON.stringify(parsed) !== JSON.stringify(settings)) {
+        await this.#write(settings);
+      }
+      return settings;
     } catch (error) {
-      if (error.code === "ENOENT" || error instanceof SyntaxError) return normalizeSettings();
+      if (error.code === "ENOENT") return normalizeSettings();
       throw error;
     }
   }
@@ -310,28 +512,35 @@ export class SettingsRepository {
       const settings = normalizeSettings({
         ...current,
         ...candidate,
+        assistant: candidate.assistant === undefined
+          ? current.assistant
+          : { ...current.assistant, ...candidate.assistant },
         care: candidate.care === undefined
           ? current.care
           : { ...current.care, ...candidate.care },
       });
-      const directory = path.dirname(this.filePath);
-      const temporary = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      await chmod(directory, 0o700);
-      try {
-        await writeFile(temporary, `${JSON.stringify(settings, null, 2)}\n`, {
-          encoding: "utf8",
-          mode: 0o600,
-        });
-        await rename(temporary, this.filePath);
-      } finally {
-        await unlink(temporary).catch((error) => {
-          if (error.code !== "ENOENT") throw error;
-        });
-      }
+      await this.#write(settings);
       return settings;
     });
     this.#saveQueue = save.catch(() => {});
     return save;
+  }
+
+  async #write(settings) {
+    const directory = path.dirname(this.filePath);
+    const temporary = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await chmod(directory, 0o700);
+    try {
+      await writeFile(temporary, `${JSON.stringify(settings, null, 2)}\n`, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+      await rename(temporary, this.filePath);
+    } finally {
+      await unlink(temporary).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+    }
   }
 }

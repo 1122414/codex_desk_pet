@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
   CARE_ACTION_NAMES,
+  DEFAULT_ASSISTANT_SETTINGS,
   DEFAULT_CARE_SETTINGS,
   SettingsRepository,
+  validateAssistantSettingsPatch,
   validateCareSettingsPatch,
 } from "../src/server/settings-repository.js";
 
@@ -17,8 +19,10 @@ test("care settings are bounded and partial saves preserve existing values", asy
 
   const defaults = await repository.load();
   assert.equal(defaults.selectedPetId, "codex-core");
-  assert.equal(defaults.care.enabled, true);
+  assert.equal(defaults.care.enabled, false);
   assert.deepEqual(defaults.care.allowedActions, CARE_ACTION_NAMES);
+  assert.equal(defaults.assistant.calendarEnabled, false);
+  assert.deepEqual(defaults.assistant.focusPresets, DEFAULT_ASSISTANT_SETTINGS.focusPresets);
 
   const saved = await repository.save({
     care: {
@@ -49,12 +53,120 @@ test("care settings are bounded and partial saves preserve existing values", asy
   assert.equal(saved.care.mediaPresets.length, 1);
 
   await repository.save({ selectedPetId: "chibi-skadi" });
+  await repository.save({ assistant: { calendarEnabled: true } });
   const reloaded = await repository.load();
   assert.equal(reloaded.selectedPetId, "chibi-skadi");
   assert.equal(reloaded.care.enabled, false);
   assert.equal(reloaded.care.persona, "温柔但直接");
+  assert.equal(reloaded.assistant.calendarEnabled, true);
+  assert.equal(reloaded.assistant.eventSpeechEnabled, true);
   assert.equal((await stat(filePath)).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(await readFile(filePath, "utf8")), reloaded);
+});
+
+test("assistant settings validate focus presets and strictly whitelisted scenes", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-assistant-settings-"));
+  const repository = new SettingsRepository(path.join(root, "settings.json"));
+  const assistant = validateAssistantSettingsPatch({
+    calendarEnabled: true,
+    eventSpeechEnabled: false,
+    focusPresets: [{
+      id: "writing",
+      label: "写作 40 分钟",
+      focusMinutes: 40,
+      restMinutes: 8,
+    }],
+    scenes: [{
+      id: "start-writing",
+      label: "开始写作",
+      icon: "work",
+      actions: [
+        { type: "open_app", presetId: "editor" },
+        { type: "set_macos_volume", value: 35 },
+        { type: "start_focus", presetId: "writing" },
+      ],
+    }],
+  });
+  const saved = await repository.save({ assistant });
+  assert.equal(saved.assistant.calendarEnabled, true);
+  assert.equal(saved.assistant.eventSpeechEnabled, false);
+  assert.equal(saved.assistant.focusPresets[0].focusMinutes, 40);
+  assert.deepEqual(
+    saved.assistant.scenes[0].actions.map((action) => action.type),
+    ["open_app", "set_macos_volume", "start_focus"],
+  );
+
+  assert.throws(
+    () => validateAssistantSettingsPatch({
+      scenes: [{
+        id: "unsafe",
+        label: "不安全",
+        icon: "warning",
+        actions: [{ type: "shell.run", command: "rm -rf /" }],
+      }],
+    }),
+    /场景动作/,
+  );
+  assert.throws(
+    () => validateAssistantSettingsPatch({
+      focusPresets: [{ id: "one", label: "一个", focusMinutes: 25, restMinutes: 5 }],
+      scenes: [{
+        id: "missing-focus",
+        label: "不存在的专注",
+        icon: "work",
+        actions: [{ type: "start_focus", presetId: "missing" }],
+      }],
+    }),
+    /不存在的专注预设/,
+  );
+  assert.throws(
+    () => validateAssistantSettingsPatch({ unknown: true }),
+    /未知的桌面助理设置/,
+  );
+});
+
+test("legacy settings gain assistant defaults without losing existing private presets", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-settings-migration-"));
+  const filePath = path.join(root, "settings.json");
+  await writeFile(filePath, JSON.stringify({
+    selectedPetId: "chibi-skadi",
+    care: {
+      enabled: true,
+      appPresets: [{ id: "music", label: "音乐", bundleId: "com.example.music" }],
+      mediaPresets: [{ id: "focus", label: "专注", url: "https://example.com/focus" }],
+    },
+  }));
+  const repository = new SettingsRepository(filePath);
+  const migrated = await repository.load();
+  assert.equal(migrated.selectedPetId, "chibi-skadi");
+  assert.equal(migrated.care.enabled, true);
+  assert.equal(migrated.care.appPresets[0].bundleId, "com.example.music");
+  assert.equal(migrated.care.mediaPresets[0].url, "https://example.com/focus");
+  assert.deepEqual(migrated.assistant.focusPresets, DEFAULT_ASSISTANT_SETTINGS.focusPresets);
+  assert.deepEqual(JSON.parse(await readFile(filePath, "utf8")), migrated);
+  assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+});
+
+test("legacy installs keep the previous proactive care default while new installs default off", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-settings-care-migration-"));
+  const legacyPath = path.join(root, "legacy.json");
+  await writeFile(legacyPath, JSON.stringify({ selectedPetId: "codex-core" }));
+
+  const legacy = await new SettingsRepository(legacyPath).load();
+  const fresh = await new SettingsRepository(path.join(root, "fresh.json")).load();
+  assert.equal(legacy.care.enabled, true);
+  assert.equal(fresh.care.enabled, false);
+});
+
+test("corrupt settings fail closed and are not overwritten", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-settings-corrupt-"));
+  const filePath = path.join(root, "settings.json");
+  const source = "{not-json";
+  await writeFile(filePath, source);
+  const repository = new SettingsRepository(filePath);
+  await assert.rejects(() => repository.load(), SyntaxError);
+  await assert.rejects(() => repository.save({ selectedPetId: "codex-core" }), SyntaxError);
+  assert.equal(await readFile(filePath, "utf8"), source);
 });
 
 test("invalid care setting types fall back to safe defaults", async () => {

@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
+import { DESK_BUDDY_VERSION } from "../shared/device-protocol.js";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
@@ -96,7 +97,7 @@ export class JsonRpcClient extends EventEmitter {
     });
 
     const initialized = await this.request("initialize", {
-      clientInfo: { name: "codex-desk-buddy", title: "Codex Desk Buddy", version: "0.4.4" },
+      clientInfo: { name: "codex-desk-buddy", title: "Codex Desk Buddy", version: DESK_BUDDY_VERSION },
       capabilities: {
         experimentalApi: true,
         requestAttestation: false,

@@ -34,6 +34,40 @@ const CARE_STATUSES = new Set([
   "acting",
   "failed",
 ]);
+const ASSISTANT_EVENT_PRIORITIES = Object.freeze({
+  "reminder.due": 600,
+  "focus.completed": 500,
+  "calendar.upcoming": 400,
+  "codex.needs-input": 300,
+  "codex.blocked": 300,
+  "codex.completed": 200,
+});
+const ASSISTANT_FOCUS_STATUSES = new Set(["idle", "focusing", "resting", "paused"]);
+const ASSISTANT_CALENDAR_STATUSES = new Set(["disabled", "unavailable", "ready", "failed"]);
+const ASSISTANT_EVENT_ACTIONS = new Set([
+  "dismiss",
+  "complete",
+  "snooze-10",
+  "snooze-60",
+  "start-focus",
+  "open-mac",
+]);
+const KNOWN_TRANSPORTS = new Set(["usb", "wifi", "ble", "simulator"]);
+const MAX_ASSISTANT_EVENTS = 32;
+const MAX_DISMISSED_ASSISTANT_EVENTS = 256;
+
+const DEFAULT_RUNTIME_CAPABILITIES = Object.freeze({
+  approvalDecisions: Object.freeze([]),
+  petSelection: false,
+  voice: false,
+  vision: false,
+  sound: false,
+  companionChat: false,
+  companionCommands: false,
+  threadConversation: false,
+  deskAssistant: false,
+  transports: Object.freeze([]),
+});
 
 function safeInteger(value) {
   const number = Number(value);
@@ -110,6 +144,182 @@ function boundedCareText(value, maximumLength, fallback = "") {
   return typeof value === "string" ? value.slice(0, maximumLength) : fallback;
 }
 
+function boundedAssistantText(value, maximumLength, fallback = "") {
+  return typeof value === "string"
+    ? value.replace(/\s+/g, " ").trim().slice(0, maximumLength)
+    : fallback;
+}
+
+function assistantTimestamp(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function normalizeFocusPreset(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const id = boundedAssistantText(value.id, 64);
+  const label = boundedAssistantText(value.label, 80);
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || !label) return null;
+  if (!Number.isInteger(value.focusMinutes) || value.focusMinutes < 5 || value.focusMinutes > 180) return null;
+  if (!Number.isInteger(value.restMinutes) || value.restMinutes < 1 || value.restMinutes > 60) return null;
+  return {
+    id,
+    label,
+    focusMinutes: value.focusMinutes,
+    restMinutes: value.restMinutes,
+  };
+}
+
+function normalizeSceneSummary(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const id = boundedAssistantText(value.id, 64);
+  const label = boundedAssistantText(value.label, 80);
+  const icon = boundedAssistantText(value.icon, 32);
+  if (
+    !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) ||
+    !label ||
+    !/^[a-z0-9][a-z0-9-]{0,31}$/.test(icon)
+  ) return null;
+  return { id, label, icon };
+}
+
+function normalizeAssistantState(value = {}) {
+  const focus = value.focus && typeof value.focus === "object" && !Array.isArray(value.focus)
+    ? value.focus
+    : {};
+  const focusStatus = ASSISTANT_FOCUS_STATUSES.has(focus.status) ? focus.status : "idle";
+  const reminders = value.reminders && typeof value.reminders === "object" && !Array.isArray(value.reminders)
+    ? value.reminders
+    : {};
+  const nextReminder = reminders.next && typeof reminders.next === "object" && !Array.isArray(reminders.next)
+    ? {
+        id: boundedAssistantText(reminders.next.id, 128) || null,
+        text: boundedAssistantText(reminders.next.text, 240),
+        dueAt: assistantTimestamp(reminders.next.dueAt),
+      }
+    : null;
+  const calendar = value.calendar && typeof value.calendar === "object" && !Array.isArray(value.calendar)
+    ? value.calendar
+    : {};
+  const calendarEnabled = Boolean(value.calendarEnabled ?? calendar.enabled);
+  let calendarStatus = ASSISTANT_CALENDAR_STATUSES.has(calendar.status)
+    ? calendar.status
+    : calendarEnabled ? "unavailable" : "disabled";
+  if (!calendarEnabled) calendarStatus = "disabled";
+  else if (calendarStatus === "disabled") calendarStatus = "unavailable";
+  const nextEvent = calendar.nextEvent && typeof calendar.nextEvent === "object" && !Array.isArray(calendar.nextEvent)
+    ? {
+        id: boundedAssistantText(calendar.nextEvent.id, 128) || null,
+        title: boundedAssistantText(calendar.nextEvent.title, 120),
+        startsAt: assistantTimestamp(calendar.nextEvent.startsAt),
+        endsAt: assistantTimestamp(calendar.nextEvent.endsAt),
+      }
+    : null;
+  const presetIds = new Set();
+  const focusPresets = [];
+  for (const candidate of Array.isArray(value.focusPresets) ? value.focusPresets : []) {
+    const preset = normalizeFocusPreset(candidate);
+    if (!preset || presetIds.has(preset.id)) continue;
+    presetIds.add(preset.id);
+    focusPresets.push(preset);
+    if (focusPresets.length >= 8) break;
+  }
+  const sceneIds = new Set();
+  const scenes = [];
+  for (const candidate of Array.isArray(value.scenes) ? value.scenes : []) {
+    const scene = normalizeSceneSummary(candidate);
+    if (!scene || sceneIds.has(scene.id)) continue;
+    sceneIds.add(scene.id);
+    scenes.push(scene);
+    if (scenes.length >= 8) break;
+  }
+  return {
+    eventSpeechEnabled: value.eventSpeechEnabled !== false,
+    voiceReminderEnabled: value.voiceReminderEnabled !== false,
+    focusPresets,
+    scenes,
+    focus: {
+      status: focusStatus,
+      presetId: boundedAssistantText(focus.presetId, 64) || null,
+      startedAt: assistantTimestamp(focus.startedAt),
+      endsAt: assistantTimestamp(focus.endsAt),
+      remainingMs: Number.isSafeInteger(focus.remainingMs) && focus.remainingMs >= 0
+        ? focus.remainingMs
+        : null,
+      pausedPhase: ["focusing", "resting"].includes(focus.pausedPhase)
+        ? focus.pausedPhase
+        : null,
+      completedRounds: safeInteger(focus.completedRounds),
+      reason: boundedAssistantText(focus.reason, 120) || null,
+    },
+    reminders: {
+      pendingCount: Math.min(200, safeInteger(reminders.pendingCount)),
+      next: nextReminder?.id && nextReminder.dueAt !== null ? nextReminder : null,
+    },
+    calendar: {
+      enabled: calendarEnabled,
+      status: calendarStatus,
+      nextEvent: nextEvent?.id && nextEvent.startsAt !== null ? nextEvent : null,
+      allDayCount: Math.min(20, safeInteger(calendar.allDayCount)),
+      error: boundedAssistantText(calendar.error, 240) || null,
+      updatedAt: assistantTimestamp(calendar.updatedAt),
+    },
+  };
+}
+
+function normalizeAssistantEvent(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("Assistant event must be an object");
+  }
+  const id = boundedAssistantText(value.id, 128);
+  const type = boundedAssistantText(value.type, 64);
+  const title = boundedAssistantText(value.title, 120);
+  if (!/^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id)) {
+    throw new TypeError("Assistant event id is invalid");
+  }
+  if (!Object.hasOwn(ASSISTANT_EVENT_PRIORITIES, type)) {
+    throw new TypeError("Assistant event type is invalid");
+  }
+  if (!title) throw new TypeError("Assistant event title is required");
+  const actions = [];
+  for (const action of Array.isArray(value.actions) ? value.actions : []) {
+    if (!ASSISTANT_EVENT_ACTIONS.has(action) || actions.includes(action)) continue;
+    actions.push(action);
+    if (actions.length >= 4) break;
+  }
+  return {
+    id,
+    type,
+    title,
+    detail: boundedAssistantText(value.detail, 320),
+    occurredAt: assistantTimestamp(value.occurredAt) ?? Date.now(),
+    actions,
+    priority: ASSISTANT_EVENT_PRIORITIES[type],
+  };
+}
+
+function normalizeRuntimeCapabilities(value = {}) {
+  const approvalDecisions = Array.isArray(value.approvalDecisions)
+    ? ["accept", "decline"].filter((decision) => value.approvalDecisions.includes(decision))
+    : [];
+  const transports = [];
+  for (const transport of Array.isArray(value.transports) ? value.transports : []) {
+    if (!KNOWN_TRANSPORTS.has(transport) || transports.includes(transport)) continue;
+    transports.push(transport);
+  }
+  return {
+    approvalDecisions,
+    petSelection: value.petSelection === true,
+    voice: value.voice === true,
+    vision: value.vision === true,
+    sound: value.sound === true,
+    companionChat: value.companionChat === true,
+    companionCommands: value.companionCommands === true,
+    threadConversation: value.threadConversation === true,
+    deskAssistant: value.deskAssistant === true,
+    transports,
+  };
+}
+
 function careTimestamp(value) {
   return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
 }
@@ -145,11 +355,15 @@ export class DeskStore extends EventEmitter {
   #revision = 0;
   #threads = new Map();
   #approvals = new Map();
+  #assistantEvents = new Map();
+  #dismissedAssistantEvents = new Set();
 
   constructor({
     selectedPetId = "codex-core",
     tokensPerLevel = 50_000,
     care = {},
+    assistant = {},
+    capabilities = {},
   } = {}) {
     super();
     this.selectedPetId = selectedPetId;
@@ -196,6 +410,11 @@ export class DeskStore extends EventEmitter {
       updatedAt: null,
     };
     this.care = normalizeCareState(care);
+    this.assistant = normalizeAssistantState(assistant);
+    this.runtimeCapabilities = normalizeRuntimeCapabilities({
+      ...DEFAULT_RUNTIME_CAPABILITIES,
+      ...capabilities,
+    });
   }
 
   get revision() {
@@ -514,6 +733,63 @@ export class DeskStore extends EventEmitter {
     });
   }
 
+  setAssistant(patch) {
+    const candidate = patch && typeof patch === "object" && !Array.isArray(patch) ? patch : {};
+    const next = normalizeAssistantState({
+      ...this.assistant,
+      ...candidate,
+      focus: { ...this.assistant.focus, ...(candidate.focus ?? {}) },
+      reminders: { ...this.assistant.reminders, ...(candidate.reminders ?? {}) },
+      calendar: { ...this.assistant.calendar, ...(candidate.calendar ?? {}) },
+    });
+    if (JSON.stringify(next) === JSON.stringify(this.assistant)) return;
+    this.assistant = next;
+    this.#changed("assistant");
+  }
+
+  addAssistantEvent(value) {
+    const event = normalizeAssistantEvent(value);
+    if (this.#dismissedAssistantEvents.has(event.id)) return false;
+    if (this.#assistantEvents.has(event.id)) return false;
+    this.#assistantEvents.set(event.id, event);
+    while (this.#assistantEvents.size > MAX_ASSISTANT_EVENTS) {
+      this.#assistantEvents.delete(this.#assistantEvents.keys().next().value);
+    }
+    this.#changed("assistant-event");
+    return true;
+  }
+
+  dismissAssistantEvent(id) {
+    if (typeof id !== "string" || !this.#assistantEvents.has(id)) return false;
+    this.#assistantEvents.delete(id);
+    this.#dismissedAssistantEvents.delete(id);
+    this.#dismissedAssistantEvents.add(id);
+    while (this.#dismissedAssistantEvents.size > MAX_DISMISSED_ASSISTANT_EVENTS) {
+      this.#dismissedAssistantEvents.delete(this.#dismissedAssistantEvents.values().next().value);
+    }
+    this.#changed("assistant-event-dismissed");
+    return true;
+  }
+
+  setRuntimeCapabilities(patch) {
+    const candidate = patch && typeof patch === "object" && !Array.isArray(patch) ? patch : {};
+    const next = normalizeRuntimeCapabilities({
+      ...this.runtimeCapabilities,
+      ...candidate,
+    });
+    if (JSON.stringify(next) === JSON.stringify(this.runtimeCapabilities)) return;
+    this.runtimeCapabilities = next;
+    this.#changed("runtime-capabilities");
+  }
+
+  #activeAssistantEvent() {
+    return [...this.#assistantEvents.values()].sort((left, right) => (
+      right.priority - left.priority ||
+      right.occurredAt - left.occurredAt ||
+      left.id.localeCompare(right.id)
+    ))[0] ?? null;
+  }
+
   snapshot(now = Date.now()) {
     const threads = [...this.#threads.values()];
     const selected = selectDisplayThread(threads, { now });
@@ -559,6 +835,20 @@ export class DeskStore extends EventEmitter {
     const activeCount = threads.filter((thread) => (
       activeStates.has(mapThreadToPresentation(thread, { now }).state)
     )).length;
+    const assistantEvent = this.#activeAssistantEvent();
+    const codexConnected = this.connection.status === "connected";
+    const capabilities = {
+      ...this.runtimeCapabilities,
+      approvalDecisions: codexConnected
+        ? [...this.runtimeCapabilities.approvalDecisions]
+        : [],
+      voice: codexConnected && this.runtimeCapabilities.voice,
+      vision: codexConnected && this.runtimeCapabilities.vision,
+      companionChat: codexConnected && this.runtimeCapabilities.companionChat,
+      companionCommands: codexConnected && this.runtimeCapabilities.companionCommands,
+      threadConversation: codexConnected && this.runtimeCapabilities.threadConversation,
+      transports: [...this.runtimeCapabilities.transports],
+    };
 
     return {
       revision: this.#revision,
@@ -618,18 +908,26 @@ export class DeskStore extends EventEmitter {
         ...this.care,
         recentEvent: this.care.recentEvent ? { ...this.care.recentEvent } : null,
       },
-      telemetry: { ...this.telemetry },
-      capabilities: {
-        approvalDecisions: ["accept", "decline"],
-        petSelection: true,
-        voice: true,
-        vision: true,
-        sound: true,
-        companionChat: true,
-        companionCommands: true,
-        threadConversation: true,
-        transports: ["usb", "wifi", "ble"],
+      assistant: {
+        ...this.assistant,
+        focusPresets: this.assistant.focusPresets.map((preset) => ({ ...preset })),
+        scenes: this.assistant.scenes.map((scene) => ({ ...scene })),
+        focus: { ...this.assistant.focus },
+        reminders: {
+          ...this.assistant.reminders,
+          next: this.assistant.reminders.next ? { ...this.assistant.reminders.next } : null,
+        },
+        calendar: {
+          ...this.assistant.calendar,
+          nextEvent: this.assistant.calendar.nextEvent ? { ...this.assistant.calendar.nextEvent } : null,
+        },
+        event: assistantEvent ? {
+          ...assistantEvent,
+          actions: [...assistantEvent.actions],
+        } : null,
       },
+      telemetry: { ...this.telemetry },
+      capabilities,
     };
   }
 

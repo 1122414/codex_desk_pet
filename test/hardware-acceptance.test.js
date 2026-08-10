@@ -29,7 +29,7 @@ function sample(occurredAt, {
       },
     },
     diagnostics: {
-      bridgeVersion: "0.3.0",
+      bridgeVersion: "0.5.0",
       target: {
         boardId: "m5stack-tab5-k145",
         protocolVersion: 5,
@@ -49,7 +49,7 @@ function sample(occurredAt, {
       protocolVersion: connected ? 5 : null,
       deviceInfo: {
         boardId: "m5stack-tab5-k145",
-        firmwareVersion: "0.3.0",
+        firmwareVersion: "0.5.0",
       },
       compatibility: { compatible: true },
     }],

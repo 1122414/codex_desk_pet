@@ -1,5 +1,7 @@
 const TARGET_BOARD_ID = "m5stack-tab5-k145";
-const TARGET_FIRMWARE_VERSION = "0.3.0";
+import { DEVICE_FIRMWARE_VERSION } from "./device-protocol.js";
+
+const TARGET_FIRMWARE_VERSION = DEVICE_FIRMWARE_VERSION;
 const TARGET_PROTOCOL_VERSION = 5;
 const BUSY_CARE_STATES = new Set([
   "observing",

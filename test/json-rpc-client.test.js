@@ -64,7 +64,7 @@ test("JSON-RPC client can restart cleanly and marks deliberate exits", async () 
 
   await client.start();
   assert.equal(client.running, true);
-  assert.equal(children[0].messages[0].params.clientInfo.version, "0.4.4");
+  assert.equal(children[0].messages[0].params.clientInfo.version, "0.5.0");
   await client.stop();
   assert.deepEqual(exitDetails, [{ intentional: true }]);
 

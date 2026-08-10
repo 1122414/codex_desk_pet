@@ -131,7 +131,105 @@ test("desk store marks git workspaces as projects and other threads as conversat
       { id: "conversation", kind: "conversation", workspace: "" },
     ],
   );
-  assert.equal(snapshot.capabilities.threadConversation, true);
+  assert.equal(snapshot.capabilities.threadConversation, false);
+});
+
+test("desk store exposes bounded assistant state, prioritized events, and runtime capabilities", () => {
+  const store = new DeskStore({
+    assistant: {
+      calendarEnabled: true,
+      eventSpeechEnabled: false,
+      voiceReminderEnabled: true,
+      focusPresets: [{
+        id: "standard",
+        label: "专注 25 分钟",
+        focusMinutes: 25,
+        restMinutes: 5,
+      }],
+      scenes: [{ id: "work", label: "开始工作", icon: "work", actions: [{ type: "open_app" }] }],
+    },
+    capabilities: {
+      approvalDecisions: ["accept", "decline"],
+      petSelection: true,
+      voice: true,
+      vision: true,
+      sound: true,
+      companionChat: true,
+      companionCommands: true,
+      threadConversation: false,
+      deskAssistant: false,
+      transports: ["usb", "unknown", "usb"],
+    },
+  });
+
+  let snapshot = store.snapshot(1_000);
+  assert.equal(snapshot.assistant.calendar.enabled, true);
+  assert.equal(snapshot.assistant.calendar.status, "unavailable");
+  assert.equal(snapshot.assistant.eventSpeechEnabled, false);
+  assert.deepEqual(snapshot.assistant.scenes, [{ id: "work", label: "开始工作", icon: "work" }]);
+  assert.equal(snapshot.capabilities.voice, false);
+  assert.deepEqual(snapshot.capabilities.approvalDecisions, []);
+  assert.deepEqual(snapshot.capabilities.transports, ["usb"]);
+  assert.equal(snapshot.capabilities.threadConversation, false);
+
+  store.setConnection({ status: "connected" });
+  snapshot = store.snapshot(1_000);
+  assert.equal(snapshot.capabilities.voice, true);
+  assert.equal(snapshot.capabilities.vision, true);
+  assert.deepEqual(snapshot.capabilities.approvalDecisions, ["accept", "decline"]);
+
+  store.setAssistant({
+    focus: {
+      status: "paused",
+      presetId: "standard",
+      remainingMs: 90_000,
+      pausedPhase: "focusing",
+      completedRounds: 2,
+    },
+    reminders: {
+      pendingCount: 999,
+      next: { id: "reminder-1", text: "记".repeat(500), dueAt: 2_000 },
+    },
+  });
+  assert.equal(store.snapshot().assistant.reminders.pendingCount, 200);
+  assert.equal(store.snapshot().assistant.reminders.next.text.length, 240);
+  assert.equal(store.snapshot().assistant.focus.pausedPhase, "focusing");
+
+  assert.equal(store.addAssistantEvent({
+    id: "codex:done:1",
+    type: "codex.completed",
+    title: "Codex 完成",
+    occurredAt: 100,
+    actions: ["dismiss", "unsafe"],
+  }), true);
+  assert.equal(store.addAssistantEvent({
+    id: "codex:done:1",
+    type: "codex.completed",
+    title: "同一事件不得刷新重排",
+    occurredAt: 200,
+  }), false);
+  assert.equal(store.addAssistantEvent({
+    id: "reminder:due:1",
+    type: "reminder.due",
+    title: "拿快递",
+    occurredAt: 90,
+    actions: ["complete", "snooze-10", "dismiss"],
+  }), true);
+  assert.equal(store.snapshot().assistant.event.id, "reminder:due:1");
+  assert.equal(store.addAssistantEvent({
+    id: "reminder:due:1",
+    type: "reminder.due",
+    title: "拿快递",
+    occurredAt: 90,
+    actions: ["complete", "snooze-10", "dismiss"],
+  }), false);
+  assert.equal(store.dismissAssistantEvent("reminder:due:1"), true);
+  assert.equal(store.snapshot().assistant.event.id, "codex:done:1");
+  assert.equal(store.addAssistantEvent({
+    id: "reminder:due:1",
+    type: "reminder.due",
+    title: "拿快递",
+  }), false);
 });
 
 test("desk store selects the seven-day Codex rate-limit window and today's usage", () => {

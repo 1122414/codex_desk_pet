@@ -167,7 +167,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   assert.equal((await devices.json()).devices[0].deviceId, "core-s3-1");
   const diagnostics = await fetch(`${base}/api/diagnostics`);
   const diagnosticBody = await diagnostics.json();
-  assert.equal(diagnosticBody.bridgeVersion, "0.3.0");
+  assert.equal(diagnosticBody.bridgeVersion, "0.5.0");
   assert.equal(diagnosticBody.target.boardId, "m5stack-tab5-k145");
   assert.equal(diagnosticBody.target.protocolVersion, 5);
   assert.ok(diagnosticBody.runtime.memory.rssBytes > 0);
@@ -179,6 +179,11 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   const careSettingsResponse = await fetch(`${base}/api/care/settings`);
   assert.equal(careSettingsResponse.status, 200);
   assert.equal((await careSettingsResponse.json()).care.duplicateGuardSeconds, 90);
+  const assistantSettingsResponse = await fetch(`${base}/api/assistant/settings`);
+  assert.equal(assistantSettingsResponse.status, 200);
+  const initialAssistantSettings = (await assistantSettingsResponse.json()).assistant;
+  assert.equal(initialAssistantSettings.calendarEnabled, false);
+  assert.equal(initialAssistantSettings.focusPresets.length, 2);
   const careEventsResponse = await fetch(`${base}/api/care/events?limit=1`);
   assert.deepEqual(await careEventsResponse.json(), {
     events: [{
@@ -295,6 +300,50 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   });
   assert.equal(selected.status, 200);
   assert.equal((await selected.json()).selectedId, "codex-core");
+
+  const invalidAssistantSettings = await fetch(`${base}/api/assistant/settings`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-Codex-Desk-CSRF": csrfToken,
+      Origin: base,
+    },
+    body: JSON.stringify({
+      commandId: "assistant-settings-invalid-0001",
+      assistant: {
+        scenes: [{
+          id: "unsafe",
+          label: "不安全",
+          icon: "warning",
+          actions: [{ type: "shell.run", command: "whoami" }],
+        }],
+      },
+    }),
+  });
+  assert.equal(invalidAssistantSettings.status, 400);
+
+  const savedAssistantSettings = await fetch(`${base}/api/assistant/settings`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-Codex-Desk-CSRF": csrfToken,
+      Origin: base,
+    },
+    body: JSON.stringify({
+      commandId: "assistant-settings-save-0001",
+      assistant: {
+        calendarEnabled: true,
+        eventSpeechEnabled: false,
+      },
+    }),
+  });
+  assert.equal(savedAssistantSettings.status, 200);
+  const savedAssistant = (await savedAssistantSettings.json()).assistant;
+  assert.equal(savedAssistant.calendarEnabled, true);
+  assert.equal(savedAssistant.eventSpeechEnabled, false);
+  assert.equal(store.snapshot().assistant.calendar.enabled, true);
 
   const invalidCareSettings = await fetch(`${base}/api/care/settings`, {
     method: "POST",

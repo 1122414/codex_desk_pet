@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   AtomicPetResourceCache,
   CommandDeduplicator,
+  DESK_BUDDY_VERSION,
+  DEVICE_FIRMWARE_VERSION,
   ReliableOutbox,
   ReconnectBackoff,
   ProtocolError,
@@ -33,6 +35,26 @@ test("protocol creates valid versioned envelopes and acknowledgements", () => {
   const ack = createAck(message, 2);
   assert.equal(ack.payload.acknowledgedSequence, 1);
   assert.equal(ack.payload.acknowledgedId, "message-0001");
+});
+
+test("v0.5 keeps protocol v5 snapshots compatible with v0.3 firmware", () => {
+  assert.equal(DESK_BUDDY_VERSION, "0.5.0");
+  assert.equal(DEVICE_FIRMWARE_VERSION, "0.5.0");
+  const legacyDevice = createDeviceInfo({ firmwareVersion: "0.3.0" });
+  assert.equal(evaluateDeviceCompatibility(legacyDevice).compatible, true);
+  assert.doesNotThrow(() => serializeEnvelope(createEnvelope({
+    sequence: 1,
+    type: "snapshot",
+    payload: {
+      revision: 1,
+      presentation: { state: "ready", animation: "idle" },
+      assistant: {
+        focus: { status: "idle" },
+        event: null,
+      },
+    },
+    id: "legacy-snapshot-1",
+  }), "usb"));
 });
 
 test("protocol rejects unsupported commands", () => {

@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CommandDeduplicator,
+  DESK_BUDDY_VERSION,
   DEVICE_BOARD_ID,
   DEVICE_FIRMWARE_VERSION,
   DEVICE_PROTOCOL_VERSION,
@@ -14,10 +15,13 @@ import {
   normalizeCodexHookApproval,
   normalizeCodexHookEvent,
 } from "./codex-hook.js";
-import { validateCareSettingsPatch } from "./settings-repository.js";
+import {
+  validateAssistantSettingsPatch,
+  validateCareSettingsPatch,
+} from "./settings-repository.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
-const BRIDGE_VERSION = "0.3.0";
+const BRIDGE_VERSION = DESK_BUDDY_VERSION;
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 class HttpError extends Error {
@@ -211,6 +215,10 @@ export class DeskHttpServer {
       json(res, 200, { care: (await this.settings.load()).care });
       return;
     }
+    if (req.method === "GET" && route === "/api/assistant/settings") {
+      json(res, 200, { assistant: (await this.settings.load()).assistant });
+      return;
+    }
     if (req.method === "GET" && route === "/api/care/events") {
       if (!this.careMemory) throw new HttpError(503, "主动关怀记忆服务不可用");
       const rawLimit = url.searchParams.get("limit");
@@ -366,6 +374,21 @@ export class DeskHttpServer {
         await this.settings.save({ selectedPetId: body.petId });
         this.store.setSelectedPet(body.petId);
         json(res, 200, { ok: true, selectedId: body.petId });
+        return;
+      }
+      if (route === "/api/assistant/settings") {
+        try {
+          const current = await this.settings.load();
+          const assistant = validateAssistantSettingsPatch(body.assistant, current.assistant);
+          const saved = await this.settings.save({ assistant });
+          this.store.setAssistant(saved.assistant);
+          json(res, 200, { ok: true, assistant: saved.assistant });
+        } catch (error) {
+          throw new HttpError(
+            error instanceof TypeError || error instanceof RangeError ? 400 : 503,
+            error.message,
+          );
+        }
         return;
       }
       if (route === "/api/care/settings") {

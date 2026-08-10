@@ -39,7 +39,17 @@ const saved = await settings.load();
 const selectedPetId = catalog.has(saved.selectedPetId) ? saved.selectedPetId : "codex-core";
 const store = new DeskStore({
   selectedPetId,
+  assistant: saved.assistant,
   care: { enabled: saved.care.enabled },
+  capabilities: {
+    approvalDecisions: ["accept", "decline"],
+    petSelection: catalog.list().length > 0,
+    sound: true,
+    companionChat: true,
+    companionCommands: true,
+    threadConversation: false,
+    deskAssistant: false,
+  },
 });
 const careMemory = new CareMemoryRepository();
 const refreshCareMemory = (memory) => store.setCareMemory(memory);
@@ -86,7 +96,7 @@ const transcriber = new FallbackTranscriber({
   primary: whisperServerTranscriber,
   fallback: new LocalWhisperTranscriber(),
 });
-void transcriber.start().catch(() => {});
+const transcriberStart = transcriber.start().catch(() => {});
 const voiceAgent = new VoiceAgent({
   store,
   petAgent,
@@ -128,8 +138,20 @@ careActionService.on("diagnostic", (message) => {
   if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[care-action] ${message}`);
 });
 careAgent.setActionService(careActionService);
+let transcriberReady = false;
+const refreshRuntimeCapabilities = () => {
+  const connectedDevices = deviceHub.listDevices().filter((device) => device.connected);
+  const transports = [...new Set(connectedDevices.flatMap((device) => device.transports))];
+  const highBandwidthReady = transports.some((transport) => ["usb", "wifi"].includes(transport));
+  store.setRuntimeCapabilities({
+    transports,
+    voice: transcriberReady && highBandwidthReady,
+    vision: deviceHub.primaryCameraDeviceId() !== null,
+  });
+};
 const refreshObservationAvailability = () => {
   observationScheduler.setAvailable(deviceHub.primaryCameraDeviceId() !== null);
+  refreshRuntimeCapabilities();
 };
 const handleCameraCaptureResult = (result) => {
   observationScheduler.handleCaptureResult(result);
@@ -188,6 +210,10 @@ deviceHub.on("diagnostic", (message) => {
 });
 await deviceHub.start();
 refreshObservationAvailability();
+void transcriberStart.then(async () => {
+  transcriberReady = await transcriber.available().catch(() => false);
+  refreshRuntimeCapabilities();
+});
 await observationScheduler.start();
 
 const deviceServer = new DeviceWebSocketServer({ hub: deviceHub });

@@ -140,7 +140,7 @@ test("hardware acceptance CLI checkpoints and completes against a controlled Bri
       protocolVersion: 5,
       deviceInfo: {
         boardId: "m5stack-tab5-k145",
-        firmwareVersion: "0.3.0",
+        firmwareVersion: "0.5.0",
       },
       compatibility: { compatible: true },
     };
@@ -150,7 +150,7 @@ test("hardware acceptance CLI checkpoints and completes against a controlled Bri
     }
     if (request.url === "/api/diagnostics") {
       response.end(JSON.stringify({
-        bridgeVersion: "0.3.0",
+        bridgeVersion: "0.5.0",
         target: {
           boardId: "m5stack-tab5-k145",
           protocolVersion: 5,
