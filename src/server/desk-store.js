@@ -494,7 +494,7 @@ export class DeskStore extends EventEmitter {
     this.#changed("thread");
   }
 
-  patchThread(id, patch, { touchActivity = true } = {}) {
+  patchThread(id, patch, { touchActivity = true, trackWorkEvents = true } = {}) {
     const existing = this.#threads.get(id) ?? { id, preview: "", status: { type: "notLoaded" }, turns: [] };
     const next = {
       ...existing,
@@ -502,7 +502,7 @@ export class DeskStore extends EventEmitter {
       ...(touchActivity ? { lastEventAt: Date.now() } : {}),
     };
     this.#threads.set(id, next);
-    this.#trackCodexWorkState(next);
+    if (trackWorkEvents) this.#trackCodexWorkState(next);
     this.#changed("thread");
   }
 

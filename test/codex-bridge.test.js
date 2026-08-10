@@ -125,6 +125,40 @@ test("bridge loads official weekly quota, account usage, and thread goals", asyn
   await bridge.stop();
 });
 
+test("bridge goal hydration does not replay historical blocked events", async () => {
+  const store = new DeskStore();
+  const client = new FakeAppServerClient();
+  client.threadList = [{
+    id: "thread-old-blocked",
+    name: "历史阻塞任务",
+    updatedAt: 1,
+    status: { type: "notLoaded" },
+  }];
+  const originalRequest = client.request.bind(client);
+  client.request = async (method, params) => {
+    if (method === "thread/goal/get") {
+      return {
+        goal: {
+          threadId: params.threadId,
+          objective: "历史目标",
+          status: "blocked",
+          tokensUsed: 123,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      };
+    }
+    return originalRequest(method, params);
+  };
+  const bridge = new CodexBridge({ store, client, pollIntervalMs: 0 });
+  await bridge.start();
+
+  const snapshot = store.snapshot();
+  assert.equal(snapshot.tasks[0].goalStatus, "blocked");
+  assert.equal(snapshot.assistant.event, null);
+  await bridge.stop();
+});
+
 test("bridge aggregates live daily tokens from every readable session", async () => {
   const store = new DeskStore();
   const client = new FakeAppServerClient();

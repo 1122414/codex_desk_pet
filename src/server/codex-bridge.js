@@ -601,7 +601,7 @@ export class CodexBridge extends EventEmitter {
         this.store.patchThread(
           candidates[index].id,
           { goal: result.value?.goal ?? null },
-          { touchActivity: false },
+          { touchActivity: false, trackWorkEvents: false },
         );
       } else {
         this.emit(
