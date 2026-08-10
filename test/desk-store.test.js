@@ -119,17 +119,35 @@ test("Codex work events clear when a blocked task resumes", () => {
   store.replaceThreads([{
     id: "thread-resumed",
     name: "继续升级设备",
-    updatedAt: now - 60_000,
+    updatedAt: now,
     status: { type: "idle" },
-    goal: { status: "blocked", updatedAt: now - 30_000 },
+    goal: { status: "active", updatedAt: now },
     turns: [],
   }]);
+  store.handleNotification("thread/goal/updated", {
+    threadId: "thread-resumed",
+    goal: { status: "blocked", updatedAt: now + 1_000 },
+  });
   assert.equal(store.snapshot(now).assistant.event.type, "codex.blocked");
 
   store.handleNotification("thread/status/changed", {
     threadId: "thread-resumed",
     status: { type: "active", activeFlags: [] },
   });
+  assert.equal(store.snapshot(now).assistant.event, null);
+});
+
+test("initial thread sync establishes a baseline without replaying historical failures", () => {
+  const now = Date.now();
+  const store = new DeskStore();
+  store.replaceThreads([{
+    id: "thread-historical-failure",
+    name: "旧任务",
+    updatedAt: now - 86_400_000,
+    status: { type: "idle" },
+    goal: { status: "blocked", updatedAt: now - 86_400_000 },
+    turns: [],
+  }]);
   assert.equal(store.snapshot(now).assistant.event, null);
 });
 

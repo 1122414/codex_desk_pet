@@ -475,7 +475,10 @@ export class DeskStore extends EventEmitter {
       next.set(approval.threadId, { ...thread, pendingApproval: true });
     }
     this.#threads = next;
-    for (const thread of this.#threads.values()) this.#trackCodexWorkState(thread);
+    const now = Date.now();
+    for (const thread of this.#threads.values()) {
+      this.#trackCodexWorkState(thread, now, { emitInitial: false });
+    }
     this.#changed("threads");
   }
 
@@ -860,7 +863,7 @@ export class DeskStore extends EventEmitter {
     return true;
   }
 
-  #trackCodexWorkState(thread, now = Date.now()) {
+  #trackCodexWorkState(thread, now = Date.now(), { emitInitial = true } = {}) {
     if (!thread?.id) return false;
     const state = mapThreadToWorkState(thread, { now });
     const event = createCodexWorkEvent(thread, { now });
@@ -871,6 +874,7 @@ export class DeskStore extends EventEmitter {
       this.#clearCodexWorkEvents(thread.id);
       return false;
     }
+    if (!previous && !emitInitial) return false;
     if (previous?.key === key) return false;
     return this.#queueAssistantEvent(event);
   }
