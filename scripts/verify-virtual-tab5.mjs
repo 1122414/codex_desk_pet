@@ -258,8 +258,13 @@ export async function verifyVirtualTab5() {
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(focusService.snapshot().status, "focusing");
 
-    deviceWifi.sendCommand("focus.pause", {}, "virtual-focus-pause-0001");
+    const focusPauseId = "virtual-focus-pause-0001";
+    deviceWifi.sendCommand("focus.pause", {}, focusPauseId);
     await waitFor(() => focusService.snapshot().status === "paused", "虚拟 Tab5 未能暂停专注");
+    await waitFor(
+      () => commandResults.some((event) => event.commandId === focusPauseId && event.ok),
+      "虚拟 Tab5 专注暂停结果未完成",
+    );
     const pausedRemainingMs = focusService.snapshot().remainingMs;
     focusService.close();
     await focusService.start();
@@ -288,13 +293,18 @@ export async function verifyVirtualTab5() {
     now = reminderDueAt + 1_000;
     await reminderScheduler.start();
     assert.equal(reminderScheduler.list()[0].status, "fired");
+    const reminderSnoozeId = "virtual-reminder-snooze-0001";
     deviceWifi.sendCommand("reminder.snooze", {
       reminderId,
       option: "10m",
-    }, "virtual-reminder-snooze-0001");
+    }, reminderSnoozeId);
     await waitFor(
       () => reminderScheduler.list()[0]?.status === "pending" && reminderScheduler.list()[0]?.snoozeCount === 1,
       "虚拟 Tab5 未能稍后提醒",
+    );
+    await waitFor(
+      () => commandResults.some((event) => event.commandId === reminderSnoozeId && event.ok),
+      "虚拟 Tab5 提醒推迟结果未完成",
     );
     reminderScheduler.close();
     await reminderScheduler.start();
