@@ -52,6 +52,18 @@ git diff --check
 - `release:firmware`：用真实 ESP32-P4 工具链构建 v0.5.0，生成组件和工厂镜像，并逐文件复验 SHA-256。
 - `test:live-tab5`：只读检查唯一真机的板型、0.5.0 固件、协议、能力、存储/语音健康、双链路、桌面助理状态、Pet、语音和视觉证据；没有设备时应明确失败。
 
+## 2026-08-10 软件发布候选结果
+
+- `npm run check`：272/272 个 Node 测试和固件核心检查通过。
+- Playwright：日常页完成专注、提醒、场景、设置与设备折叠区流程；`/debug` 完成动画、模拟链路和原始诊断；桌面与 760 px 均无横向溢出，控制台无 warning/error。
+- `npm run test:virtual-tab5`：五条 v0.5 核心路径、9 个设备命令结果、跨链路去重、重启、时间跳变、损坏存储、最大规格 Pet、审批、USB→Wi-Fi 和 17 条主动关怀事件全部通过。
+- `npm run test:stability`：501 次认证连接、500 次 USB/Wi-Fi 切换、250 次中断资源恢复和固件核心压力检查通过。
+- `npm run doctor`：`ok=true`；Codex CLI `0.147.0-alpha.6.5`、协议 v5、Hooks、本地语音、PlatformIO `6.1.19`、当前/旧版发布包和 NVS 避让全部通过。
+- `npm run smoke:codex`：真实 App Server 以 Desk Buddy `0.5.0` 初始化并只读 3 条最近线程成功。
+- v0.5.0 工厂镜像：16,711,680 bytes，SHA-256 `82e83236c49c14c7a479ff2fe7d083448d36b816b1a9b2edfa939165b82aea4b`。
+- v0.3.0 恢复基线：16,711,680 bytes，SHA-256 `2b278bd62f38543dd7b10ad4dd82e84fea27fd68c944571e41221c32a64eae57`。
+- `npm run test:live-tab5`：未通过，明确报告“真机固件必须为 0.5.0”；因此 v0.5 真机与 24 小时证据仍未完成。
+
 ## v0.5 真机剩余清单
 
 当前没有连接 Tab5，因此以下项目全部保持“待 v0.5 真机”，不能标记为通过：
