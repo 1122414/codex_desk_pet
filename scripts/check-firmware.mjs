@@ -187,11 +187,11 @@ try {
     !tab5Ui.includes("pushCanvasRegion(kThemeSceneArea)") ||
     !tab5Ui.includes('"/themes/tidal-smile.jpg"') ||
     !tab5Ui.includes('canvas_.drawString("天气"') ||
-    !tab5Ui.includes('canvas_.drawString("AI 雷达"') ||
+    !tab5Ui.includes('canvas_.drawString("今日一句"') ||
     tab5Ui.includes('drawActionButton(kHomeFocusButton') ||
     tab5Ui.includes('drawActionButton(kHomeRecordButton')
   ) {
-    throw new Error("Tab5 首页必须使用定时主题、天气与 AI 雷达大卡片");
+    throw new Error("Tab5 首页必须使用定时主题、天气与今日一句大卡片");
   }
   const firmwareApp = await readFile(
     path.join(root, "firmware", "src", "firmware_app.cpp"),

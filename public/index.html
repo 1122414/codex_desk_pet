@@ -138,16 +138,16 @@
       </section>
 
       <details class="daily-devices daily-settings">
-        <summary>主页天气与 AI 雷达设置</summary>
+        <summary>主页天气与今日一句设置</summary>
         <div class="device-settings">
           <div class="card-heading">
             <div>
               <span class="section-label">HOME INFORMATION</span>
-              <h2>天气与 AI 雷达</h2>
+              <h2>天气与今日一句</h2>
             </div>
             <button id="home-info-save" class="primary-button" type="button">保存并刷新</button>
           </div>
-          <p class="field-help">数据由 Mac 端读取后同步到 Tab5；未启用时，板子只显示配置提示。</p>
+          <p class="field-help">天气由 Mac 端同步；今日一句使用本地句库，不上传内容，也不产生额外网络请求。</p>
           <section class="home-info-section" aria-labelledby="weather-settings-heading">
             <div class="settings-section-heading">
               <h3 id="weather-settings-heading">天气</h3>
@@ -163,15 +163,13 @@
             </div>
             <p id="weather-settings-status" class="field-help">尚未配置</p>
           </section>
-          <section class="home-info-section" aria-labelledby="news-settings-heading">
+          <section class="home-info-section" aria-labelledby="quote-settings-heading">
             <div class="settings-section-heading">
-              <h3 id="news-settings-heading">AI 雷达</h3>
-              <label class="settings-checkbox"><input id="news-enabled" type="checkbox"> 在主页显示</label>
+              <h3 id="quote-settings-heading">今日一句</h3>
+              <label class="settings-checkbox"><input id="quote-enabled" type="checkbox"> 在主页显示</label>
             </div>
-            <label class="field-label" for="news-feeds">前沿 AI RSS / Atom 来源（每行：ID | 分类与名称 | HTTPS URL）</label>
-            <textarea id="news-feeds" class="settings-textarea" rows="8" placeholder="model-openai | 模型 · OpenAI | https://openai.com/news/rss.xml"></textarea>
-            <p class="field-help">推荐源覆盖模型发布、Agent 架构与 Coding Agent；Codex 额度重置由 Mac 本机直接检测，不依赖第三方转发。</p>
-            <p id="news-settings-status" class="field-help">尚未配置</p>
+            <p class="field-help">公版古典名句与项目原创短句会随四段主题轮换：静谧、清雅、向前、沉思；同一时段保持不变。</p>
+            <p id="quote-settings-status" class="field-help">尚未配置</p>
           </section>
         </div>
       </details>

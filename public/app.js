@@ -12,7 +12,7 @@ const elements = Object.fromEntries([
   "care-auto-listen-seconds", "care-persona", "care-action-list", "care-app-presets",
   "care-media-presets", "care-observe-now", "care-stop", "toast", "home-info-save",
   "weather-enabled", "weather-auto-location", "weather-location", "weather-latitude", "weather-longitude",
-  "weather-settings-status", "news-enabled", "news-feeds", "news-settings-status",
+  "weather-settings-status", "quote-enabled", "quote-settings-status",
 ].map((id) => [id, document.getElementById(id)]));
 
 const FOCUS_LABELS = {
@@ -240,14 +240,13 @@ function renderCareSettings() {
 function renderHomeInformationSettings() {
   if (!assistantSettings) return;
   const weather = assistantSettings.weather || {};
-  const news = assistantSettings.news || {};
+  const quote = assistantSettings.quote || {};
   elements["weather-enabled"].checked = Boolean(weather.enabled);
   elements["weather-auto-location"].checked = Boolean(weather.automaticLocation);
   elements["weather-location"].value = weather.locationLabel || "";
   elements["weather-latitude"].value = weather.latitude ?? "";
   elements["weather-longitude"].value = weather.longitude ?? "";
-  elements["news-enabled"].checked = Boolean(news.enabled);
-  elements["news-feeds"].value = formatPresetLines(news.feeds || [], "url");
+  elements["quote-enabled"].checked = Boolean(quote.enabled);
   syncWeatherLocationInputs();
   renderHomeInformationStatus(snapshot?.assistant);
 }
@@ -261,7 +260,7 @@ function syncWeatherLocationInputs() {
 
 function renderHomeInformationStatus(assistant) {
   const weather = assistant?.weather;
-  const news = assistant?.news;
+  const quote = assistant?.quote;
   elements["weather-settings-status"].textContent = {
     disabled: "未启用",
     loading: "正在同步天气…",
@@ -269,13 +268,13 @@ function renderHomeInformationStatus(assistant) {
     stale: `暂时使用缓存 · ${weather?.error || "同步失败"}`,
     failed: weather?.error || "天气同步失败",
   }[weather?.status] || "尚未配置";
-  elements["news-settings-status"].textContent = {
+  elements["quote-settings-status"].textContent = {
     disabled: "未启用",
-    loading: "正在同步 AI 雷达…",
-    ready: `已同步 ${news?.items?.length || 0} 条 AI 动态`,
-    stale: `暂时使用缓存 · ${news?.error || "同步失败"}`,
-    failed: news?.error || "AI 雷达同步失败",
-  }[news?.status] || "尚未配置";
+    loading: "正在准备今日句笺…",
+    ready: `${quote?.tone || "今日"} · ${quote?.attribution || "本地句库"}`,
+    stale: "暂时使用上一条句子",
+    failed: quote?.error || "今日句笺暂不可用",
+  }[quote?.status] || "尚未配置";
 }
 
 async function focusAction(action, body = {}) {
@@ -482,17 +481,13 @@ async function saveHomeInformationSettings() {
     longitude: longitudeText ? Number(longitudeText) : null,
   };
   try {
-    const news = {
-      enabled: elements["news-enabled"].checked,
-      feeds: parsePresetLines(elements["news-feeds"].value, "url", "AI 雷达来源"),
-    };
-    if (news.feeds.length > 8) throw new Error("AI 雷达来源最多允许 8 项");
+    const quote = { enabled: elements["quote-enabled"].checked };
     elements["home-info-save"].disabled = true;
     elements["home-info-save"].textContent = "正在刷新…";
-    const result = await mutate("/api/assistant/settings", { assistant: { weather, news } });
+    const result = await mutate("/api/assistant/settings", { assistant: { weather, quote } });
     assistantSettings = result.assistant;
     renderHomeInformationSettings();
-    showToast("主页天气与 AI 雷达已保存");
+    showToast("主页天气与今日一句已保存");
   } catch (error) {
     showToast(error.message);
   } finally {

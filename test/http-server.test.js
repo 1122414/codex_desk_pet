@@ -180,7 +180,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   const homeInformationService = {
     refresh: async () => ({
       weather: { enabled: false, status: "disabled" },
-      news: { enabled: false, status: "disabled", items: [] },
+      quote: { enabled: true, status: "ready", text: "行到水穷处，坐看云起时。" },
     }),
     refreshSettings: async () => { homeInformationRefreshes += 1; },
   };
@@ -223,7 +223,8 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   assert.match(pageText, /id="care-persona"/);
   assert.match(pageText, /id="care-app-presets"/);
   assert.match(pageText, /id="weather-location"/);
-  assert.match(pageText, /id="news-feeds"/);
+  assert.match(pageText, /id="quote-enabled"/);
+  assert.doesNotMatch(pageText, /id="news-feeds"/);
   assert.match(pageText, /id="start-pairing"/);
   assert.match(pageText, /href="\/debug"/);
   assert.doesNotMatch(pageText, /ANIMATION LAB/);

@@ -231,17 +231,12 @@ struct WeatherSummary {
   }
 };
 
-struct NewsItemSummary {
-  std::string id;
-  std::string title;
-  std::string source;
-  std::uint64_t published_at = 0;
-};
-
-struct NewsSummary {
+struct QuoteSummary {
   bool enabled = false;
   std::string status = "disabled";
-  std::vector<NewsItemSummary> items;
+  std::string text;
+  std::string attribution;
+  std::string tone;
   std::uint64_t updated_at = 0;
   std::string error;
 };
@@ -267,7 +262,7 @@ struct AssistantState {
   ReminderSummary next_reminder;
   CalendarSummary calendar;
   WeatherSummary weather;
-  NewsSummary news;
+  QuoteSummary quote;
   AssistantEvent event;
 };
 

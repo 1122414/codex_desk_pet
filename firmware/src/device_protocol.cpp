@@ -1235,31 +1235,21 @@ void DeviceProtocolClient::handleSnapshot(const JsonObjectConst payload) {
         }
       }
     }
-    if (assistant["news"].is<JsonObjectConst>()) {
-      const auto news = assistant["news"].as<JsonObjectConst>();
-      snapshot.assistant.news.enabled = news["enabled"] | false;
-      snapshot.assistant.news.status =
-          boundedString(news["status"] | "disabled", 16);
-      snapshot.assistant.news.updated_at =
-          news["updatedAt"].as<std::uint64_t>();
-      snapshot.assistant.news.error =
-          boundedString(news["error"] | "", 240);
-      if (news["items"].is<JsonArrayConst>()) {
-        const auto items = news["items"].as<JsonArrayConst>();
-        const auto count = std::min<std::size_t>(items.size(), 6);
-        snapshot.assistant.news.items.reserve(count);
-        for (std::size_t index = 0; index < count; ++index) {
-          const auto value = items[index].as<JsonObjectConst>();
-          NewsItemSummary item;
-          item.id = boundedString(value["id"] | "", 64);
-          item.title = boundedString(value["title"] | "", 120);
-          item.source = boundedString(value["source"] | "", 48);
-          item.published_at = value["publishedAt"].as<std::uint64_t>();
-          if (!item.id.empty() && !item.title.empty()) {
-            snapshot.assistant.news.items.push_back(std::move(item));
-          }
-        }
-      }
+    if (assistant["quote"].is<JsonObjectConst>()) {
+      const auto quote = assistant["quote"].as<JsonObjectConst>();
+      snapshot.assistant.quote.enabled = quote["enabled"] | false;
+      snapshot.assistant.quote.status =
+          boundedString(quote["status"] | "disabled", 16);
+      snapshot.assistant.quote.text =
+          boundedString(quote["text"] | "", 120);
+      snapshot.assistant.quote.attribution =
+          boundedString(quote["attribution"] | "", 80);
+      snapshot.assistant.quote.tone =
+          boundedString(quote["tone"] | "", 16);
+      snapshot.assistant.quote.updated_at =
+          quote["updatedAt"].as<std::uint64_t>();
+      snapshot.assistant.quote.error =
+          boundedString(quote["error"] | "", 240);
     }
     if (assistant["event"].is<JsonObjectConst>()) {
       const auto event = assistant["event"].as<JsonObjectConst>();

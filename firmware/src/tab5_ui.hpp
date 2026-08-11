@@ -103,7 +103,7 @@ class Tab5Ui {
   void pushThemeMotionRegions(const Snapshot& snapshot);
   void drawStandbyScene(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawWeatherCard(const WeatherSummary& weather);
-  void drawNewsCard(const NewsSummary& news);
+  void drawQuoteCard(const QuoteSummary& quote);
   void drawPetPanel(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawFocusPage(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawFocusCountdown(const Snapshot& snapshot, std::uint64_t now_ms);
@@ -166,7 +166,7 @@ class Tab5Ui {
   static constexpr Rect kHomeScenesButton{1032, 112, 208, 104};
   static constexpr Rect kHomeMoreButton{1032, 220, 208, 104};
   static constexpr Rect kHomeWeatherCard{432, 352, 320, 326};
-  static constexpr Rect kHomeNewsCard{768, 352, 488, 326};
+  static constexpr Rect kHomeQuoteCard{768, 352, 488, 326};
   static constexpr Rect kBackButton{32, 94, 108, 54};
   static constexpr Rect kFocusCountdownArea{190, 178, 900, 130};
   static constexpr Rect kFocusPrimaryButton{190, 520, 360, 112};

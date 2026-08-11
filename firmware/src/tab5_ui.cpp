@@ -300,16 +300,13 @@ std::uint64_t renderFingerprint(
     hashValue(hash, hour.temperature_c);
     hashValue(hash, hour.weather_code);
   }
-  hashValue(hash, snapshot.assistant.news.enabled);
-  hashString(hash, snapshot.assistant.news.status);
-  hashValue(hash, snapshot.assistant.news.updated_at);
-  hashString(hash, snapshot.assistant.news.error);
-  for (const auto& item : snapshot.assistant.news.items) {
-    hashString(hash, item.id);
-    hashString(hash, item.title);
-    hashString(hash, item.source);
-    hashValue(hash, item.published_at);
-  }
+  hashValue(hash, snapshot.assistant.quote.enabled);
+  hashString(hash, snapshot.assistant.quote.status);
+  hashString(hash, snapshot.assistant.quote.text);
+  hashString(hash, snapshot.assistant.quote.attribution);
+  hashString(hash, snapshot.assistant.quote.tone);
+  hashValue(hash, snapshot.assistant.quote.updated_at);
+  hashString(hash, snapshot.assistant.quote.error);
   hashValue(hash, snapshot.assistant.event.present);
   hashString(hash, snapshot.assistant.event.id);
   hashString(hash, snapshot.assistant.event.type);
@@ -1056,7 +1053,7 @@ void Tab5Ui::drawHome(
   canvas_.setTextDatum(top_left);
 
   drawWeatherCard(snapshot.assistant.weather);
-  drawNewsCard(snapshot.assistant.news);
+  drawQuoteCard(snapshot.assistant.quote);
   canvas_.setTextColor(kMuted, panel);
   canvas_.setTextSize(1);
 }
@@ -1422,102 +1419,63 @@ void Tab5Ui::drawWeatherCard(const WeatherSummary& weather) {
   canvas_.setTextDatum(top_left);
 }
 
-void Tab5Ui::drawNewsCard(const NewsSummary& news) {
+void Tab5Ui::drawQuoteCard(const QuoteSummary& quote) {
   const auto panel = themePanel(active_theme_);
   const auto panel_light = themePanelLight(active_theme_);
   const auto border = themeBorder(active_theme_);
-  drawThemeCardFrame(kHomeNewsCard);
+  const auto accent = themeAccent(active_theme_);
+  drawThemeCardFrame(kHomeQuoteCard);
   canvas_.setFont(&fonts::efontCN_24);
   canvas_.setTextDatum(top_left);
   canvas_.setTextColor(kText, panel);
   canvas_.setTextSize(1);
-  canvas_.drawString("AI 雷达", 800, 372);
+  canvas_.drawString("今日一句", 800, 372);
   canvas_.drawFastHLine(800, 410, 126, border);
+  const String tone = String(quote.tone.empty() ? "随时" : quote.tone.c_str());
+  const auto tone_width = std::max<std::int16_t>(72, canvas_.textWidth(tone) + 28);
+  canvas_.fillRoundRect(1224 - tone_width, 374, tone_width, 32, 16, panel_light);
   canvas_.setFont(&fonts::efontCN_16);
-  canvas_.setTextSize(1);
-  if (!news.enabled || news.status == "loading" || news.status == "failed" ||
-      news.items.empty()) {
-    canvas_.fillRoundRect(800, 432, 66, 66, 12, panel_light);
-    canvas_.setTextColor(border, panel_light);
-    if (news.enabled) {
-      canvas_.setTextDatum(middle_center);
-      canvas_.setTextSize(1);
-      canvas_.drawString("…", 833, 465);
-    } else {
-      canvas_.drawCircle(815, 481, 3, border);
-      canvas_.drawArc(815, 481, 16, 16, 270, 360, border);
-      canvas_.drawArc(815, 481, 28, 28, 270, 360, border);
-    }
-    canvas_.setTextDatum(top_left);
+  canvas_.setTextDatum(middle_center);
+  canvas_.setTextColor(accent, panel_light);
+  canvas_.drawString(tone, 1224 - tone_width / 2, 390);
+
+  const bool available = quote.enabled && quote.status == "ready" && !quote.text.empty();
+  canvas_.setTextDatum(top_left);
+  if (!available) {
+    drawFeatherIcon(842, 480);
     canvas_.setFont(&fonts::efontCN_24);
-    canvas_.setTextSize(1);
     canvas_.setTextColor(kText, panel);
     canvas_.drawString(
-        !news.enabled
-            ? "AI 前沿动态将在这里显示"
-            : news.status == "loading" ? "正在同步 AI 雷达" : "AI 雷达暂不可用",
-        884, 434);
+        quote.enabled ? "正在准备今天的句子" : "句子将在这里安静出现",
+        908, 446);
     canvas_.setFont(&fonts::efontCN_16);
     canvas_.setTextColor(kMuted, panel);
     drawWrapped(
-        String(news.error.empty()
-            ? "模型发布、额度重置与 Agent 架构"
-            : news.error.c_str()),
-        884, 472, 308, 2, 28);
-    canvas_.drawLine(1208, 452, 1218, 461, border);
-    canvas_.drawLine(1218, 461, 1208, 470, border);
-    canvas_.drawFastHLine(800, 538, 432, panel_light);
-
-    canvas_.fillRoundRect(800, 554, 66, 66, 12, panel_light);
-    canvas_.setTextColor(border, panel_light);
-    canvas_.drawRect(814, 574, 17, 26, border);
-    canvas_.drawRect(833, 574, 17, 26, border);
-    canvas_.drawLine(832, 576, 832, 602, border);
-    canvas_.setTextDatum(top_left);
-    canvas_.setFont(&fonts::efontCN_24);
-    canvas_.setTextColor(kText, panel);
-    canvas_.drawString("在 Mac 端管理 AI 来源", 884, 556);
-    canvas_.setFont(&fonts::efontCN_16);
-    canvas_.setTextColor(kMuted, panel);
-    canvas_.drawString("仅保留官方与项目一手动态", 884, 592);
-    canvas_.drawLine(1208, 576, 1218, 585, border);
-    canvas_.drawLine(1218, 585, 1208, 594, border);
+        quote.error.empty()
+            ? "开启后，会随一天的四段主题缓慢轮换"
+            : String(quote.error.c_str()),
+        908, 490, 286, 2, 29);
     canvas_.setTextDatum(top_left);
     return;
   }
-  const auto count = std::min<std::size_t>(news.items.size(), 2);
-  for (std::size_t index = 0; index < count; ++index) {
-    const auto top = static_cast<std::int16_t>(436 + index * 120);
-    canvas_.fillRoundRect(800, top, 54, 54, 12, panel_light);
-    canvas_.setTextDatum(middle_center);
-    const String source = String(
-        news.items[index].source.empty() ? "AI 动态" : news.items[index].source.c_str());
-    String badge = String(index + 1);
-    auto badge_color = border;
-    if (source.startsWith("额度")) {
-      badge = "!";
-      badge_color = kOrange;
-    } else if (source.startsWith("模型")) {
-      badge = "M";
-    } else if (source.startsWith("Agent")) {
-      badge = "A";
-    } else if (source.startsWith("Coding")) {
-      badge = "C";
-    }
-    canvas_.setTextColor(badge_color, panel_light);
-    canvas_.drawString(badge, 827, top + 27);
-    canvas_.setTextDatum(top_left);
-    canvas_.setTextColor(kText, panel);
-    drawWrapped(String(news.items[index].title.c_str()), 874, top - 2, 342, 2, 29);
-    canvas_.setTextColor(kMuted, panel);
-    canvas_.drawString(
-        source, 874, top + 66);
-    if (index == 0) canvas_.drawFastHLine(800, 540, 432, panel_light);
-  }
-  if (news.status == "stale") {
-    canvas_.setTextColor(kOrange, panel);
-    canvas_.drawString("缓存", 1182, 390);
-  }
+
+  canvas_.setFont(&fonts::efontCN_24);
+  canvas_.setTextSize(2);
+  canvas_.setTextColor(border, panel);
+  canvas_.drawString("“", 806, 432);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kText, panel);
+  drawWrapped(String(quote.text.c_str()), 864, 448, 338, 3, 43);
+
+  canvas_.drawFastHLine(864, 590, 338, panel_light);
+  canvas_.fillCircle(864, 616, 3, accent);
+  canvas_.drawFastHLine(873, 616, 32, border);
+  canvas_.setFont(&fonts::efontCN_16);
+  canvas_.setTextDatum(top_right);
+  canvas_.setTextColor(kMuted, panel);
+  drawTruncated(
+      "—— " + String(quote.attribution.c_str()),
+      1202, 604, 280);
   canvas_.setTextDatum(top_left);
 }
 
