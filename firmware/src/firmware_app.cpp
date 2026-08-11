@@ -247,15 +247,18 @@ void FirmwareApp::loop() {
   requestSelectedPet(now_ms);
   handleUiAction(ui_.poll(model_.snapshot(), now_ms, paired()));
 
-  const auto& selected_pet_id = model_.snapshot().selected_pet_id;
+  const auto& snapshot = model_.snapshot();
+  const auto& selected_pet_id = snapshot.selected_pet_id;
   const auto transfer_progress =
       selected_pet_id == "chibi-skadi" ? 0 : pet_store_.transferProgress();
-  auto display_snapshot = model_.snapshot();
   if (care_animation_override_) {
+    auto display_snapshot = snapshot;
     display_snapshot.animation = care_animation_;
+    ui_.render(
+        display_snapshot, now_ms, paired(), connection_detail_, transfer_progress);
+  } else {
+    ui_.render(snapshot, now_ms, paired(), connection_detail_, transfer_progress);
   }
-  ui_.render(
-      display_snapshot, now_ms, paired(), connection_detail_, transfer_progress);
   if (wifi_reboot_at_ != 0 && now_ms >= wifi_reboot_at_) {
     ESP.restart();
   }

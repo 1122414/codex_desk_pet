@@ -442,8 +442,12 @@ void Tab5Ui::render(
         const auto theme_motion_frame = static_cast<std::uint8_t>((now_ms / 700) % 8);
         if (page_ == UiPage::Home && !phone_call_active_ &&
             theme_motion_frame != rendered_theme_motion_frame_) {
-          drawThemeScene(snapshot, now_ms);
-          pushCanvasRegion(kThemeSceneArea);
+          const auto scene_rebuilt = drawThemeScene(snapshot, now_ms);
+          if (scene_rebuilt) {
+            pushCanvasRegion(kThemeSceneArea);
+          } else {
+            pushThemeMotionRegions(snapshot);
+          }
         } else if (phone_call_active_) {
           const auto frame_index = frameIndex(snapshot, now_ms);
           if (frame_index == rendered_pet_frame_index_) return;
@@ -1079,12 +1083,13 @@ void Tab5Ui::drawFeatherIcon(const std::int16_t x, const std::int16_t y) {
   canvas_.drawFastVLine(x + 38, y - 32, 8, border);
 }
 
-void Tab5Ui::drawThemeScene(
+bool Tab5Ui::drawThemeScene(
     const Snapshot& snapshot,
     const std::uint64_t now_ms) {
-  if (theme_scene_pixels_ == nullptr) return;
+  if (theme_scene_pixels_ == nullptr) return false;
   const auto celebrating = active_theme_ == DeskTheme::TidalSanctuary &&
       snapshot.state == PresentationState::Completed;
+  bool rebuilt = false;
   if (!theme_scene_cached_ || cached_theme_ != active_theme_ ||
       cached_theme_celebrating_ != celebrating) {
     const auto* path = themeAssetPath(active_theme_, celebrating);
@@ -1116,6 +1121,7 @@ void Tab5Ui::drawThemeScene(
     cached_theme_ = active_theme_;
     cached_theme_celebrating_ = celebrating;
     theme_scene_cached_ = true;
+    rebuilt = true;
   } else {
     canvas_.pushImage(
         kThemeSceneArea.x,
@@ -1126,6 +1132,7 @@ void Tab5Ui::drawThemeScene(
   }
   drawThemeMotion(snapshot, now_ms);
   rendered_theme_motion_frame_ = static_cast<std::uint8_t>((now_ms / 700) % 8);
+  return rebuilt;
 }
 
 void Tab5Ui::drawThemeMotion(
@@ -1182,6 +1189,62 @@ void Tab5Ui::drawThemeMotion(
     canvas_.drawLine(374, 672 - y / 2, 386, 654 - y / 2, accent);
   } else if (snapshot.state == PresentationState::Blocked) {
     canvas_.drawCircle(378, 622, 7 + frame % 4, kRed);
+  }
+}
+
+void Tab5Ui::pushThemeMotionRegions(const Snapshot& snapshot) {
+  if (active_theme_ == DeskTheme::TidalSanctuary) {
+    constexpr Rect regions[]{
+        {34, 152, 18, 24},
+        {88, 586, 18, 24},
+        {356, 124, 18, 24},
+        {382, 516, 18, 24},
+        {88, 484, 244, 236},
+    };
+    for (const auto& region : regions) pushCanvasRegion(region);
+  } else if (active_theme_ == DeskTheme::CrimsonTheater) {
+    constexpr Rect regions[]{
+        {22, 154, 20, 34},
+        {74, 572, 20, 34},
+        {352, 122, 20, 34},
+        {388, 500, 20, 34},
+        {320, 624, 20, 34},
+        {166, 198, 17, 17},
+    };
+    for (const auto& region : regions) pushCanvasRegion(region);
+  } else if (active_theme_ == DeskTheme::AbyssalHunt) {
+    constexpr Rect regions[]{
+        {15, 96, 18, 592},
+        {61, 96, 18, 592},
+        {341, 96, 18, 592},
+        {381, 96, 18, 592},
+        {319, 96, 18, 592},
+        {84, 160, 36, 36},
+    };
+    for (const auto& region : regions) pushCanvasRegion(region);
+  } else {
+    constexpr Rect regions[]{
+        {48, 132, 13, 13},
+        {106, 242, 13, 13},
+        {300, 166, 13, 13},
+        {366, 406, 13, 13},
+    };
+    for (const auto& region : regions) pushCanvasRegion(region);
+  }
+
+  if (snapshot.state == PresentationState::Completed) {
+    constexpr Rect regions[]{
+        {40, 118, 16, 16},
+        {116, 550, 16, 16},
+        {322, 176, 16, 16},
+        {374, 598, 16, 16},
+    };
+    for (const auto& region : regions) pushCanvasRegion(region);
+  } else if (snapshot.state == PresentationState::Running) {
+    pushCanvasRegion({24, 90, 28, 510});
+    pushCanvasRegion({370, 350, 22, 272});
+  } else if (snapshot.state == PresentationState::Blocked) {
+    pushCanvasRegion({366, 610, 24, 24});
   }
 }
 
