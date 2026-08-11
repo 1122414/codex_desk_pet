@@ -141,7 +141,7 @@ test("home information service resolves automatic Mac location without persistin
       setRuntimeCapabilities() {},
     },
     locationProvider: {
-      current: async () => ({ locationLabel: "上海市", latitude: 31.23, longitude: 121.47 }),
+      current: async () => ({ locationLabel: "上海市·浦东新区", latitude: 31.23, longitude: 121.47 }),
     },
     weatherClient: {
       current: async (settings) => {
@@ -152,7 +152,7 @@ test("home information service resolves automatic Mac location without persistin
   });
   const result = await service.refreshSettings();
   assert.equal(result.weather.status, "ready");
-  assert.equal(result.weather.locationLabel, "上海市");
+  assert.equal(result.weather.locationLabel, "上海市·浦东新区");
   assert.equal(weatherSettings.latitude, 31.23);
   assert.equal(assistant.weather.latitude, null);
 });

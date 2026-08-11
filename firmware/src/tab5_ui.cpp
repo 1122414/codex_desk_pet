@@ -1279,7 +1279,7 @@ void Tab5Ui::drawWeatherCard(const WeatherSummary& weather) {
   canvas_.setTextColor(kText, panel);
   canvas_.setTextSize(1);
   canvas_.drawString("天气", 464, 372);
-  canvas_.drawFastHLine(464, 410, 110, border);
+  canvas_.drawFastHLine(464, 410, 272, border);
   canvas_.setFont(&fonts::efontCN_16);
   canvas_.setTextSize(1);
   if (!weather.enabled) {
@@ -1323,43 +1323,64 @@ void Tab5Ui::drawWeatherCard(const WeatherSummary& weather) {
   } else {
     const auto location = String(
         weather.location_label.empty() ? "当前位置" : weather.location_label.c_str());
-    canvas_.fillRoundRect(574, 369, 162, 34, 17, panel_light);
+    canvas_.fillRoundRect(464, 418, 272, 34, 10, panel_light);
     canvas_.setTextColor(border, panel_light);
-    canvas_.drawCircle(589, 383, 5, border);
-    canvas_.fillCircle(589, 383, 2, border);
-    canvas_.drawLine(586, 388, 589, 393, border);
-    canvas_.drawLine(592, 388, 589, 393, border);
+    canvas_.drawCircle(480, 431, 5, border);
+    canvas_.fillCircle(480, 431, 2, border);
+    canvas_.drawLine(477, 436, 480, 441, border);
+    canvas_.drawLine(483, 436, 480, 441, border);
     canvas_.setTextColor(kText, panel_light);
-    drawTruncated(location, 602, 377, 124);
+    drawTruncated(location, 494, 426, 230);
     canvas_.setTextColor(accent, panel);
     canvas_.setFont(&fonts::efontCN_24);
     canvas_.setTextSize(2);
-    canvas_.drawString(String(weather.temperature_c) + "°", 464, 420);
+    canvas_.drawString(String(weather.temperature_c) + "°", 464, 462);
     canvas_.setFont(&fonts::efontCN_16);
     canvas_.setTextSize(1);
-    canvas_.setTextColor(kText, panel);
-    canvas_.drawString(String(weather.condition.c_str()), 580, 444);
+    canvas_.fillRoundRect(584, 466, 152, 34, 17, panel_light);
+    canvas_.setTextColor(accent, panel_light);
+    if (weather.weather_code <= 3) {
+      canvas_.drawCircle(601, 483, 5, accent);
+      canvas_.drawFastHLine(592, 483, 4, accent);
+      canvas_.drawFastHLine(606, 483, 4, accent);
+      canvas_.drawFastVLine(601, 474, 4, accent);
+      canvas_.drawFastVLine(601, 488, 4, accent);
+    } else {
+      canvas_.drawCircle(598, 483, 5, accent);
+      canvas_.drawCircle(604, 480, 7, accent);
+      canvas_.drawFastHLine(594, 488, 18, accent);
+    }
+    canvas_.setTextColor(kText, panel_light);
+    drawTruncated(String(weather.condition.c_str()), 618, 474, 106);
     canvas_.setTextColor(kMuted, panel);
     canvas_.drawString(
         String(weather.minimum_c) + "° / " + String(weather.maximum_c) + "°",
-        580, 478);
-    canvas_.drawString(
+        584, 510);
+    canvas_.fillRoundRect(464, 536, 128, 34, 10, panel_light);
+    canvas_.fillRoundRect(604, 536, 132, 34, 10, panel_light);
+    canvas_.setTextColor(kText, panel_light);
+    drawTruncated(
         "降水 " + String(weather.precipitation_available
             ? String(weather.precipitation_probability) + "%"
             : String("--")),
-        464, 526);
-    canvas_.drawString(
-        "空气 " + String(weather.air_quality.empty() ? "--" : weather.air_quality.c_str()),
-        610, 526);
+        476, 544, 104);
+    const auto air_quality = String(
+        weather.air_quality.empty() ? "--" : weather.air_quality.c_str());
+    const auto air_color = air_quality == "优"
+        ? kGreen
+        : (air_quality == "良" ? accent : (air_quality == "--" ? kMuted : kOrange));
+    canvas_.fillCircle(618, 553, 4, air_color);
+    canvas_.setTextColor(kText, panel_light);
+    drawTruncated("空气 " + air_quality, 628, 544, 96);
     const auto count = std::min<std::size_t>(weather.hourly.size(), 4);
     for (std::size_t index = 0; index < count; ++index) {
       const auto x = static_cast<std::int16_t>(464 + index * 66);
-      canvas_.fillRoundRect(x, 576, 60, 74, 10, panel_light);
+      canvas_.fillRoundRect(x, 584, 60, 68, 10, panel_light);
       canvas_.setTextDatum(top_center);
       canvas_.setTextColor(kMuted, panel_light);
-      canvas_.drawString(String(weather.hourly[index].time.c_str()), x + 30, 586);
+      canvas_.drawString(String(weather.hourly[index].time.c_str()), x + 30, 592);
       canvas_.setTextColor(kText, panel_light);
-      canvas_.drawString(String(weather.hourly[index].temperature_c) + "°", x + 30, 620);
+      canvas_.drawString(String(weather.hourly[index].temperature_c) + "°", x + 30, 622);
     }
   }
   canvas_.setTextDatum(top_left);

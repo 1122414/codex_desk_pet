@@ -465,7 +465,7 @@ static void Emit(NSDictionary<NSString *, id> *payload) {
       completionHandler:^(NSArray<CLPlacemark *> *placemarks, NSError *error) {
         if (self.completed) return;
         CLPlacemark *placemark = placemarks.firstObject;
-        NSString *label = [self cityLabelForPlacemark:placemark];
+        NSString *label = [self locationLabelForPlacemark:placemark];
         [self finishWithCoordinate:coordinate locationLabel:label];
       }];
   dispatch_after(
@@ -496,19 +496,36 @@ static void Emit(NSDictionary<NSString *, id> *payload) {
   exit(exitCode);
 }
 
-- (NSString *)cityLabelForPlacemark:(CLPlacemark *)placemark {
+- (NSString *)normalizedPlacemarkValue:(NSString *)value {
+  if (value == nil) return @"";
+  return [value stringByTrimmingCharactersInSet:
+      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+- (NSString *)locationLabelForPlacemark:(CLPlacemark *)placemark {
   if (placemark == nil) return @"当前位置";
-  NSArray<NSString *> *candidates = @[
-    placemark.locality ?: @"",
-    placemark.subAdministrativeArea ?: @"",
-    placemark.administrativeArea ?: @"",
-    placemark.country ?: @"",
-  ];
-  NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-  for (NSString *candidate in candidates) {
-    NSString *label = [candidate stringByTrimmingCharactersInSet:whitespace];
-    if (label.length > 0) return label;
+  NSString *city = [self normalizedPlacemarkValue:placemark.locality];
+  NSString *district = [self normalizedPlacemarkValue:placemark.subLocality];
+  NSString *subAdministrative =
+      [self normalizedPlacemarkValue:placemark.subAdministrativeArea];
+  if (city.length == 0) {
+    city = subAdministrative;
+  } else if (district.length == 0 &&
+             subAdministrative.length > 0 &&
+             ![subAdministrative isEqualToString:city]) {
+    district = subAdministrative;
   }
+  if ([district isEqualToString:city]) district = @"";
+  if (city.length > 0 && district.length > 0) {
+    return [NSString stringWithFormat:@"%@·%@", city, district];
+  }
+  if (city.length > 0) return city;
+  if (district.length > 0) return district;
+  NSString *administrative =
+      [self normalizedPlacemarkValue:placemark.administrativeArea];
+  if (administrative.length > 0) return administrative;
+  NSString *country = [self normalizedPlacemarkValue:placemark.country];
+  if (country.length > 0) return country;
   return @"当前位置";
 }
 

@@ -11,11 +11,11 @@ test("macOS location provider returns bounded coordinates from the signed helper
     buildHelper: async () => "/tmp/CodexDeskBridge",
     readLocation: async (binary) => {
       assert.equal(binary, "/tmp/CodexDeskBridge");
-      return { stdout: '{"type":"location","locationLabel":"上海市","latitude":31.230416,"longitude":121.473701}\n' };
+      return { stdout: '{"type":"location","locationLabel":"上海市·浦东新区","latitude":31.230416,"longitude":121.473701}\n' };
     },
   });
   assert.deepEqual(await provider.current(), {
-    locationLabel: "上海市",
+    locationLabel: "上海市·浦东新区",
     latitude: 31.23042,
     longitude: 121.4737,
   });
