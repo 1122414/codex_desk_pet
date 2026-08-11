@@ -87,9 +87,12 @@ std::uint16_t themeAccent(const DeskTheme theme) {
   return kBlue;
 }
 
-const char* themeAssetPath(const DeskTheme theme) {
+const char* themeAssetPath(const DeskTheme theme, const bool celebrating) {
   switch (theme) {
-    case DeskTheme::TidalSanctuary: return "/themes/tidal-sanctuary.jpg";
+    case DeskTheme::TidalSanctuary:
+      return celebrating
+          ? "/themes/tidal-smile.jpg"
+          : "/themes/tidal-sanctuary.jpg";
     case DeskTheme::CrimsonTheater: return "/themes/crimson-theater.jpg";
     case DeskTheme::AbyssalHunt: return "/themes/abyssal-hunt.jpg";
     case DeskTheme::Standby: return nullptr;
@@ -196,6 +199,8 @@ std::uint64_t renderFingerprint(
     const std::uint64_t minute_bucket) {
   std::uint64_t hash = 1469598103934665603ULL;
   hashValue(hash, snapshot.bridge_connected);
+  hashValue(hash, snapshot.state);
+  hashValue(hash, snapshot.animation);
   hashString(hash, snapshot.selected_pet_id);
   hashValue(hash, snapshot.approval.present);
   hashValue(hash, snapshot.approval.safe_to_approve);
@@ -1008,8 +1013,11 @@ void Tab5Ui::drawThemeScene(
     const Snapshot& snapshot,
     const std::uint64_t now_ms) {
   if (theme_scene_pixels_ == nullptr) return;
-  if (!theme_scene_cached_ || cached_theme_ != active_theme_) {
-    const auto* path = themeAssetPath(active_theme_);
+  const auto celebrating = active_theme_ == DeskTheme::TidalSanctuary &&
+      snapshot.state == PresentationState::Completed;
+  if (!theme_scene_cached_ || cached_theme_ != active_theme_ ||
+      cached_theme_celebrating_ != celebrating) {
+    const auto* path = themeAssetPath(active_theme_, celebrating);
     bool drawn = false;
     if (path != nullptr && bundled_pet_ready_) {
       auto file = SPIFFS.open(path, FILE_READ);
@@ -1036,6 +1044,7 @@ void Tab5Ui::drawThemeScene(
         kThemeSceneArea.height,
         theme_scene_pixels_);
     cached_theme_ = active_theme_;
+    cached_theme_celebrating_ = celebrating;
     theme_scene_cached_ = true;
   } else {
     canvas_.pushImage(
@@ -1045,11 +1054,13 @@ void Tab5Ui::drawThemeScene(
         kThemeSceneArea.height,
         theme_scene_pixels_);
   }
-  drawThemeMotion(now_ms);
+  drawThemeMotion(snapshot, now_ms);
   rendered_theme_motion_frame_ = static_cast<std::uint8_t>((now_ms / 700) % 8);
 }
 
-void Tab5Ui::drawThemeMotion(const std::uint64_t now_ms) {
+void Tab5Ui::drawThemeMotion(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
   const auto frame = static_cast<std::uint8_t>((now_ms / 700) % 8);
   const auto accent = themeAccent(active_theme_);
   if (active_theme_ == DeskTheme::TidalSanctuary) {
@@ -1086,6 +1097,21 @@ void Tab5Ui::drawThemeMotion(const std::uint64_t now_ms) {
       const auto radius = static_cast<std::int16_t>(1 + ((frame + index) % 3));
       canvas_.fillCircle(xs[index], ys[index], radius, accent);
     }
+  }
+  if (snapshot.state == PresentationState::Completed) {
+    constexpr std::int16_t xs[]{48, 124, 330, 382};
+    constexpr std::int16_t ys[]{126, 558, 184, 606};
+    for (std::size_t index = 0; index < 4; ++index) {
+      const auto radius = static_cast<std::int16_t>(2 + ((frame + index) % 2));
+      canvas_.drawLine(xs[index] - radius, ys[index], xs[index] + radius, ys[index], kText);
+      canvas_.drawLine(xs[index], ys[index] - radius, xs[index], ys[index] + radius, kText);
+    }
+  } else if (snapshot.state == PresentationState::Running) {
+    const auto y = static_cast<std::int16_t>(116 + frame * 68);
+    canvas_.drawLine(30, y, 42, y - 18, accent);
+    canvas_.drawLine(374, 672 - y / 2, 386, 654 - y / 2, accent);
+  } else if (snapshot.state == PresentationState::Blocked) {
+    canvas_.drawCircle(378, 622, 7 + frame % 4, kRed);
   }
 }
 

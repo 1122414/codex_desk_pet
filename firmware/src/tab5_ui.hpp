@@ -99,7 +99,7 @@ class Tab5Ui {
       const String& connection_detail);
   void drawHome(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawThemeScene(const Snapshot& snapshot, std::uint64_t now_ms);
-  void drawThemeMotion(std::uint64_t now_ms);
+  void drawThemeMotion(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawStandbyScene(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawWeatherCard(const WeatherSummary& weather);
   void drawNewsCard(const NewsSummary& news);
@@ -194,6 +194,7 @@ class Tab5Ui {
   String bundled_pet_cached_path_;
   bool bundled_pet_ready_ = false;
   bool theme_scene_cached_ = false;
+  bool cached_theme_celebrating_ = false;
   DeskTheme active_theme_ = DeskTheme::Standby;
   DeskTheme cached_theme_ = DeskTheme::Standby;
   bool bundled_storage_suspended_for_camera_ = false;

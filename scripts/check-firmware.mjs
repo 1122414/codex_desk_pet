@@ -160,12 +160,13 @@ try {
     "abyssal-hunt.jpg",
     "crimson-theater.jpg",
     "tidal-sanctuary.jpg",
+    "tidal-smile.jpg",
   ];
   const themeAssets = (await readdir(themeDirectory))
     .filter((file) => file.endsWith(".jpg"))
     .sort();
   if (JSON.stringify(themeAssets) !== JSON.stringify(expectedThemes)) {
-    throw new Error("Tab5 必须包含三套且仅包含三套定时主题底图");
+    throw new Error("Tab5 必须包含三套定时主题底图与潮汐圣庭完成态");
   }
   let spiffsAssetBytes = 0;
   for (const directory of [bundledPetDirectory, themeDirectory]) {
@@ -179,6 +180,7 @@ try {
   if (
     !tab5Ui.includes("themeForSnapshot(snapshot, now_ms)") ||
     !tab5Ui.includes("pushCanvasRegion(kThemeSceneArea)") ||
+    !tab5Ui.includes('"/themes/tidal-smile.jpg"') ||
     !tab5Ui.includes('canvas_.drawString("天气"') ||
     !tab5Ui.includes('canvas_.drawString("资讯"') ||
     tab5Ui.includes('drawActionButton(kHomeFocusButton') ||
