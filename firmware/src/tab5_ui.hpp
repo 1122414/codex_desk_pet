@@ -113,6 +113,8 @@ class Tab5Ui {
   void drawAssistantEvent(const AssistantEvent& event);
   void drawPageHeader(const String& title, const String& subtitle = "");
   void drawThemeCardFrame(const Rect& bounds);
+  void drawThemeCrest(std::int16_t x, std::int16_t y);
+  void drawFeatherIcon(std::int16_t x, std::int16_t y);
   void drawActionButton(
       const Rect& bounds,
       const String& label,

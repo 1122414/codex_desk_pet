@@ -941,7 +941,7 @@ void Tab5Ui::drawHome(
   canvas_.drawFastVLine(1068, 108, 222, panel_light);
   canvas_.setTextDatum(top_left);
   canvas_.setTextSize(2);
-  canvas_.setTextColor(border, panel);
+  canvas_.setTextColor(kText, panel);
   canvas_.drawString("接下来", 456, 104);
   canvas_.drawFastHLine(456, 150, 226, border);
 
@@ -966,15 +966,13 @@ void Tab5Ui::drawHome(
         456,
         292);
   } else {
-    canvas_.setTextColor(accent, panel);
-    canvas_.fillCircle(570, 192, 5, accent);
-    canvas_.drawCircle(570, 192, 18, panel_light);
+    drawFeatherIcon(570, 202);
     canvas_.setTextColor(kText, panel);
     canvas_.setTextSize(2);
-    canvas_.drawString("今天暂无提醒", 456, 226);
+    canvas_.drawString("今天暂无提醒", 456, 250);
     canvas_.setTextColor(kMuted, panel);
     canvas_.setTextSize(1);
-    canvas_.drawString("日程与提醒会显示在这里", 456, 282);
+    canvas_.drawString("日程与提醒会显示在这里", 456, 298);
   }
   canvas_.setTextDatum(top_left);
 
@@ -991,14 +989,23 @@ void Tab5Ui::drawHome(
   canvas_.setTextDatum(middle_left);
   canvas_.setTextColor(kText, panel_light);
   canvas_.setTextSize(1);
-  canvas_.drawString("场景", 1126, 164);
-  canvas_.drawString("更多", 1126, 280);
+  canvas_.drawString("场景", 1142, 164);
+  canvas_.drawString("更多", 1142, 280);
   canvas_.setTextColor(border, panel_light);
-  canvas_.drawCircle(1104, 164, 10, border);
-  canvas_.drawLine(1098, 164, 1110, 164, border);
-  canvas_.fillCircle(1098, 280, 2, border);
-  canvas_.fillCircle(1104, 280, 2, border);
-  canvas_.fillCircle(1110, 280, 2, border);
+  canvas_.drawCircle(1112, 164, 20, border);
+  canvas_.drawLine(1103, 174, 1103, 158, border);
+  canvas_.drawLine(1103, 158, 1112, 150, border);
+  canvas_.drawLine(1112, 150, 1121, 158, border);
+  canvas_.drawLine(1121, 158, 1121, 174, border);
+  canvas_.drawFastHLine(1099, 174, 26, border);
+  canvas_.drawCircle(1112, 280, 20, border);
+  canvas_.fillCircle(1104, 280, 3, border);
+  canvas_.fillCircle(1112, 280, 3, border);
+  canvas_.fillCircle(1120, 280, 3, border);
+  canvas_.drawLine(1214, 158, 1222, 164, border);
+  canvas_.drawLine(1222, 164, 1214, 170, border);
+  canvas_.drawLine(1214, 274, 1222, 280, border);
+  canvas_.drawLine(1222, 280, 1214, 286, border);
   canvas_.setTextDatum(top_left);
 
   drawWeatherCard(snapshot.assistant.weather);
@@ -1034,6 +1041,34 @@ void Tab5Ui::drawThemeCardFrame(const Rect& bounds) {
       bounds.x + bounds.width - 9,
       bounds.y + 14,
       border);
+}
+
+void Tab5Ui::drawThemeCrest(const std::int16_t x, const std::int16_t y) {
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
+  canvas_.drawCircle(x, y, 15, border);
+  canvas_.drawCircle(x, y, 8, accent);
+  canvas_.drawLine(x, y - 21, x, y + 21, border);
+  canvas_.drawLine(x - 21, y, x + 21, y, border);
+  canvas_.drawLine(x - 11, y - 11, x + 11, y + 11, border);
+  canvas_.drawLine(x + 11, y - 11, x - 11, y + 11, border);
+  canvas_.fillCircle(x, y, 3, accent);
+}
+
+void Tab5Ui::drawFeatherIcon(const std::int16_t x, const std::int16_t y) {
+  const auto panel = themePanel(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
+  canvas_.drawCircle(x, y, 42, themePanelLight(active_theme_));
+  canvas_.drawLine(x - 25, y + 25, x + 24, y - 24, border);
+  for (std::int16_t offset = -14; offset <= 14; offset += 7) {
+    const auto spine_x = static_cast<std::int16_t>(x + offset);
+    const auto spine_y = static_cast<std::int16_t>(y - offset);
+    canvas_.drawLine(spine_x, spine_y, spine_x - 18, spine_y - 4, border);
+    canvas_.drawLine(spine_x, spine_y, spine_x + 5, spine_y + 17, accent);
+  }
+  canvas_.fillCircle(x - 26, y + 26, 3, accent);
+  canvas_.drawCircle(x, y, 34, panel);
 }
 
 void Tab5Ui::drawThemeScene(
@@ -1169,7 +1204,7 @@ void Tab5Ui::drawWeatherCard(const WeatherSummary& weather) {
   const auto accent = themeAccent(active_theme_);
   drawThemeCardFrame(kHomeWeatherCard);
   canvas_.setTextDatum(top_left);
-  canvas_.setTextColor(border, panel);
+  canvas_.setTextColor(kText, panel);
   canvas_.setTextSize(2);
   canvas_.drawString("天气", 456, 378);
   canvas_.drawFastHLine(456, 424, 110, border);
@@ -1178,10 +1213,13 @@ void Tab5Ui::drawWeatherCard(const WeatherSummary& weather) {
     canvas_.setTextColor(accent, panel);
     canvas_.setTextSize(3);
     canvas_.drawString("--°", 456, 446);
-    canvas_.fillCircle(642, 482, 26, panel_light);
-    canvas_.fillCircle(672, 472, 36, panel_light);
-    canvas_.fillCircle(704, 486, 24, panel_light);
-    canvas_.fillRoundRect(624, 484, 102, 30, 14, panel_light);
+    canvas_.drawCircle(644, 486, 25, panel_light);
+    canvas_.drawCircle(672, 474, 35, panel_light);
+    canvas_.drawCircle(704, 488, 23, panel_light);
+    canvas_.drawFastHLine(620, 504, 108, panel_light);
+    canvas_.drawLine(650, 516, 642, 530, accent);
+    canvas_.drawLine(681, 516, 673, 530, accent);
+    canvas_.drawLine(712, 516, 704, 530, accent);
     canvas_.setTextSize(1);
     canvas_.setTextColor(kText, panel);
     canvas_.drawString("等待配置天气", 458, 532);
@@ -1246,23 +1284,23 @@ void Tab5Ui::drawNewsCard(const NewsSummary& news) {
   const auto border = themeBorder(active_theme_);
   drawThemeCardFrame(kHomeNewsCard);
   canvas_.setTextDatum(top_left);
-  canvas_.setTextColor(border, panel);
+  canvas_.setTextColor(kText, panel);
   canvas_.setTextSize(2);
   canvas_.drawString("资讯", 792, 378);
   canvas_.drawFastHLine(792, 424, 110, border);
   canvas_.setTextSize(1);
   if (!news.enabled || news.status == "loading" || news.status == "failed" ||
       news.items.empty()) {
-    canvas_.fillRoundRect(792, 452, 54, 54, 12, panel_light);
+    canvas_.fillRoundRect(792, 448, 66, 66, 12, panel_light);
     canvas_.setTextColor(border, panel_light);
     if (news.enabled) {
       canvas_.setTextDatum(middle_center);
       canvas_.setTextSize(1);
-      canvas_.drawString("…", 819, 479);
+      canvas_.drawString("…", 825, 481);
     } else {
-      canvas_.drawCircle(806, 489, 3, border);
-      canvas_.drawArc(806, 489, 15, 15, 270, 360, border);
-      canvas_.drawArc(806, 489, 26, 26, 270, 360, border);
+      canvas_.drawCircle(807, 497, 3, border);
+      canvas_.drawArc(807, 497, 16, 16, 270, 360, border);
+      canvas_.drawArc(807, 497, 28, 28, 270, 360, border);
     }
     canvas_.setTextDatum(top_left);
     canvas_.setTextSize(1);
@@ -1271,27 +1309,27 @@ void Tab5Ui::drawNewsCard(const NewsSummary& news) {
         !news.enabled
             ? "你的订阅源将在这里显示"
             : news.status == "loading" ? "正在同步资讯" : "资讯暂不可用",
-        866, 450);
+        878, 450);
     canvas_.setTextColor(kMuted, panel);
     drawWrapped(
         String(news.error.empty()
             ? "聚合 RSS 与精选资讯摘要"
             : news.error.c_str()),
-        866, 486, 330, 2, 28);
+        878, 486, 318, 2, 28);
     canvas_.drawLine(1208, 470, 1218, 479, border);
     canvas_.drawLine(1218, 479, 1208, 488, border);
     canvas_.drawFastHLine(792, 552, 440, panel_light);
 
-    canvas_.fillRoundRect(792, 574, 54, 54, 12, panel_light);
+    canvas_.fillRoundRect(792, 570, 66, 66, 12, panel_light);
     canvas_.setTextColor(border, panel_light);
-    canvas_.drawRect(805, 590, 13, 22, border);
-    canvas_.drawRect(820, 590, 13, 22, border);
-    canvas_.drawLine(819, 592, 819, 614, border);
+    canvas_.drawRect(806, 590, 17, 26, border);
+    canvas_.drawRect(825, 590, 17, 26, border);
+    canvas_.drawLine(824, 592, 824, 618, border);
     canvas_.setTextDatum(top_left);
     canvas_.setTextColor(kText, panel);
-    canvas_.drawString("点击查看完整资讯", 866, 574);
+    canvas_.drawString("点击查看完整资讯", 878, 574);
     canvas_.setTextColor(kMuted, panel);
-    canvas_.drawString("稍后可按兴趣自定义来源", 866, 610);
+    canvas_.drawString("稍后可按兴趣自定义来源", 878, 610);
     canvas_.drawLine(1208, 592, 1218, 601, border);
     canvas_.drawLine(1218, 601, 1208, 610, border);
     canvas_.setTextDatum(top_left);
@@ -2049,10 +2087,8 @@ void Tab5Ui::drawStatus(
   const auto border = themeBorder(active_theme_);
   canvas_.fillRect(0, 0, kScreenWidth, 72, panel);
   canvas_.drawFastHLine(0, 71, kScreenWidth, themePanelLight(active_theme_));
-  canvas_.drawCircle(34, 36, 13, border);
-  canvas_.drawLine(34, 20, 34, 52, border);
-  canvas_.drawLine(18, 36, 50, 36, border);
-  canvas_.fillCircle(34, 36, 4, snapshot.bridge_connected ? accent : kRed);
+  drawThemeCrest(34, 36);
+  if (!snapshot.bridge_connected) canvas_.fillCircle(34, 36, 4, kRed);
   const bool phone_listening = voice_recording_ && voice_mode_ == "phone";
   const bool phone_speaking = phone_call_active_ && speech_playback_active_;
   const bool transcribing = !voice_recording_ && (
@@ -2091,9 +2127,10 @@ void Tab5Ui::drawStatus(
   }
   (void)connection_detail;
   canvas_.setTextColor(status_color, panel);
-  canvas_.setTextSize(1);
+  const auto showing_theme_name = status_text == themeName(active_theme_);
+  canvas_.setTextSize(showing_theme_name ? 2 : 1);
   canvas_.setTextDatum(middle_left);
-  drawTruncated(status_text, 62, 28, 178);
+  drawTruncated(status_text, 62, 36, 178);
 
   const auto unix_seconds = currentUnixSeconds(snapshot, now_ms);
   std::time_t now = static_cast<std::time_t>(
@@ -2170,6 +2207,7 @@ void Tab5Ui::drawQuota(const Snapshot& snapshot) {
   const auto remaining = snapshot.quota.available ? 100 - used : 0;
   const auto quota_color = used >= 90 ? kRed : accent;
   canvas_.drawArc(850, 238, 74, 64, 0, 360, panel_light);
+  canvas_.drawCircle(850, 238, 82, panel_light);
   if (snapshot.quota.available) {
     canvas_.drawArc(
         850,
@@ -2182,13 +2220,13 @@ void Tab5Ui::drawQuota(const Snapshot& snapshot) {
   }
   canvas_.setTextDatum(middle_center);
   canvas_.setTextColor(snapshot.quota.available ? kText : kMuted, panel);
-  canvas_.setTextSize(2);
+  canvas_.setTextSize(3);
   canvas_.drawString(
       snapshot.quota.available
           ? String(remaining) + "%"
           : "--",
       850,
-      226);
+      224);
   canvas_.setTextSize(1);
   canvas_.setTextColor(kMuted, panel);
   canvas_.drawString("剩余", 850, 274);
