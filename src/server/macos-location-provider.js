@@ -40,8 +40,14 @@ function parseLocationOutput(output) {
       !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
     throw new Error("Mac 定位辅助程序返回了无效坐标");
   }
+  const candidateLabel = typeof message.locationLabel === "string"
+    ? message.locationLabel.trim()
+    : "";
+  const locationLabel = candidateLabel && !/[\u0000-\u001f\u007f]/.test(candidateLabel)
+    ? candidateLabel.slice(0, 64)
+    : "当前位置";
   return {
-    locationLabel: "当前位置",
+    locationLabel,
     latitude: Math.round(latitude * 100_000) / 100_000,
     longitude: Math.round(longitude * 100_000) / 100_000,
   };

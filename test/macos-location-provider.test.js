@@ -11,14 +11,25 @@ test("macOS location provider returns bounded coordinates from the signed helper
     buildHelper: async () => "/tmp/CodexDeskBridge",
     readLocation: async (binary) => {
       assert.equal(binary, "/tmp/CodexDeskBridge");
-      return { stdout: '{"type":"location","latitude":31.230416,"longitude":121.473701}\n' };
+      return { stdout: '{"type":"location","locationLabel":"上海市","latitude":31.230416,"longitude":121.473701}\n' };
     },
   });
   assert.deepEqual(await provider.current(), {
-    locationLabel: "当前位置",
+    locationLabel: "上海市",
     latitude: 31.23042,
     longitude: 121.4737,
   });
+});
+
+test("macOS location provider falls back when reverse geocoding has no city", () => {
+  assert.deepEqual(
+    parseLocationOutput('{"type":"location","latitude":31.230416,"longitude":121.473701}\n'),
+    {
+      locationLabel: "当前位置",
+      latitude: 31.23042,
+      longitude: 121.4737,
+    },
+  );
 });
 
 test("macOS location provider fails closed for denied or malformed results", async () => {

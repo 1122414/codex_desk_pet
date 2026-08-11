@@ -399,6 +399,7 @@ static void Emit(NSDictionary<NSString *, id> *payload) {
 
 @interface CodexLocationReader : NSObject <CLLocationManagerDelegate>
 @property(nonatomic, strong) CLLocationManager *manager;
+@property(nonatomic, strong) CLGeocoder *geocoder;
 @property(nonatomic) BOOL completed;
 @end
 
@@ -448,21 +449,34 @@ static void Emit(NSDictionary<NSString *, id> *payload) {
 
 - (void)locationManager:(CLLocationManager *)manager
      didUpdateLocations:(NSArray<CLLocation *> *)locations {
+  if (self.completed || self.geocoder != nil) return;
   CLLocation *location = locations.lastObject;
   CLLocationCoordinate2D coordinate = location.coordinate;
   if (location == nil || !CLLocationCoordinate2DIsValid(coordinate)) {
     [self finishWithMessage:@"Mac 没有返回有效位置" exitCode:EXIT_FAILURE];
     return;
   }
-  self.completed = YES;
   [self.manager stopUpdatingLocation];
-  Emit(@{
-    @"type" : @"location",
-    @"latitude" : @(coordinate.latitude),
-    @"longitude" : @(coordinate.longitude),
-  });
-  fflush(stdout);
-  exit(EXIT_SUCCESS);
+  self.geocoder = [[CLGeocoder alloc] init];
+  NSLocale *locale = [[NSLocale alloc] initWithLocaleIdentifier:@"zh_CN"];
+  [self.geocoder
+      reverseGeocodeLocation:location
+      preferredLocale:locale
+      completionHandler:^(NSArray<CLPlacemark *> *placemarks, NSError *error) {
+        if (self.completed) return;
+        CLPlacemark *placemark = placemarks.firstObject;
+        NSString *label = [self cityLabelForPlacemark:placemark];
+        [self finishWithCoordinate:coordinate locationLabel:label];
+      }];
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)),
+      dispatch_get_main_queue(),
+      ^{
+        if (!self.completed) {
+          [self.geocoder cancelGeocode];
+          [self finishWithCoordinate:coordinate locationLabel:@"当前位置"];
+        }
+      });
 }
 
 - (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
@@ -476,9 +490,41 @@ static void Emit(NSDictionary<NSString *, id> *payload) {
   if (self.completed) return;
   self.completed = YES;
   [self.manager stopUpdatingLocation];
+  [self.geocoder cancelGeocode];
   Emit(@{@"type" : @"location-error", @"message" : message ?: @"Mac 定位失败"});
   fflush(stdout);
   exit(exitCode);
+}
+
+- (NSString *)cityLabelForPlacemark:(CLPlacemark *)placemark {
+  if (placemark == nil) return @"当前位置";
+  NSArray<NSString *> *candidates = @[
+    placemark.locality ?: @"",
+    placemark.subAdministrativeArea ?: @"",
+    placemark.administrativeArea ?: @"",
+    placemark.country ?: @"",
+  ];
+  NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+  for (NSString *candidate in candidates) {
+    NSString *label = [candidate stringByTrimmingCharactersInSet:whitespace];
+    if (label.length > 0) return label;
+  }
+  return @"当前位置";
+}
+
+- (void)finishWithCoordinate:(CLLocationCoordinate2D)coordinate
+                locationLabel:(NSString *)locationLabel {
+  if (self.completed) return;
+  self.completed = YES;
+  [self.manager stopUpdatingLocation];
+  Emit(@{
+    @"type" : @"location",
+    @"locationLabel" : locationLabel ?: @"当前位置",
+    @"latitude" : @(coordinate.latitude),
+    @"longitude" : @(coordinate.longitude),
+  });
+  fflush(stdout);
+  exit(EXIT_SUCCESS);
 }
 
 @end
