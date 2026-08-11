@@ -56,15 +56,15 @@ git diff --check
 
 ## 2026-08-11 首页信息与发布复验
 
-- `npm run check`：286/286 项测试与固件核心检查通过；新增 USB CDC 启动半帧对齐回归测试。
-- macOS Core Location 权限申请和一次真实定位通过；天气经纬度只在进程内使用，设置中仍为 `null`。
+- `npm run check`：287/287 项测试与固件核心检查通过；覆盖 USB CDC 启动半帧对齐和城市名回退。
+- macOS Core Location 权限申请和真实定位通过；系统 `CLGeocoder` 返回城市名“深圳市”，天气经纬度只在进程内使用，设置中仍为 `null`。
 - Open-Meteo 天气状态为 `ready`；GitHub Changelog、少数派、科技爱好者周刊和 Solidot 均通过项目安全 RSS 客户端实测，聚合状态为 `ready`，当前下发 6 条有界资讯。
 - `npm run release:firmware`：RAM 11.9%、Flash 47.8%；工厂镜像 16,711,680 bytes，SHA-256 `ea742004cda01fb5c45437afc9951520e01af971ea8225a02e5d0b729fe63c46`。
 - 首页性能复验：正常主循环不再深拷贝完整快照；主题动画由 `544,320 B/帧` 的整区传输改为脏区传输，四种主题静态状态减少 78.2%～99.8%，叠加运行状态的最差场景仍减少 70.8%。
 - `npm run test:virtual-tab5`、`npm run test:stability`、`npm run doctor` 和 `npm run smoke:codex` 全部通过。
 - Bridge 会丢弃 USB CDC 刚打开时残留的半帧，再从下一条换行边界恢复严格协议解析；实机重新认证为 USB+BLE 双链路，主链路为 USB。
 - 再次执行 `npm run test:live-tab5` 通过；设备回报 0.5.0、协议 v5、存储和语音数据均就绪，未进行擦除或重新配对。
-- 天气与资讯实机刷新均为 `ready`：设备快照携带醒目的“当前位置”标签、35°C/晴和 6 条有界资讯。
+- 天气与资讯实机刷新均为 `ready`：设备快照携带城市名“深圳市”、35°C/晴和 6 条有界资讯；反向地理编码失败时回退“当前位置”。
 
 ## 2026-08-10 软件发布候选结果
 
