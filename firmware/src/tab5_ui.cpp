@@ -1258,8 +1258,16 @@ void Tab5Ui::drawWeatherCard(const WeatherSummary& weather) {
         String(weather.error.empty() ? "正在从 Mac 获取天气" : weather.error.c_str()),
         464, 484, 264, 3, 30);
   } else {
-    canvas_.setTextColor(kMuted, panel);
-    canvas_.drawString(String(weather.location_label.c_str()), 590, 378);
+    const auto location = String(
+        weather.location_label.empty() ? "当前位置" : weather.location_label.c_str());
+    canvas_.fillRoundRect(574, 369, 162, 34, 17, panel_light);
+    canvas_.setTextColor(border, panel_light);
+    canvas_.drawCircle(589, 383, 5, border);
+    canvas_.fillCircle(589, 383, 2, border);
+    canvas_.drawLine(586, 388, 589, 393, border);
+    canvas_.drawLine(592, 388, 589, 393, border);
+    canvas_.setTextColor(kText, panel_light);
+    drawTruncated(location, 602, 377, 124);
     canvas_.setTextColor(accent, panel);
     canvas_.setFont(&fonts::efontCN_24);
     canvas_.setTextSize(2);
