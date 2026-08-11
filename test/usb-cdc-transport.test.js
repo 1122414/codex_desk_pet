@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { createEnvelope, serializeEnvelope } from "../src/shared/device-protocol.js";
 import {
   UsbCdcTransport,
   UsbDeviceManager,
@@ -87,6 +88,34 @@ test("USB transport absorbs late stream errors while closing", async () => {
 
   transport.close();
   writable.emit("error", new Error("late write"));
+});
+
+test("USB transport discards a partial startup frame and resumes at the next line", async (t) => {
+  const readable = new PassThrough();
+  const writable = new PassThrough();
+  const transport = new UsbCdcTransport({
+    handle: 123,
+    readable,
+    writable,
+    devicePath: "/dev/cu.usbmodem-test",
+    closeHandle: () => {},
+  });
+  t.after(() => {
+    transport.close();
+    readable.destroy();
+    writable.destroy();
+  });
+  const message = createEnvelope({
+    sequence: 6,
+    type: "heartbeat",
+    payload: { lastReceivedSequence: 0 },
+    id: "usb-startup-sync",
+  });
+  const received = new Promise((resolve) => transport.once("message", resolve));
+  readable.write(`tail-of-an-old-frame}\n${serializeEnvelope(message, "usb")}\n`);
+
+  assert.deepEqual(await received, message);
+  assert.equal(transport.open, true);
 });
 
 test("USB device manager attaches each configured CDC port without sending a second wake", async (t) => {

@@ -6,8 +6,15 @@ export class JsonLineTransport extends EventEmitter {
   #buffer = "";
   #closed = false;
   #decoder = new StringDecoder("utf8");
+  #synchronizeAtNewline = false;
+  #synchronizingBytes = 0;
 
-  constructor({ readable, writable, kind = "usb" } = {}) {
+  constructor({
+    readable,
+    writable,
+    kind = "usb",
+    synchronizeAtNewline = false,
+  } = {}) {
     super();
     if (!readable?.on || typeof writable?.write !== "function") {
       throw new TypeError("JsonLineTransport requires readable and writable streams");
@@ -17,6 +24,7 @@ export class JsonLineTransport extends EventEmitter {
     this.writable = writable;
     this.kind = kind;
     this.maxBufferBytes = TRANSPORT_PROFILES[kind].maxEnvelopeBytes * 2;
+    this.#synchronizeAtNewline = synchronizeAtNewline === true;
     this.onData = (chunk) => this.#onData(chunk);
     this.onEnd = () => this.close();
     this.onStreamError = (error) => this.#fail(error);
@@ -58,7 +66,21 @@ export class JsonLineTransport extends EventEmitter {
   }
 
   #onData(chunk) {
-    this.#buffer += this.#decoder.write(Buffer.from(chunk));
+    let decoded = this.#decoder.write(Buffer.from(chunk));
+    if (this.#synchronizeAtNewline) {
+      this.#synchronizingBytes += Buffer.byteLength(decoded);
+      const boundary = decoded.indexOf("\n");
+      if (boundary === -1) {
+        if (this.#synchronizingBytes > this.maxBufferBytes) {
+          this.#fail(new Error(`${this.kind} transport could not find a frame boundary`));
+        }
+        return;
+      }
+      this.#synchronizeAtNewline = false;
+      this.#synchronizingBytes = 0;
+      decoded = decoded.slice(boundary + 1);
+    }
+    this.#buffer += decoded;
     if (Buffer.byteLength(this.#buffer) > this.maxBufferBytes) {
       this.#buffer = "";
       this.#fail(new Error(`${this.kind} transport receive buffer exceeded its limit`));

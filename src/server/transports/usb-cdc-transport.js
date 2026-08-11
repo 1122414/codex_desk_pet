@@ -33,7 +33,12 @@ export class UsbCdcTransport extends JsonLineTransport {
     devicePath,
     closeHandle = () => handle.close(),
   }) {
-    super({ readable, writable, kind: "usb" });
+    super({
+      readable,
+      writable,
+      kind: "usb",
+      synchronizeAtNewline: true,
+    });
     this.handle = handle;
     this.devicePath = devicePath;
     this.readableStream = readable;
