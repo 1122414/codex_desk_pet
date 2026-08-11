@@ -161,11 +161,11 @@ class Tab5Ui {
   static constexpr Rect kPhoneCallButton{112, 626, 132, 56};
   static constexpr Rect kCameraButton{254, 626, 96, 56};
   static constexpr Rect kConversationArea{464, 88, 792, 594};
-  static constexpr Rect kHomeOverviewCard{432, 88, 824, 262};
-  static constexpr Rect kHomeScenesButton{1080, 112, 160, 104};
-  static constexpr Rect kHomeMoreButton{1080, 228, 160, 104};
-  static constexpr Rect kHomeWeatherCard{432, 366, 320, 330};
-  static constexpr Rect kHomeNewsCard{768, 366, 488, 330};
+  static constexpr Rect kHomeOverviewCard{432, 88, 824, 248};
+  static constexpr Rect kHomeScenesButton{1032, 112, 208, 104};
+  static constexpr Rect kHomeMoreButton{1032, 220, 208, 104};
+  static constexpr Rect kHomeWeatherCard{432, 352, 320, 326};
+  static constexpr Rect kHomeNewsCard{768, 352, 488, 326};
   static constexpr Rect kBackButton{32, 94, 108, 54};
   static constexpr Rect kFocusCountdownArea{190, 178, 900, 130};
   static constexpr Rect kFocusPrimaryButton{190, 520, 360, 112};
