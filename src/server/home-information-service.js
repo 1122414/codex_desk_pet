@@ -11,11 +11,19 @@ const NEWS_STALE_AFTER_MS = 24 * 60 * 60 * 1_000;
 const QUOTA_RESET_VISIBLE_MS = 24 * 60 * 60 * 1_000;
 const MAX_FEED_BYTES = 1024 * 1024;
 const AI_RADAR_CATEGORIES = Object.freeze(["model", "agent", "coding"]);
-const AI_MODEL_TITLE_PATTERNS = Object.freeze({
-  "model-openai": /\b(gpt|codex|model|reasoning|realtime|voice|image|video|embedding|api)\b/i,
-  "model-deepmind": /\b(gemini|gemma|model|alphafold|veo|imagen|diffusion|computer use)\b/i,
-  "model-huggingface": /\b(model|introducing|release|transformers|diffusers|agent)\b/i,
+const AI_TITLE_PATTERNS = Object.freeze({
+  "model-openai": /^(introducing|announcing|launching|gpt-|openai (?:gpt|o\d)|o\d)|\b(new models?|model release|models? (?:is|are) (?:now )?available)\b/i,
+  "model-deepmind": /^(introducing|announcing|we.re launching|gemini|gemma|veo|imagen|lyria)|\b(new models?|model release)\b/i,
+  "model-huggingface": /^(introducing|announcing)|\b(open weights?|open source|new model|model release)\b/i,
+  "agent-openai": /\b(agent|agentic|multi-agent|orchestration|computer use|tool use|responses api|mcp)\b/i,
+  "agent-deepmind": /\b(agent|agentic|multi-agent|orchestration|computer use|tool use|mcp)\b/i,
 });
+const CODING_RELEASE_NAMES = Object.freeze({
+  "coding-codex": "Codex",
+  "coding-claude-code": "Claude Code",
+  "coding-gemini-cli": "Gemini CLI",
+});
+const PRERELEASE_PATTERN = /(?:^|[.\s_-])(alpha|beta|rc|nightly|dev|canary|preview)(?:[.\s_-]|$)/i;
 
 function boundedText(value, maximum) {
   return typeof value === "string"
@@ -191,7 +199,7 @@ export function parseFeed(xml, { sourceId, sourceLabel }) {
   const blocks = [
     ...text.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi),
     ...text.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi),
-  ].slice(0, 20);
+  ].slice(0, 40);
   const items = [];
   for (const match of blocks) {
     const block = match[1];
@@ -216,7 +224,7 @@ export function parseFeed(xml, { sourceId, sourceLabel }) {
       publishedAt: Number.isFinite(parsedDate) ? parsedDate : null,
       link,
     });
-    if (items.length >= 10) break;
+    if (items.length >= 20) break;
   }
   if (items.length === 0) throw new Error("订阅源没有可用条目");
   return items;
@@ -228,8 +236,12 @@ export class FeedClient {
   }
 
   async latest(feeds) {
+    const responses = new Map();
     const results = await Promise.allSettled(feeds.map(async (feed) => {
-      const response = await this.fetchText(feed.url, { maximumBytes: MAX_FEED_BYTES });
+      if (!responses.has(feed.url)) {
+        responses.set(feed.url, this.fetchText(feed.url, { maximumBytes: MAX_FEED_BYTES }));
+      }
+      const response = await responses.get(feed.url);
       if (response.contentType.includes("text/html")) {
         throw new Error("订阅源返回了 HTML 页面");
       }
@@ -237,8 +249,15 @@ export class FeedClient {
         sourceId: feed.id,
         sourceLabel: feed.label,
       });
-      const pattern = AI_MODEL_TITLE_PATTERNS[feed.id];
-      return pattern ? items.filter((item) => pattern.test(item.title)) : items;
+      const pattern = AI_TITLE_PATTERNS[feed.id];
+      const releaseName = CODING_RELEASE_NAMES[feed.id];
+      return items
+        .filter((item) => !pattern || pattern.test(item.title))
+        .filter((item) => !releaseName || !PRERELEASE_PATTERN.test(item.title))
+        .map((item) => releaseName ? {
+          ...item,
+          title: `${releaseName} 发布 ${item.title.replace(/^release\s+/i, "")}`,
+        } : item);
     }));
     const items = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
     if (items.length === 0) throw new Error("所有 AI 雷达来源均不可用");

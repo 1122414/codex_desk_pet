@@ -78,14 +78,14 @@ export const DEFAULT_AI_RADAR_FEEDS = Object.freeze([
     url: "https://huggingface.co/blog/feed.xml",
   }),
   Object.freeze({
-    id: "agent-openai-sdk",
-    label: "Agent · Agents SDK",
-    url: "https://github.com/openai/openai-agents-python/releases.atom",
+    id: "agent-openai",
+    label: "Agent · OpenAI",
+    url: "https://openai.com/news/rss.xml",
   }),
   Object.freeze({
-    id: "agent-langgraph",
-    label: "Agent · LangGraph",
-    url: "https://github.com/langchain-ai/langgraph/releases.atom",
+    id: "agent-deepmind",
+    label: "Agent · DeepMind",
+    url: "https://deepmind.google/blog/rss.xml",
   }),
   Object.freeze({
     id: "coding-codex",

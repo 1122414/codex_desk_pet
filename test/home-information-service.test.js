@@ -114,15 +114,16 @@ test("feed client prioritizes source diversity and limits each source to two ite
 test("AI radar prioritizes model, agent, and coding categories", async () => {
   const feeds = [
     { id: "coding-codex", label: "Coding · Codex", url: "https://example.com/coding" },
-    { id: "agent-openai-sdk", label: "Agent · Agents SDK", url: "https://example.com/agent" },
+    { id: "agent-openai", label: "Agent · OpenAI", url: "https://example.com/agent" },
     { id: "model-openai", label: "模型 · OpenAI", url: "https://example.com/model" },
   ];
   const documents = new Map([
     [feeds[0].url, `<?xml version="1.0"?><rss><channel>
-      <item><title>Codex 9.0</title><pubDate>Tue, 11 Aug 2026 10:00:00 GMT</pubDate></item>
+      <item><title>v9.1.0-alpha.1</title><pubDate>Tue, 11 Aug 2026 10:00:00 GMT</pubDate></item>
+      <item><title>v9.0.0</title><pubDate>Tue, 11 Aug 2026 07:00:00 GMT</pubDate></item>
     </channel></rss>`],
     [feeds[1].url, `<?xml version="1.0"?><rss><channel>
-      <item><title>Agents SDK 2.0</title><pubDate>Tue, 11 Aug 2026 09:00:00 GMT</pubDate></item>
+      <item><title>New orchestration patterns for agents</title><pubDate>Tue, 11 Aug 2026 09:00:00 GMT</pubDate></item>
     </channel></rss>`],
     [feeds[2].url, `<?xml version="1.0"?><rss><channel>
       <item><title>Introducing GPT-9</title><pubDate>Tue, 11 Aug 2026 08:00:00 GMT</pubDate></item>
@@ -134,7 +135,10 @@ test("AI radar prioritizes model, agent, and coding categories", async () => {
   });
   const items = await client.latest(feeds);
   assert.deepEqual(items.map((item) => item.category), ["model", "agent", "coding"]);
-  assert.deepEqual(items.map((item) => item.title), ["Introducing GPT-9", "Agents SDK 2.0", "Codex 9.0"]);
+  assert.deepEqual(
+    items.map((item) => item.title),
+    ["Introducing GPT-9", "New orchestration patterns for agents", "Codex 发布 v9.0.0"],
+  );
 });
 
 test("quota reset news distinguishes an early Tibo reset from a scheduled weekly reset", () => {
