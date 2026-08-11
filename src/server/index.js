@@ -18,6 +18,7 @@ import { ReminderScheduler } from "./reminder-scheduler.js";
 import { SceneExecutionRepository } from "./scene-execution-repository.js";
 import { SceneService } from "./scene-service.js";
 import { DailySummaryService } from "./daily-summary-service.js";
+import { HomeInformationService } from "./home-information-service.js";
 import { MacosCalendarReader } from "./macos-calendar-reader.js";
 import { PetCatalog } from "./pet-catalog.js";
 import { PetAgent } from "./pet-agent.js";
@@ -109,6 +110,18 @@ try {
       updatedAt: Date.now(),
     },
   });
+}
+const homeInformationService = new HomeInformationService({
+  settings,
+  store,
+});
+homeInformationService.on("diagnostic", (message) => {
+  if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[home-information] ${message}`);
+});
+try {
+  await homeInformationService.start();
+} catch (error) {
+  console.warn(`Home information service is unavailable: ${error.message}`);
 }
 const careMemory = new CareMemoryRepository();
 const refreshCareMemory = (memory) => store.setCareMemory(memory);
@@ -351,6 +364,7 @@ const server = new DeskHttpServer({
   focusService,
   reminderScheduler,
   dailySummaryService,
+  homeInformationService,
   sceneService,
 });
 server.onError = (error) => console.error(error);
@@ -377,6 +391,7 @@ async function shutdown() {
   observationScheduler.stop();
   careActionService.close();
   sceneService.close();
+  homeInformationService.close();
   dailySummaryService.close();
   focusService.close();
   reminderScheduler.close();

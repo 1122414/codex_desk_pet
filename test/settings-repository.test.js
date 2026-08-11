@@ -23,6 +23,8 @@ test("care settings are bounded and partial saves preserve existing values", asy
   assert.deepEqual(defaults.care.allowedActions, CARE_ACTION_NAMES);
   assert.equal(defaults.assistant.calendarEnabled, false);
   assert.deepEqual(defaults.assistant.focusPresets, DEFAULT_ASSISTANT_SETTINGS.focusPresets);
+  assert.deepEqual(defaults.assistant.weather, DEFAULT_ASSISTANT_SETTINGS.weather);
+  assert.deepEqual(defaults.assistant.news, DEFAULT_ASSISTANT_SETTINGS.news);
 
   const saved = await repository.save({
     care: {
@@ -122,6 +124,50 @@ test("assistant settings validate focus presets and strictly whitelisted scenes"
   assert.throws(
     () => validateAssistantSettingsPatch({ unknown: true }),
     /未知的桌面助理设置/,
+  );
+});
+
+test("assistant weather and news settings require complete bounded HTTPS configuration", () => {
+  const assistant = validateAssistantSettingsPatch({
+    weather: {
+      enabled: true,
+      locationLabel: "上海",
+      latitude: 31.2304,
+      longitude: 121.4737,
+    },
+    news: {
+      enabled: true,
+      feeds: [{ id: "tech", label: "技术资讯", url: "https://example.com/feed.xml#latest" }],
+    },
+  });
+  assert.deepEqual(assistant.weather, {
+    enabled: true,
+    locationLabel: "上海",
+    latitude: 31.2304,
+    longitude: 121.4737,
+  });
+  assert.equal(assistant.news.feeds[0].url, "https://example.com/feed.xml");
+
+  assert.throws(
+    () => validateAssistantSettingsPatch({ weather: { enabled: true } }),
+    /启用天气/,
+  );
+  assert.throws(
+    () => validateAssistantSettingsPatch({ weather: { latitude: 91 } }),
+    /纬度/,
+  );
+  assert.throws(
+    () => validateAssistantSettingsPatch({ news: { enabled: true, feeds: [] } }),
+    /至少添加一个订阅源/,
+  );
+  assert.throws(
+    () => validateAssistantSettingsPatch({
+      news: {
+        enabled: true,
+        feeds: [{ id: "local", label: "本地", url: "http://127.0.0.1/feed" }],
+      },
+    }),
+    /HTTPS/,
   );
 });
 

@@ -312,6 +312,16 @@ button:disabled { opacity: .42; cursor: not-allowed; }
 .preset-settings-grid textarea { grid-row: 2; }
 .settings-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .settings-actions button { min-height: 36px; padding: 0 13px; }
+.home-info-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid #252c29; }
+.settings-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.settings-section-heading h3 { margin: 0; color: #e9f5ef; font-size: 13px; }
+.settings-checkbox { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 10px; cursor: pointer; }
+.settings-checkbox input { accent-color: var(--green); }
+.home-info-grid { display: grid; gap: 10px; }
+.weather-settings-grid { grid-template-columns: 1.4fr 1fr 1fr; }
+.home-info-grid label { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.home-info-grid input { display: block; width: 100%; height: 36px; margin-top: 4px; padding: 0 9px; border: 1px solid #37413e; border-radius: 7px; outline: 0; background: #080a09; font-size: 11px; }
+.home-info-grid input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(86,245,157,.1); }
 
 @media (max-width: 780px) {
   .daily-shell { width: min(100% - 24px, 736px); padding-top: 24px; }
@@ -332,6 +342,7 @@ button:disabled { opacity: .42; cursor: not-allowed; }
   .provision-grid,
   .preset-settings-grid { grid-template-columns: 1fr; }
   .preset-settings-grid textarea { grid-row: auto; }
+  .weather-settings-grid { grid-template-columns: 1fr; }
   .inline-actions { grid-template-columns: repeat(2, 1fr); }
   .reminder-form,
   .message-form,

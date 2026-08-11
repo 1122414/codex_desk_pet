@@ -101,8 +101,8 @@ class Tab5Ui {
   void drawThemeScene(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawThemeMotion(std::uint64_t now_ms);
   void drawStandbyScene(const Snapshot& snapshot, std::uint64_t now_ms);
-  void drawWeatherCard();
-  void drawNewsCard();
+  void drawWeatherCard(const WeatherSummary& weather);
+  void drawNewsCard(const NewsSummary& news);
   void drawPetPanel(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawFocusPage(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawFocusCountdown(const Snapshot& snapshot, std::uint64_t now_ms);

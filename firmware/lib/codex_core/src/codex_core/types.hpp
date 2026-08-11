@@ -204,6 +204,48 @@ struct SceneSummary {
   std::string icon;
 };
 
+struct WeatherHourSummary {
+  std::string time;
+  std::int16_t temperature_c = 0;
+  std::uint16_t weather_code = 0;
+};
+
+struct WeatherSummary {
+  bool enabled = false;
+  std::string status = "disabled";
+  std::string location_label;
+  std::int16_t temperature_c = 0;
+  std::uint16_t weather_code = 0;
+  std::string condition;
+  std::int16_t minimum_c = 0;
+  std::int16_t maximum_c = 0;
+  bool precipitation_available = false;
+  std::uint8_t precipitation_probability = 0;
+  std::string air_quality;
+  std::vector<WeatherHourSummary> hourly;
+  std::uint64_t updated_at = 0;
+  std::string error;
+
+  bool available() const {
+    return enabled && (status == "ready" || status == "stale");
+  }
+};
+
+struct NewsItemSummary {
+  std::string id;
+  std::string title;
+  std::string source;
+  std::uint64_t published_at = 0;
+};
+
+struct NewsSummary {
+  bool enabled = false;
+  std::string status = "disabled";
+  std::vector<NewsItemSummary> items;
+  std::uint64_t updated_at = 0;
+  std::string error;
+};
+
 struct AssistantEvent {
   bool present = false;
   std::string id;
@@ -224,6 +266,8 @@ struct AssistantState {
   std::uint16_t pending_reminder_count = 0;
   ReminderSummary next_reminder;
   CalendarSummary calendar;
+  WeatherSummary weather;
+  NewsSummary news;
   AssistantEvent event;
 };
 

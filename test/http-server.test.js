@@ -138,6 +138,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     decideCommand: async (requestId, decision) => ({ requestId, decision }),
   };
   let settingsRefreshes = 0;
+  let homeInformationRefreshes = 0;
   let immediateObservations = 0;
   let careStops = 0;
   let voiceStops = 0;
@@ -176,6 +177,13 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
       data: { private: true },
     }].slice(-limit),
   };
+  const homeInformationService = {
+    refresh: async () => ({
+      weather: { enabled: false, status: "disabled" },
+      news: { enabled: false, status: "disabled", items: [] },
+    }),
+    refreshSettings: async () => { homeInformationRefreshes += 1; },
+  };
   const server = new DeskHttpServer({
     store,
     bridge,
@@ -192,6 +200,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     focusService,
     reminderScheduler,
     dailySummaryService,
+    homeInformationService,
     sceneService,
   });
   const address = await server.listen({ port: 0 });
@@ -213,6 +222,8 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   assert.match(pageText, /id="calendar-toggle"/);
   assert.match(pageText, /id="care-persona"/);
   assert.match(pageText, /id="care-app-presets"/);
+  assert.match(pageText, /id="weather-location"/);
+  assert.match(pageText, /id="news-feeds"/);
   assert.match(pageText, /id="start-pairing"/);
   assert.match(pageText, /href="\/debug"/);
   assert.doesNotMatch(pageText, /ANIMATION LAB/);
@@ -280,6 +291,9 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   const initialAssistantSettings = (await assistantSettingsResponse.json()).assistant;
   assert.equal(initialAssistantSettings.calendarEnabled, false);
   assert.equal(initialAssistantSettings.focusPresets.length, 2);
+  const homeInformationResponse = await fetch(`${base}/api/home-information`);
+  assert.equal(homeInformationResponse.status, 200);
+  assert.equal((await homeInformationResponse.json()).weather.status, "disabled");
   const initialFocusResponse = await fetch(`${base}/api/focus`);
   assert.equal(initialFocusResponse.status, 200);
   assert.equal((await initialFocusResponse.json()).focus.status, "idle");
@@ -559,6 +573,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   const savedAssistant = (await savedAssistantSettings.json()).assistant;
   assert.equal(savedAssistant.calendarEnabled, true);
   assert.equal(savedAssistant.eventSpeechEnabled, false);
+  assert.equal(homeInformationRefreshes, 1);
   assert.equal(store.snapshot().assistant.calendar.enabled, true);
   assert.equal(store.snapshot().assistant.calendar.status, "ready");
   const calendarResponse = await fetch(`${base}/api/calendar`);

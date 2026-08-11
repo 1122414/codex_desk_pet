@@ -1,0 +1,403 @@
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import {
+  fetchBoundedHttps,
+  fetchBoundedJson,
+} from "./bounded-https-client.js";
+
+const REFRESH_INTERVAL_MS = 15 * 60 * 1_000;
+const WEATHER_STALE_AFTER_MS = 6 * 60 * 60 * 1_000;
+const NEWS_STALE_AFTER_MS = 24 * 60 * 60 * 1_000;
+
+function boundedText(value, maximum) {
+  return typeof value === "string"
+    ? value.replace(/\s+/g, " ").trim().slice(0, maximum)
+    : "";
+}
+
+function finiteNumber(value, minimum, maximum) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= minimum && number <= maximum ? number : null;
+}
+
+export function weatherCondition(code) {
+  if (code === 0) return "晴";
+  if ([1, 2].includes(code)) return "多云";
+  if (code === 3) return "阴";
+  if ([45, 48].includes(code)) return "有雾";
+  if ([51, 53, 55, 56, 57].includes(code)) return "毛毛雨";
+  if ([61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return "下雨";
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return "下雪";
+  if ([95, 96, 99].includes(code)) return "雷雨";
+  return "天气未知";
+}
+
+function airQualityLabel(aqi) {
+  if (aqi === null) return "--";
+  if (aqi <= 50) return "良";
+  if (aqi <= 100) return "中";
+  if (aqi <= 150) return "敏感人群不佳";
+  if (aqi <= 200) return "不佳";
+  if (aqi <= 300) return "很差";
+  return "危险";
+}
+
+function weatherUrl(settings) {
+  const url = new URL("https://api.open-meteo.com/v1/forecast");
+  url.searchParams.set("latitude", String(settings.latitude));
+  url.searchParams.set("longitude", String(settings.longitude));
+  url.searchParams.set(
+    "current",
+    "temperature_2m,weather_code,precipitation_probability",
+  );
+  url.searchParams.set(
+    "hourly",
+    "temperature_2m,weather_code,precipitation_probability",
+  );
+  url.searchParams.set("daily", "temperature_2m_max,temperature_2m_min");
+  url.searchParams.set("forecast_days", "2");
+  url.searchParams.set("timezone", "auto");
+  return url;
+}
+
+function airQualityUrl(settings) {
+  const url = new URL("https://air-quality-api.open-meteo.com/v1/air-quality");
+  url.searchParams.set("latitude", String(settings.latitude));
+  url.searchParams.set("longitude", String(settings.longitude));
+  url.searchParams.set("current", "us_aqi");
+  url.searchParams.set("timezone", "auto");
+  return url;
+}
+
+export class OpenMeteoClient {
+  constructor({ fetchJson = fetchBoundedJson } = {}) {
+    this.fetchJson = fetchJson;
+  }
+
+  async current(settings) {
+    const [forecast, airResult] = await Promise.all([
+      this.fetchJson(weatherUrl(settings), { maximumBytes: 96 * 1024 }),
+      this.fetchJson(airQualityUrl(settings), { maximumBytes: 32 * 1024 })
+        .catch(() => null),
+    ]);
+    const temperatureC = finiteNumber(forecast?.current?.temperature_2m, -100, 100);
+    const weatherCode = finiteNumber(forecast?.current?.weather_code, 0, 999);
+    const minimumC = finiteNumber(forecast?.daily?.temperature_2m_min?.[0], -100, 100);
+    const maximumC = finiteNumber(forecast?.daily?.temperature_2m_max?.[0], -100, 100);
+    if ([temperatureC, weatherCode, minimumC, maximumC].includes(null)) {
+      throw new Error("天气响应缺少必要字段");
+    }
+    const times = Array.isArray(forecast?.hourly?.time) ? forecast.hourly.time : [];
+    const temperatures = Array.isArray(forecast?.hourly?.temperature_2m)
+      ? forecast.hourly.temperature_2m
+      : [];
+    const codes = Array.isArray(forecast?.hourly?.weather_code)
+      ? forecast.hourly.weather_code
+      : [];
+    const currentTime = boundedText(forecast?.current?.time, 32);
+    let firstIndex = times.findIndex((time) => String(time) >= currentTime);
+    if (firstIndex < 0) firstIndex = 0;
+    const hourly = [];
+    for (let index = firstIndex; index < times.length && hourly.length < 4; index += 3) {
+      const temperature = finiteNumber(temperatures[index], -100, 100);
+      const code = finiteNumber(codes[index], 0, 999);
+      const time = boundedText(times[index], 32);
+      if (temperature === null || code === null || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(time)) continue;
+      hourly.push({
+        time: time.slice(11, 16),
+        temperatureC: Math.round(temperature),
+        weatherCode: Math.round(code),
+      });
+    }
+    const aqi = finiteNumber(airResult?.current?.us_aqi, 0, 1_000);
+    const precipitation = finiteNumber(
+      forecast?.current?.precipitation_probability,
+      0,
+      100,
+    );
+    return {
+      locationLabel: settings.locationLabel,
+      temperatureC: Math.round(temperatureC),
+      weatherCode: Math.round(weatherCode),
+      condition: weatherCondition(Math.round(weatherCode)),
+      minimumC: Math.round(minimumC),
+      maximumC: Math.round(maximumC),
+      precipitationProbability: precipitation === null ? null : Math.round(precipitation),
+      airQualityIndex: aqi === null ? null : Math.round(aqi),
+      airQuality: airQualityLabel(aqi),
+      hourly,
+    };
+  }
+}
+
+function decodeXmlText(value) {
+  const source = String(value ?? "")
+    .replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/i, "$1")
+    .replace(/<[^>]*>/g, " ");
+  return source.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (match, entity) => {
+    const normalized = entity.toLowerCase();
+    if (normalized === "amp") return "&";
+    if (normalized === "lt") return "<";
+    if (normalized === "gt") return ">";
+    if (normalized === "quot") return '"';
+    if (normalized === "apos") return "'";
+    const codePoint = normalized.startsWith("#x")
+      ? Number.parseInt(normalized.slice(2), 16)
+      : Number.parseInt(normalized.slice(1), 10);
+    return Number.isInteger(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
+      ? String.fromCodePoint(codePoint)
+      : match;
+  });
+}
+
+function tagValue(block, names) {
+  for (const name of names) {
+    const match = block.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${name}>`, "i"));
+    if (match) return match[1];
+  }
+  return "";
+}
+
+function itemLink(block) {
+  const atom = block.match(/<link\b[^>]*\bhref=["']([^"']+)["'][^>]*>/i)?.[1];
+  const rss = decodeXmlText(tagValue(block, ["link"]));
+  const raw = decodeXmlText(atom || rss);
+  try {
+    const url = new URL(raw);
+    if (!["https:", "http:"].includes(url.protocol)) return "";
+    url.username = "";
+    url.password = "";
+    url.hash = "";
+    return url.toString().slice(0, 2_048);
+  } catch {
+    return "";
+  }
+}
+
+export function parseFeed(xml, { sourceId, sourceLabel }) {
+  const text = Buffer.isBuffer(xml) ? xml.toString("utf8") : String(xml ?? "");
+  if (text.length > 300_000 || !/<(?:rss|feed|rdf:RDF)\b/i.test(text)) {
+    throw new Error("订阅源不是受支持的 RSS 或 Atom 文档");
+  }
+  const blocks = [
+    ...text.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi),
+    ...text.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi),
+  ].slice(0, 20);
+  const items = [];
+  for (const match of blocks) {
+    const block = match[1];
+    const title = boundedText(decodeXmlText(tagValue(block, ["title"])), 120);
+    if (!title) continue;
+    const link = itemLink(block);
+    const dateText = boundedText(
+      decodeXmlText(tagValue(block, ["pubDate", "published", "updated", "dc:date"])),
+      80,
+    );
+    const parsedDate = Date.parse(dateText);
+    items.push({
+      id: createHash("sha256")
+        .update(`${sourceId}\n${link || title}`)
+        .digest("hex")
+        .slice(0, 24),
+      title,
+      source: boundedText(sourceLabel, 48),
+      publishedAt: Number.isFinite(parsedDate) ? parsedDate : null,
+      link,
+    });
+    if (items.length >= 10) break;
+  }
+  if (items.length === 0) throw new Error("订阅源没有可用条目");
+  return items;
+}
+
+export class FeedClient {
+  constructor({ fetchText = fetchBoundedHttps } = {}) {
+    this.fetchText = fetchText;
+  }
+
+  async latest(feeds) {
+    const results = await Promise.allSettled(feeds.map(async (feed) => {
+      const response = await this.fetchText(feed.url, { maximumBytes: 256 * 1024 });
+      if (response.contentType.includes("text/html")) {
+        throw new Error("订阅源返回了 HTML 页面");
+      }
+      return parseFeed(response.body, {
+        sourceId: feed.id,
+        sourceLabel: feed.label,
+      });
+    }));
+    const items = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+    if (items.length === 0) throw new Error("所有资讯订阅源均不可用");
+    const seen = new Set();
+    return items
+      .sort((left, right) => (right.publishedAt ?? 0) - (left.publishedAt ?? 0))
+      .filter((item) => {
+        const key = item.title.toLocaleLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 6);
+  }
+}
+
+function disabledWeather() {
+  return {
+    enabled: false,
+    status: "disabled",
+    locationLabel: "",
+    temperatureC: null,
+    weatherCode: null,
+    condition: "",
+    minimumC: null,
+    maximumC: null,
+    precipitationProbability: null,
+    airQualityIndex: null,
+    airQuality: "",
+    hourly: [],
+    updatedAt: null,
+    error: null,
+  };
+}
+
+function disabledNews() {
+  return {
+    enabled: false,
+    status: "disabled",
+    items: [],
+    updatedAt: null,
+    error: null,
+  };
+}
+
+export class HomeInformationService extends EventEmitter {
+  constructor({
+    settings,
+    store,
+    weatherClient = new OpenMeteoClient(),
+    feedClient = new FeedClient(),
+    now = () => Date.now(),
+    refreshIntervalMs = REFRESH_INTERVAL_MS,
+  }) {
+    super();
+    this.settings = settings;
+    this.store = store;
+    this.weatherClient = weatherClient;
+    this.feedClient = feedClient;
+    this.now = now;
+    this.refreshIntervalMs = refreshIntervalMs;
+    this.timer = null;
+    this.refreshPromise = null;
+    this.lastWeather = null;
+    this.lastNews = null;
+  }
+
+  async start() {
+    await this.refreshSettings();
+    this.timer = setInterval(() => {
+      void this.refresh().catch((error) => this.emit("diagnostic", error.message));
+    }, this.refreshIntervalMs);
+    this.timer.unref?.();
+  }
+
+  async refreshSettings() {
+    const assistant = (await this.settings.load()).assistant;
+    const available = assistant.weather.enabled || assistant.news.enabled;
+    this.store.setRuntimeCapabilities(
+      { deskAssistant: available },
+      { source: "home-information" },
+    );
+    return this.refresh(assistant);
+  }
+
+  async refresh(assistantSettings = null) {
+    if (this.refreshPromise) return this.refreshPromise;
+    this.refreshPromise = this.#refresh(assistantSettings).finally(() => {
+      this.refreshPromise = null;
+    });
+    return this.refreshPromise;
+  }
+
+  async #refresh(assistantSettings) {
+    const assistant = assistantSettings ?? (await this.settings.load()).assistant;
+    const [weather, news] = await Promise.all([
+      this.#weatherState(assistant.weather),
+      this.#newsState(assistant.news),
+    ]);
+    this.store.setAssistant({ weather, news });
+    return { weather, news };
+  }
+
+  async #weatherState(settings) {
+    if (!settings.enabled) {
+      this.lastWeather = null;
+      return disabledWeather();
+    }
+    const now = this.now();
+    try {
+      const current = await this.weatherClient.current(settings);
+      this.lastWeather = {
+        enabled: true,
+        status: "ready",
+        ...current,
+        updatedAt: now,
+        error: null,
+      };
+      return this.lastWeather;
+    } catch (error) {
+      this.emit("diagnostic", `天气同步失败：${error.message}`);
+      if (this.lastWeather && now - this.lastWeather.updatedAt <= WEATHER_STALE_AFTER_MS) {
+        return { ...this.lastWeather, status: "stale", error: boundedText(error.message, 240) };
+      }
+      return {
+        ...disabledWeather(),
+        enabled: true,
+        status: "failed",
+        locationLabel: settings.locationLabel,
+        updatedAt: now,
+        error: boundedText(error.message, 240),
+      };
+    }
+  }
+
+  async #newsState(settings) {
+    if (!settings.enabled) {
+      this.lastNews = null;
+      return disabledNews();
+    }
+    const now = this.now();
+    try {
+      const items = await this.feedClient.latest(settings.feeds);
+      this.lastNews = {
+        enabled: true,
+        status: "ready",
+        items,
+        updatedAt: now,
+        error: null,
+      };
+      return this.lastNews;
+    } catch (error) {
+      this.emit("diagnostic", `资讯同步失败：${error.message}`);
+      if (this.lastNews && now - this.lastNews.updatedAt <= NEWS_STALE_AFTER_MS) {
+        return { ...this.lastNews, status: "stale", error: boundedText(error.message, 240) };
+      }
+      return {
+        ...disabledNews(),
+        enabled: true,
+        status: "failed",
+        updatedAt: now,
+        error: boundedText(error.message, 240),
+      };
+    }
+  }
+
+  close() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.store.setRuntimeCapabilities(
+      { deskAssistant: false },
+      { source: "home-information" },
+    );
+  }
+}

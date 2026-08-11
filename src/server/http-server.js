@@ -116,6 +116,7 @@ export class DeskHttpServer {
     focusService = null,
     reminderScheduler = null,
     dailySummaryService = null,
+    homeInformationService = null,
     sceneService = null,
     publicDirectory = path.join(PROJECT_ROOT, "public"),
   }) {
@@ -134,6 +135,7 @@ export class DeskHttpServer {
     this.focusService = focusService;
     this.reminderScheduler = reminderScheduler;
     this.dailySummaryService = dailySummaryService;
+    this.homeInformationService = homeInformationService;
     this.sceneService = sceneService;
     this.publicDirectory = path.resolve(publicDirectory);
     this.#server = createServer((req, res) => {
@@ -225,6 +227,11 @@ export class DeskHttpServer {
     }
     if (req.method === "GET" && route === "/api/assistant/settings") {
       json(res, 200, { assistant: (await this.settings.load()).assistant });
+      return;
+    }
+    if (req.method === "GET" && route === "/api/home-information") {
+      if (!this.homeInformationService) throw new HttpError(503, "天气与资讯服务不可用");
+      json(res, 200, await this.homeInformationService.refresh());
       return;
     }
     if (req.method === "GET" && route === "/api/focus") {
@@ -501,6 +508,7 @@ export class DeskHttpServer {
           const saved = await this.settings.save({ assistant });
           this.store.setAssistant(saved.assistant);
           if (this.dailySummaryService?.available) await this.dailySummaryService.refreshSettings();
+          if (this.homeInformationService) await this.homeInformationService.refreshSettings();
           json(res, 200, { ok: true, assistant: saved.assistant });
         } catch (error) {
           throw new HttpError(

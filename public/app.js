@@ -10,7 +10,9 @@ const elements = Object.fromEntries([
   "wifi-device-id", "wifi-ssid", "wifi-password", "bridge-host", "bridge-port",
   "provision-wifi", "care-save", "care-minimum-minutes", "care-maximum-minutes",
   "care-auto-listen-seconds", "care-persona", "care-action-list", "care-app-presets",
-  "care-media-presets", "care-observe-now", "care-stop", "toast",
+  "care-media-presets", "care-observe-now", "care-stop", "toast", "home-info-save",
+  "weather-enabled", "weather-location", "weather-latitude", "weather-longitude",
+  "weather-settings-status", "news-enabled", "news-feeds", "news-settings-status",
 ].map((id) => [id, document.getElementById(id)]));
 
 const FOCUS_LABELS = {
@@ -131,6 +133,7 @@ function renderSnapshot(nextSnapshot) {
   renderFocus(snapshot.assistant?.focus);
   renderNext(snapshot.assistant);
   renderPrivacy(snapshot.assistant, snapshot.care);
+  renderHomeInformationStatus(snapshot.assistant);
 
   const quota = snapshot.quota;
   elements["quota-remaining"].textContent = quota?.available
@@ -232,6 +235,38 @@ function renderCareSettings() {
   for (const checkbox of elements["care-action-list"].querySelectorAll("input")) {
     checkbox.checked = careSettings.allowedActions.includes(checkbox.value);
   }
+}
+
+function renderHomeInformationSettings() {
+  if (!assistantSettings) return;
+  const weather = assistantSettings.weather || {};
+  const news = assistantSettings.news || {};
+  elements["weather-enabled"].checked = Boolean(weather.enabled);
+  elements["weather-location"].value = weather.locationLabel || "";
+  elements["weather-latitude"].value = weather.latitude ?? "";
+  elements["weather-longitude"].value = weather.longitude ?? "";
+  elements["news-enabled"].checked = Boolean(news.enabled);
+  elements["news-feeds"].value = formatPresetLines(news.feeds || [], "url");
+  renderHomeInformationStatus(snapshot?.assistant);
+}
+
+function renderHomeInformationStatus(assistant) {
+  const weather = assistant?.weather;
+  const news = assistant?.news;
+  elements["weather-settings-status"].textContent = {
+    disabled: "未启用",
+    loading: "正在同步天气…",
+    ready: `${weather?.locationLabel || "已配置"} · ${weather?.condition || "已同步"} ${weather?.temperatureC ?? "--"}°`,
+    stale: `暂时使用缓存 · ${weather?.error || "同步失败"}`,
+    failed: weather?.error || "天气同步失败",
+  }[weather?.status] || "尚未配置";
+  elements["news-settings-status"].textContent = {
+    disabled: "未启用",
+    loading: "正在同步资讯…",
+    ready: `已同步 ${news?.items?.length || 0} 条资讯`,
+    stale: `暂时使用缓存 · ${news?.error || "同步失败"}`,
+    failed: news?.error || "资讯同步失败",
+  }[news?.status] || "尚未配置";
 }
 
 async function focusAction(action, body = {}) {
@@ -373,6 +408,7 @@ async function loadSettings() {
   careSettings = careResult.care;
   renderFocusPresets();
   renderCareSettings();
+  renderHomeInformationSettings();
 }
 
 async function updateAssistantSetting(key, value) {
@@ -423,6 +459,35 @@ async function saveCareSettings() {
     showToast("陪伴与白名单预设已保存");
   } catch (error) {
     showToast(error.message);
+  }
+}
+
+async function saveHomeInformationSettings() {
+  const latitudeText = elements["weather-latitude"].value.trim();
+  const longitudeText = elements["weather-longitude"].value.trim();
+  const weather = {
+    enabled: elements["weather-enabled"].checked,
+    locationLabel: elements["weather-location"].value.trim(),
+    latitude: latitudeText ? Number(latitudeText) : null,
+    longitude: longitudeText ? Number(longitudeText) : null,
+  };
+  try {
+    const news = {
+      enabled: elements["news-enabled"].checked,
+      feeds: parsePresetLines(elements["news-feeds"].value, "url", "资讯订阅源"),
+    };
+    if (news.feeds.length > 8) throw new Error("资讯订阅源最多允许 8 项");
+    elements["home-info-save"].disabled = true;
+    elements["home-info-save"].textContent = "正在刷新…";
+    const result = await mutate("/api/assistant/settings", { assistant: { weather, news } });
+    assistantSettings = result.assistant;
+    renderHomeInformationSettings();
+    showToast("主页天气与资讯已保存");
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    elements["home-info-save"].disabled = false;
+    elements["home-info-save"].textContent = "保存并刷新";
   }
 }
 
@@ -616,6 +681,7 @@ function bindInteractions() {
   elements["care-save"].addEventListener("click", saveCareSettings);
   elements["care-observe-now"].addEventListener("click", observeNow);
   elements["care-stop"].addEventListener("click", stopCareConversation);
+  elements["home-info-save"].addEventListener("click", saveHomeInformationSettings);
   elements["start-pairing"].addEventListener("click", startPairing);
   elements["provision-wifi"].addEventListener("click", provisionWifi);
 }

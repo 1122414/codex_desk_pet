@@ -52,6 +52,8 @@ const ASSISTANT_SETTING_KEYS = new Set([
   "voiceReminderEnabled",
   "focusPresets",
   "scenes",
+  "weather",
+  "news",
 ]);
 
 export const DEFAULT_FOCUS_PRESETS = Object.freeze([
@@ -65,6 +67,16 @@ export const DEFAULT_ASSISTANT_SETTINGS = Object.freeze({
   voiceReminderEnabled: true,
   focusPresets: DEFAULT_FOCUS_PRESETS,
   scenes: Object.freeze([]),
+  weather: Object.freeze({
+    enabled: false,
+    locationLabel: "",
+    latitude: null,
+    longitude: null,
+  }),
+  news: Object.freeze({
+    enabled: false,
+    feeds: Object.freeze([]),
+  }),
 });
 
 export const DEFAULT_CARE_SETTINGS = Object.freeze({
@@ -203,6 +215,82 @@ function validateScenes(value, focusPresets) {
   });
 }
 
+function validateWeatherSettings(value, current) {
+  requireExactObject(
+    value,
+    ["enabled", "locationLabel", "latitude", "longitude"],
+    "天气设置",
+  );
+  const next = { ...current };
+  if (Object.hasOwn(value, "enabled")) {
+    requireBoolean(value.enabled, "天气开关");
+    next.enabled = value.enabled;
+  }
+  if (Object.hasOwn(value, "locationLabel")) {
+    if (typeof value.locationLabel !== "string") throw new TypeError("天气位置名称必须是文本");
+    const label = value.locationLabel.trim();
+    if (label.length > 64) throw new RangeError("天气位置名称不能超过 64 个字符");
+    next.locationLabel = label;
+  }
+  for (const [key, minimum, maximum, label] of [
+    ["latitude", -90, 90, "纬度"],
+    ["longitude", -180, 180, "经度"],
+  ]) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (value[key] === null) {
+      next[key] = null;
+      continue;
+    }
+    if (typeof value[key] !== "number" || !Number.isFinite(value[key]) ||
+        value[key] < minimum || value[key] > maximum) {
+      throw new RangeError(`${label}必须是 ${minimum}～${maximum} 的数字`);
+    }
+    next[key] = Math.round(value[key] * 100_000) / 100_000;
+  }
+  if (next.enabled && (!next.locationLabel || next.latitude === null || next.longitude === null)) {
+    throw new TypeError("启用天气前必须填写位置名称、纬度和经度");
+  }
+  return next;
+}
+
+function validateNewsSettings(value, current) {
+  requireExactObject(value, ["enabled", "feeds"], "资讯设置");
+  const next = { ...current };
+  if (Object.hasOwn(value, "enabled")) {
+    requireBoolean(value.enabled, "资讯开关");
+    next.enabled = value.enabled;
+  }
+  if (Object.hasOwn(value, "feeds")) {
+    if (!Array.isArray(value.feeds) || value.feeds.length > 8) {
+      throw new TypeError("资讯订阅源必须是不超过 8 项的数组");
+    }
+    const ids = new Set();
+    next.feeds = value.feeds.map((feed) => {
+      requireExactObject(feed, ["id", "label", "url"], "资讯订阅源");
+      const id = requireIdentifier(feed.id, PRESET_ID_PATTERN, "资讯订阅源 ID");
+      if (ids.has(id)) throw new TypeError("资讯订阅源 ID 重复");
+      const label = requireLabel(feed.label, "资讯订阅源名称");
+      let url;
+      try {
+        url = new URL(typeof feed.url === "string" ? feed.url.trim() : "");
+      } catch {
+        throw new TypeError("资讯订阅源 URL 无效");
+      }
+      if (url.protocol !== "https:" || url.username || url.password ||
+          url.port || url.toString().length > 2_048) {
+        throw new TypeError("资讯订阅源只允许标准端口、无凭据的 HTTPS URL");
+      }
+      url.hash = "";
+      ids.add(id);
+      return { id, label, url: url.toString() };
+    });
+  }
+  if (next.enabled && next.feeds.length === 0) {
+    throw new TypeError("启用资讯前必须至少添加一个订阅源");
+  }
+  return next;
+}
+
 export function validateAssistantSettingsPatch(value, current = DEFAULT_ASSISTANT_SETTINGS) {
   if (!isRecord(value)) throw new TypeError("桌面助理设置必须是对象");
   const unknownKey = Object.keys(value).find((key) => !ASSISTANT_SETTING_KEYS.has(key));
@@ -225,6 +313,12 @@ export function validateAssistantSettingsPatch(value, current = DEFAULT_ASSISTAN
     next.scenes = validateScenes(value.scenes, next.focusPresets);
   } else if (Object.hasOwn(value, "focusPresets")) {
     next.scenes = validateScenes(next.scenes, next.focusPresets);
+  }
+  if (Object.hasOwn(value, "weather")) {
+    next.weather = validateWeatherSettings(value.weather, next.weather);
+  }
+  if (Object.hasOwn(value, "news")) {
+    next.news = validateNewsSettings(value.news, next.news);
   }
   return next;
 }
@@ -400,6 +494,51 @@ function normalizeScenes(value, focusPresets) {
   return scenes;
 }
 
+function normalizeWeatherSettings(value) {
+  const candidate = isRecord(value) ? value : {};
+  const latitude = typeof candidate.latitude === "number" &&
+      Number.isFinite(candidate.latitude) && candidate.latitude >= -90 && candidate.latitude <= 90
+    ? Math.round(candidate.latitude * 100_000) / 100_000
+    : null;
+  const longitude = typeof candidate.longitude === "number" &&
+      Number.isFinite(candidate.longitude) && candidate.longitude >= -180 && candidate.longitude <= 180
+    ? Math.round(candidate.longitude * 100_000) / 100_000
+    : null;
+  const locationLabel = typeof candidate.locationLabel === "string"
+    ? candidate.locationLabel.trim().slice(0, 64)
+    : "";
+  return {
+    enabled: candidate.enabled === true && Boolean(locationLabel) && latitude !== null && longitude !== null,
+    locationLabel,
+    latitude,
+    longitude,
+  };
+}
+
+function normalizeNewsSettings(value) {
+  const candidate = isRecord(value) ? value : {};
+  const feeds = [];
+  const ids = new Set();
+  for (const feed of Array.isArray(candidate.feeds) ? candidate.feeds : []) {
+    try {
+      const normalized = validateNewsSettings(
+        { feeds: [feed] },
+        { enabled: false, feeds: [] },
+      ).feeds[0];
+      if (ids.has(normalized.id)) continue;
+      ids.add(normalized.id);
+      feeds.push(normalized);
+    } catch {
+      continue;
+    }
+    if (feeds.length >= 8) break;
+  }
+  return {
+    enabled: candidate.enabled === true && feeds.length > 0,
+    feeds,
+  };
+}
+
 export function normalizeAssistantSettings(value = {}) {
   const candidate = isRecord(value) ? value : {};
   const focusPresets = normalizeFocusPresets(candidate.focusPresets);
@@ -415,6 +554,8 @@ export function normalizeAssistantSettings(value = {}) {
       : candidate.voiceReminderEnabled === true,
     focusPresets,
     scenes: normalizeScenes(candidate.scenes, focusPresets),
+    weather: normalizeWeatherSettings(candidate.weather),
+    news: normalizeNewsSettings(candidate.news),
   };
 }
 

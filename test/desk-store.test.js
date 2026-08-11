@@ -173,6 +173,53 @@ test("desktop assistant capability remains true while any contributing service i
   assert.equal(store.snapshot().capabilities.deskAssistant, false);
 });
 
+test("desk store exposes bounded weather and news states without leaking mutable arrays", () => {
+  const store = new DeskStore();
+  store.setAssistant({
+    weather: {
+      enabled: true,
+      status: "ready",
+      locationLabel: "上海".repeat(40),
+      temperatureC: 26,
+      weatherCode: 2,
+      condition: "多云",
+      minimumC: 21,
+      maximumC: 29,
+      precipitationProbability: 35,
+      airQualityIndex: 42,
+      airQuality: "良",
+      hourly: Array.from({ length: 8 }, (_, index) => ({
+        time: `${String(index).padStart(2, "0")}:00`,
+        temperatureC: 22 + index,
+        weatherCode: index,
+      })),
+      updatedAt: 2_000,
+    },
+    news: {
+      enabled: true,
+      status: "ready",
+      items: Array.from({ length: 9 }, (_, index) => ({
+        id: `item-${index}`,
+        title: `资讯 ${index}`,
+        source: "测试源",
+        publishedAt: 1_000 + index,
+        link: `https://example.com/${index}`,
+      })),
+      updatedAt: 2_000,
+    },
+  });
+
+  const first = store.snapshot();
+  assert.equal(first.assistant.weather.locationLabel.length, 64);
+  assert.equal(first.assistant.weather.hourly.length, 4);
+  assert.equal(first.assistant.news.items.length, 6);
+  first.assistant.weather.hourly[0].temperatureC = -99;
+  first.assistant.news.items[0].title = "已修改";
+  const second = store.snapshot();
+  assert.equal(second.assistant.weather.hourly[0].temperatureC, 22);
+  assert.equal(second.assistant.news.items[0].title, "资讯 0");
+});
+
 test("desk store exposes a bounded multi-task snapshot with plan progress and clock", () => {
   const store = new DeskStore();
   store.replaceThreads(Array.from({ length: 15 }, (_, index) => ({

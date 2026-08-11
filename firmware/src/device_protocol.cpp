@@ -1189,6 +1189,78 @@ void DeviceProtocolClient::handleSnapshot(const JsonObjectConst payload) {
             snapshot.assistant.calendar.next_event.starts_at > 0;
       }
     }
+    if (assistant["weather"].is<JsonObjectConst>()) {
+      const auto weather = assistant["weather"].as<JsonObjectConst>();
+      snapshot.assistant.weather.enabled = weather["enabled"] | false;
+      snapshot.assistant.weather.status =
+          boundedString(weather["status"] | "disabled", 16);
+      snapshot.assistant.weather.location_label =
+          boundedString(weather["locationLabel"] | "", 64);
+      snapshot.assistant.weather.temperature_c = static_cast<std::int16_t>(
+          std::clamp<int>(weather["temperatureC"] | 0, -100, 100));
+      snapshot.assistant.weather.weather_code = static_cast<std::uint16_t>(
+          std::clamp<int>(weather["weatherCode"] | 0, 0, 999));
+      snapshot.assistant.weather.condition =
+          boundedString(weather["condition"] | "", 32);
+      snapshot.assistant.weather.minimum_c = static_cast<std::int16_t>(
+          std::clamp<int>(weather["minimumC"] | 0, -100, 100));
+      snapshot.assistant.weather.maximum_c = static_cast<std::int16_t>(
+          std::clamp<int>(weather["maximumC"] | 0, -100, 100));
+      snapshot.assistant.weather.precipitation_available =
+          !weather["precipitationProbability"].isNull();
+      snapshot.assistant.weather.precipitation_probability =
+          static_cast<std::uint8_t>(std::clamp<int>(
+              weather["precipitationProbability"] | 0, 0, 100));
+      snapshot.assistant.weather.air_quality =
+          boundedString(weather["airQuality"] | "", 32);
+      snapshot.assistant.weather.updated_at =
+          weather["updatedAt"].as<std::uint64_t>();
+      snapshot.assistant.weather.error =
+          boundedString(weather["error"] | "", 240);
+      if (weather["hourly"].is<JsonArrayConst>()) {
+        const auto hourly = weather["hourly"].as<JsonArrayConst>();
+        const auto count = std::min<std::size_t>(hourly.size(), 4);
+        snapshot.assistant.weather.hourly.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+          const auto value = hourly[index].as<JsonObjectConst>();
+          WeatherHourSummary hour;
+          hour.time = boundedString(value["time"] | "", 5);
+          hour.temperature_c = static_cast<std::int16_t>(
+              std::clamp<int>(value["temperatureC"] | 0, -100, 100));
+          hour.weather_code = static_cast<std::uint16_t>(
+              std::clamp<int>(value["weatherCode"] | 0, 0, 999));
+          if (!hour.time.empty()) {
+            snapshot.assistant.weather.hourly.push_back(std::move(hour));
+          }
+        }
+      }
+    }
+    if (assistant["news"].is<JsonObjectConst>()) {
+      const auto news = assistant["news"].as<JsonObjectConst>();
+      snapshot.assistant.news.enabled = news["enabled"] | false;
+      snapshot.assistant.news.status =
+          boundedString(news["status"] | "disabled", 16);
+      snapshot.assistant.news.updated_at =
+          news["updatedAt"].as<std::uint64_t>();
+      snapshot.assistant.news.error =
+          boundedString(news["error"] | "", 240);
+      if (news["items"].is<JsonArrayConst>()) {
+        const auto items = news["items"].as<JsonArrayConst>();
+        const auto count = std::min<std::size_t>(items.size(), 6);
+        snapshot.assistant.news.items.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+          const auto value = items[index].as<JsonObjectConst>();
+          NewsItemSummary item;
+          item.id = boundedString(value["id"] | "", 64);
+          item.title = boundedString(value["title"] | "", 120);
+          item.source = boundedString(value["source"] | "", 48);
+          item.published_at = value["publishedAt"].as<std::uint64_t>();
+          if (!item.id.empty() && !item.title.empty()) {
+            snapshot.assistant.news.items.push_back(std::move(item));
+          }
+        }
+      }
+    }
     if (assistant["event"].is<JsonObjectConst>()) {
       const auto event = assistant["event"].as<JsonObjectConst>();
       snapshot.assistant.event.id =

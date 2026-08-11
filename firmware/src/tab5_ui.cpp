@@ -241,6 +241,34 @@ std::uint64_t renderFingerprint(
   hashValue(hash, snapshot.assistant.calendar.next_event.ends_at);
   hashValue(hash, snapshot.assistant.calendar.all_day_count);
   hashString(hash, snapshot.assistant.calendar.error);
+  hashValue(hash, snapshot.assistant.weather.enabled);
+  hashString(hash, snapshot.assistant.weather.status);
+  hashString(hash, snapshot.assistant.weather.location_label);
+  hashValue(hash, snapshot.assistant.weather.temperature_c);
+  hashValue(hash, snapshot.assistant.weather.weather_code);
+  hashString(hash, snapshot.assistant.weather.condition);
+  hashValue(hash, snapshot.assistant.weather.minimum_c);
+  hashValue(hash, snapshot.assistant.weather.maximum_c);
+  hashValue(hash, snapshot.assistant.weather.precipitation_available);
+  hashValue(hash, snapshot.assistant.weather.precipitation_probability);
+  hashString(hash, snapshot.assistant.weather.air_quality);
+  hashValue(hash, snapshot.assistant.weather.updated_at);
+  hashString(hash, snapshot.assistant.weather.error);
+  for (const auto& hour : snapshot.assistant.weather.hourly) {
+    hashString(hash, hour.time);
+    hashValue(hash, hour.temperature_c);
+    hashValue(hash, hour.weather_code);
+  }
+  hashValue(hash, snapshot.assistant.news.enabled);
+  hashString(hash, snapshot.assistant.news.status);
+  hashValue(hash, snapshot.assistant.news.updated_at);
+  hashString(hash, snapshot.assistant.news.error);
+  for (const auto& item : snapshot.assistant.news.items) {
+    hashString(hash, item.id);
+    hashString(hash, item.title);
+    hashString(hash, item.source);
+    hashValue(hash, item.published_at);
+  }
   hashValue(hash, snapshot.assistant.event.present);
   hashString(hash, snapshot.assistant.event.id);
   hashString(hash, snapshot.assistant.event.type);
@@ -970,8 +998,8 @@ void Tab5Ui::drawHome(
   canvas_.fillCircle(1110, 280, 2, border);
   canvas_.setTextDatum(top_left);
 
-  drawWeatherCard();
-  drawNewsCard();
+  drawWeatherCard(snapshot.assistant.weather);
+  drawNewsCard(snapshot.assistant.news);
   canvas_.setTextColor(kMuted, panel);
   canvas_.setTextSize(1);
 }
@@ -1081,7 +1109,7 @@ void Tab5Ui::drawStandbyScene(
   canvas_.setTextDatum(top_left);
 }
 
-void Tab5Ui::drawWeatherCard() {
+void Tab5Ui::drawWeatherCard(const WeatherSummary& weather) {
   const auto panel = themePanel(active_theme_);
   const auto panel_light = themePanelLight(active_theme_);
   const auto border = themeBorder(active_theme_);
@@ -1097,22 +1125,60 @@ void Tab5Ui::drawWeatherCard() {
   canvas_.setTextSize(1);
   canvas_.drawString("天气", 456, 390);
   canvas_.drawFastHLine(456, 422, 110, border);
-  canvas_.setTextColor(accent, panel);
-  canvas_.setTextSize(3);
-  canvas_.drawString("--°", 456, 446);
-  canvas_.setTextSize(1);
-  canvas_.setTextColor(kText, panel);
-  canvas_.drawString("等待配置", 458, 532);
-  canvas_.setTextColor(kMuted, panel);
-  canvas_.drawString("请在 Mac 端设置城市", 458, 570);
-  canvas_.fillRoundRect(456, 620, 272, 52, 12, panel_light);
-  canvas_.setTextDatum(middle_center);
-  canvas_.setTextColor(kMuted, panel_light);
-  canvas_.drawString("天气同步后显示预报", 592, 646);
+  if (!weather.enabled) {
+    canvas_.setTextColor(accent, panel);
+    canvas_.setTextSize(3);
+    canvas_.drawString("--°", 456, 446);
+    canvas_.setTextSize(1);
+    canvas_.setTextColor(kText, panel);
+    canvas_.drawString("等待配置", 458, 532);
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.drawString("请在 Mac 端设置城市", 458, 570);
+  } else if (!weather.available()) {
+    canvas_.setTextColor(accent, panel);
+    canvas_.setTextSize(2);
+    canvas_.drawString(weather.status == "loading" ? "同步中" : "暂不可用", 456, 454);
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.setTextSize(1);
+    drawWrapped(
+        String(weather.error.empty() ? "正在从 Mac 获取天气" : weather.error.c_str()),
+        456, 524, 272, 3, 30);
+  } else {
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.drawString(String(weather.location_label.c_str()), 590, 390);
+    canvas_.setTextColor(accent, panel);
+    canvas_.setTextSize(3);
+    canvas_.drawString(String(weather.temperature_c) + "°", 456, 444);
+    canvas_.setTextSize(1);
+    canvas_.setTextColor(kText, panel);
+    canvas_.drawString(String(weather.condition.c_str()), 574, 466);
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.drawString(
+        String(weather.minimum_c) + "° / " + String(weather.maximum_c) + "°",
+        574, 500);
+    canvas_.drawString(
+        "降水 " + String(weather.precipitation_available
+            ? String(weather.precipitation_probability) + "%"
+            : String("--")),
+        456, 548);
+    canvas_.drawString(
+        "空气 " + String(weather.air_quality.empty() ? "--" : weather.air_quality.c_str()),
+        610, 548);
+    const auto count = std::min<std::size_t>(weather.hourly.size(), 4);
+    for (std::size_t index = 0; index < count; ++index) {
+      const auto x = static_cast<std::int16_t>(456 + index * 68);
+      canvas_.fillRoundRect(x, 598, 62, 74, 10, panel_light);
+      canvas_.setTextDatum(top_center);
+      canvas_.setTextColor(kMuted, panel_light);
+      canvas_.drawString(String(weather.hourly[index].time.c_str()), x + 31, 608);
+      canvas_.setTextColor(kText, panel_light);
+      canvas_.drawString(String(weather.hourly[index].temperature_c) + "°", x + 31, 642);
+    }
+  }
   canvas_.setTextDatum(top_left);
 }
 
-void Tab5Ui::drawNewsCard() {
+void Tab5Ui::drawNewsCard(const NewsSummary& news) {
   const auto panel = themePanel(active_theme_);
   const auto panel_light = themePanelLight(active_theme_);
   const auto border = themeBorder(active_theme_);
@@ -1127,22 +1193,48 @@ void Tab5Ui::drawNewsCard() {
   canvas_.setTextSize(1);
   canvas_.drawString("资讯", 792, 390);
   canvas_.drawFastHLine(792, 422, 110, border);
-  canvas_.fillRoundRect(792, 452, 54, 54, 12, panel_light);
-  canvas_.setTextColor(kText, panel);
-  canvas_.setTextSize(1);
-  canvas_.drawString("你的订阅源将在这里显示", 866, 450);
-  canvas_.setTextColor(kMuted, panel);
-  canvas_.drawString("聚合 RSS 与 Atom 资讯摘要", 866, 486);
-  canvas_.drawFastHLine(792, 534, 440, panel_light);
-  canvas_.fillRoundRect(792, 564, 54, 54, 12, panel_light);
-  canvas_.setTextColor(kText, panel);
-  canvas_.drawString("暂无新的资讯", 866, 562);
-  canvas_.setTextColor(kMuted, panel);
-  canvas_.drawString("请先在 Mac 端添加订阅源", 866, 598);
-  canvas_.setTextDatum(middle_center);
-  canvas_.setTextColor(border, panel_light);
-  canvas_.drawString("RSS", 819, 479);
-  canvas_.drawString("+", 819, 591);
+  if (!news.enabled || news.status == "loading" || news.status == "failed" ||
+      news.items.empty()) {
+    canvas_.fillRoundRect(792, 452, 54, 54, 12, panel_light);
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(border, panel_light);
+    canvas_.drawString(news.enabled ? "…" : "RSS", 819, 479);
+    canvas_.setTextDatum(top_left);
+    canvas_.setTextColor(kText, panel);
+    canvas_.drawString(
+        !news.enabled
+            ? "等待添加订阅源"
+            : news.status == "loading" ? "正在同步资讯" : "资讯暂不可用",
+        866, 450);
+    canvas_.setTextColor(kMuted, panel);
+    drawWrapped(
+        String(news.error.empty()
+            ? "请在 Mac 端配置 RSS 或 Atom"
+            : news.error.c_str()),
+        866, 486, 350, 3, 30);
+    canvas_.setTextDatum(top_left);
+    return;
+  }
+  const auto count = std::min<std::size_t>(news.items.size(), 2);
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto top = static_cast<std::int16_t>(452 + index * 126);
+    canvas_.fillRoundRect(792, top, 54, 54, 12, panel_light);
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(border, panel_light);
+    canvas_.drawString(String(index + 1), 819, top + 27);
+    canvas_.setTextDatum(top_left);
+    canvas_.setTextColor(kText, panel);
+    drawWrapped(String(news.items[index].title.c_str()), 866, top - 2, 350, 2, 29);
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.drawString(
+        String(news.items[index].source.empty() ? "订阅资讯" : news.items[index].source.c_str()),
+        866, top + 66);
+    if (index == 0) canvas_.drawFastHLine(792, 558, 440, panel_light);
+  }
+  if (news.status == "stale") {
+    canvas_.setTextColor(kOrange, panel);
+    canvas_.drawString("缓存", 1182, 390);
+  }
   canvas_.setTextDatum(top_left);
 }
 

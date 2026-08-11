@@ -49,6 +49,13 @@ const ASSISTANT_EVENT_PRIORITIES = Object.freeze({
 });
 const ASSISTANT_FOCUS_STATUSES = new Set(["idle", "focusing", "resting", "paused"]);
 const ASSISTANT_CALENDAR_STATUSES = new Set(["disabled", "unavailable", "denied", "ready", "failed"]);
+const ASSISTANT_HOME_INFORMATION_STATUSES = new Set([
+  "disabled",
+  "loading",
+  "ready",
+  "stale",
+  "failed",
+]);
 const ASSISTANT_EVENT_ACTIONS = new Set([
   "dismiss",
   "complete",
@@ -187,6 +194,81 @@ function normalizeSceneSummary(value) {
   return { id, label, icon };
 }
 
+function nullableAssistantNumber(value, minimum, maximum) {
+  return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum
+    ? value
+    : null;
+}
+
+function normalizeWeatherState(value) {
+  const weather = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const enabled = weather.enabled === true;
+  const status = ASSISTANT_HOME_INFORMATION_STATUSES.has(weather.status)
+    ? weather.status
+    : enabled ? "loading" : "disabled";
+  const hourly = [];
+  for (const candidate of Array.isArray(weather.hourly) ? weather.hourly : []) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+    const time = boundedAssistantText(candidate.time, 5);
+    const temperatureC = nullableAssistantNumber(candidate.temperatureC, -100, 100);
+    const weatherCode = nullableAssistantNumber(candidate.weatherCode, 0, 999);
+    if (!/^\d{2}:\d{2}$/.test(time) || temperatureC === null || weatherCode === null) continue;
+    hourly.push({
+      time,
+      temperatureC: Math.round(temperatureC),
+      weatherCode: Math.round(weatherCode),
+    });
+    if (hourly.length >= 4) break;
+  }
+  return {
+    enabled,
+    status: enabled ? status === "disabled" ? "loading" : status : "disabled",
+    locationLabel: boundedAssistantText(weather.locationLabel, 64),
+    temperatureC: nullableAssistantNumber(weather.temperatureC, -100, 100),
+    weatherCode: nullableAssistantNumber(weather.weatherCode, 0, 999),
+    condition: boundedAssistantText(weather.condition, 32),
+    minimumC: nullableAssistantNumber(weather.minimumC, -100, 100),
+    maximumC: nullableAssistantNumber(weather.maximumC, -100, 100),
+    precipitationProbability: nullableAssistantNumber(weather.precipitationProbability, 0, 100),
+    airQualityIndex: nullableAssistantNumber(weather.airQualityIndex, 0, 1_000),
+    airQuality: boundedAssistantText(weather.airQuality, 32),
+    hourly,
+    updatedAt: assistantTimestamp(weather.updatedAt),
+    error: boundedAssistantText(weather.error, 240) || null,
+  };
+}
+
+function normalizeNewsState(value) {
+  const news = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const enabled = news.enabled === true;
+  const status = ASSISTANT_HOME_INFORMATION_STATUSES.has(news.status)
+    ? news.status
+    : enabled ? "loading" : "disabled";
+  const ids = new Set();
+  const items = [];
+  for (const candidate of Array.isArray(news.items) ? news.items : []) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+    const id = boundedAssistantText(candidate.id, 64);
+    const title = boundedAssistantText(candidate.title, 120);
+    if (!id || !title || ids.has(id)) continue;
+    ids.add(id);
+    items.push({
+      id,
+      title,
+      source: boundedAssistantText(candidate.source, 48),
+      publishedAt: assistantTimestamp(candidate.publishedAt),
+    });
+    if (items.length >= 6) break;
+  }
+  return {
+    enabled,
+    status: enabled ? status === "disabled" ? "loading" : status : "disabled",
+    items,
+    updatedAt: assistantTimestamp(news.updatedAt),
+    error: boundedAssistantText(news.error, 240) || null,
+  };
+}
+
 function normalizeAssistantState(value = {}) {
   const focus = value.focus && typeof value.focus === "object" && !Array.isArray(value.focus)
     ? value.focus
@@ -284,6 +366,8 @@ function normalizeAssistantState(value = {}) {
       error: boundedAssistantText(calendar.error, 240) || null,
       updatedAt: assistantTimestamp(calendar.updatedAt),
     },
+    weather: normalizeWeatherState(value.weather),
+    news: normalizeNewsState(value.news),
   };
 }
 
@@ -792,6 +876,8 @@ export class DeskStore extends EventEmitter {
       focus: { ...this.assistant.focus, ...(candidate.focus ?? {}) },
       reminders: { ...this.assistant.reminders, ...(candidate.reminders ?? {}) },
       calendar: { ...this.assistant.calendar, ...(candidate.calendar ?? {}) },
+      weather: { ...this.assistant.weather, ...(candidate.weather ?? {}) },
+      news: { ...this.assistant.news, ...(candidate.news ?? {}) },
     });
     if (JSON.stringify(next) === JSON.stringify(this.assistant)) return;
     this.assistant = next;
@@ -1026,6 +1112,14 @@ export class DeskStore extends EventEmitter {
         calendar: {
           ...this.assistant.calendar,
           nextEvent: this.assistant.calendar.nextEvent ? { ...this.assistant.calendar.nextEvent } : null,
+        },
+        weather: {
+          ...this.assistant.weather,
+          hourly: this.assistant.weather.hourly.map((hour) => ({ ...hour })),
+        },
+        news: {
+          ...this.assistant.news,
+          items: this.assistant.news.items.map((item) => ({ ...item })),
         },
         event: assistantEvent ? {
           ...assistantEvent,
