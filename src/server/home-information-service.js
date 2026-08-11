@@ -33,14 +33,14 @@ export function weatherCondition(code) {
   return "天气未知";
 }
 
-function airQualityLabel(aqi) {
+export function airQualityLabel(aqi) {
   if (aqi === null) return "--";
-  if (aqi <= 50) return "良";
-  if (aqi <= 100) return "中";
-  if (aqi <= 150) return "敏感人群不佳";
-  if (aqi <= 200) return "不佳";
-  if (aqi <= 300) return "很差";
-  return "危险";
+  if (aqi <= 50) return "优";
+  if (aqi <= 100) return "良";
+  if (aqi <= 150) return "轻度";
+  if (aqi <= 200) return "中度";
+  if (aqi <= 300) return "重度";
+  return "严重";
 }
 
 function weatherUrl(settings) {

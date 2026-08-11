@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  airQualityLabel,
   HomeInformationService,
   OpenMeteoClient,
   parseFeed,
@@ -13,6 +14,16 @@ test("weather conditions cover clear, rain, snow, thunder, and unknown codes", (
   assert.equal(weatherCondition(75), "下雪");
   assert.equal(weatherCondition(95), "雷雨");
   assert.equal(weatherCondition(500), "天气未知");
+});
+
+test("air quality uses compact levels that fit the Tab5 weather card", () => {
+  assert.equal(airQualityLabel(null), "--");
+  assert.equal(airQualityLabel(42), "优");
+  assert.equal(airQualityLabel(80), "良");
+  assert.equal(airQualityLabel(120), "轻度");
+  assert.equal(airQualityLabel(180), "中度");
+  assert.equal(airQualityLabel(250), "重度");
+  assert.equal(airQualityLabel(350), "严重");
 });
 
 test("Open-Meteo client maps bounded forecast and optional air quality data", async () => {
@@ -55,7 +66,7 @@ test("Open-Meteo client maps bounded forecast and optional air quality data", as
   assert.equal(current.condition, "多云");
   assert.equal(current.minimumC, 23);
   assert.equal(current.maximumC, 32);
-  assert.equal(current.airQuality, "良");
+  assert.equal(current.airQuality, "优");
   assert.deepEqual(current.hourly.map((item) => item.time), ["10:00", "13:00", "16:00", "19:00"]);
 });
 
