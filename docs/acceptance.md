@@ -17,7 +17,7 @@
 | 只读日历 + 每日概览 | macOS Reader 使用固定 JXA，只读取标题与时间；权限拒绝不会阻断专注或提醒 | 软件完成；待真实 Calendar `ready`/`denied` 证据 |
 | 白名单快捷场景 | 仅允许固定应用/媒体预设、边界化音量/亮度和已配置专注；逐步持久化，失败停止，命令幂等 | 软件完成；待 v0.5 真机执行应用、音量和专注场景 |
 | 有限 Codex 工作事件 | App Server 与 Hooks 归一化为工作中、需处理、完成和失败事件；v0.5 设备快照清空任务列表，不包含工具名和推理文本 | 软件完成；待 v0.5 真机三类事件卡 |
-| 定时主题 + 天气资讯 | 四段主题、局部动画、Mac 自动定位、Open-Meteo 与有界 RSS/Atom 聚合均有单测；本机天气和资讯已进入 `ready` | 软件与实时数据完成；待三套主题和卡片的真机逐项观感/触摸确认 |
+| 定时主题 + 天气资讯 | 四段主题、动画脏区刷新、醒目的当前位置标签、Mac 自动定位、Open-Meteo 与有界 RSS/Atom 聚合均有单测；本机天气和资讯已进入 `ready` | 软件与实时数据完成；待三套主题和卡片的真机逐项观感/触摸确认 |
 
 ## 安全、隐私与兼容性
 
@@ -59,7 +59,8 @@ git diff --check
 - `npm run check`：285/285 项测试与固件核心检查通过。
 - macOS Core Location 权限申请和一次真实定位通过；天气经纬度只在进程内使用，设置中仍为 `null`。
 - Open-Meteo 天气状态为 `ready`；GitHub Changelog、少数派、科技爱好者周刊和 Solidot 均通过项目安全 RSS 客户端实测，聚合状态为 `ready`，当前下发 6 条有界资讯。
-- `npm run release:firmware`：RAM 11.9%、Flash 47.8%；工厂镜像 16,711,680 bytes，SHA-256 `4a87b967f25ef3178ed49336a98c3c04f20ba2465a2b41b821266005700e9948`。
+- `npm run release:firmware`：RAM 11.9%、Flash 47.8%；工厂镜像 16,711,680 bytes，SHA-256 `ea742004cda01fb5c45437afc9951520e01af971ea8225a02e5d0b729fe63c46`。
+- 首页性能复验：正常主循环不再深拷贝完整快照；主题动画由 `544,320 B/帧` 的整区传输改为脏区传输，四种主题静态状态减少 78.2%～99.8%，叠加运行状态的最差场景仍减少 70.8%。
 - `npm run test:virtual-tab5`、`npm run test:stability`、`npm run doctor` 和 `npm run smoke:codex` 全部通过。
 - BLE 短暂重连后恢复 USB+BLE 双链路；再次执行 `npm run test:live-tab5` 通过，未进行擦除、重刷或重新配对。
 
