@@ -19,6 +19,174 @@ const CARE_PRESENTATIONS = Object.freeze({
   acting: { state: "running", animation: "running" },
 });
 
+function compactDeviceText(value, maximumLength) {
+  return typeof value === "string"
+    ? Array.from(value.trim()).slice(0, maximumLength).join("")
+    : "";
+}
+
+export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}) {
+  if (!assistant || typeof assistant !== "object") return assistant;
+  const activeEventId = assistant.event?.id ?? null;
+  const compacted = {
+    eventSpeechEnabled: assistant.eventSpeechEnabled === true,
+    voiceReminderEnabled: assistant.voiceReminderEnabled === true,
+    focusPresets: (assistant.focusPresets ?? []).slice(0, 8).map((preset) => ({
+      id: preset.id,
+      label: compactDeviceText(preset.label, 40),
+      focusMinutes: preset.focusMinutes,
+      restMinutes: preset.restMinutes,
+    })),
+    scenes: (assistant.scenes ?? []).slice(0, 8).map((scene) => ({
+      id: scene.id,
+      label: compactDeviceText(scene.label, 40),
+      icon: compactDeviceText(scene.icon, 16),
+    })),
+    focus: {
+      status: assistant.focus?.status,
+      presetId: assistant.focus?.presetId,
+      focusMinutes: assistant.focus?.focusMinutes,
+      restMinutes: assistant.focus?.restMinutes,
+      startedAt: assistant.focus?.startedAt,
+      endsAt: assistant.focus?.endsAt,
+      remainingMs: assistant.focus?.remainingMs,
+      pausedPhase: assistant.focus?.pausedPhase,
+      completedRounds: assistant.focus?.completedRounds,
+      statistics: {
+        minutesToday: assistant.focus?.statistics?.minutesToday,
+        roundsToday: assistant.focus?.statistics?.roundsToday,
+      },
+    },
+    reminders: {
+      pendingCount: assistant.reminders?.pendingCount,
+      next: assistant.reminders?.next ? {
+        id: assistant.reminders.next.id,
+        text: compactDeviceText(assistant.reminders.next.text, 80),
+        dueAt: assistant.reminders.next.dueAt,
+      } : null,
+    },
+    calendar: {
+      enabled: assistant.calendar?.enabled === true,
+      status: assistant.calendar?.status,
+      nextEvent: assistant.calendar?.nextEvent ? {
+        id: assistant.calendar.nextEvent.id,
+        title: compactDeviceText(assistant.calendar.nextEvent.title, 60),
+        startsAt: assistant.calendar.nextEvent.startsAt,
+        endsAt: assistant.calendar.nextEvent.endsAt,
+      } : null,
+      allDayCount: assistant.calendar?.allDayCount,
+      error: compactDeviceText(assistant.calendar?.error, 80) || null,
+    },
+    weather: {
+      enabled: assistant.weather?.enabled === true,
+      status: assistant.weather?.status,
+      locationLabel: compactDeviceText(assistant.weather?.locationLabel, 32),
+      temperatureC: assistant.weather?.temperatureC,
+      weatherCode: assistant.weather?.weatherCode,
+      condition: compactDeviceText(assistant.weather?.condition, 16),
+      minimumC: assistant.weather?.minimumC,
+      maximumC: assistant.weather?.maximumC,
+      precipitationProbability: assistant.weather?.precipitationProbability,
+      airQuality: compactDeviceText(assistant.weather?.airQuality, 16),
+      hourly: (assistant.weather?.hourly ?? []).slice(0, 4).map((hour) => ({
+        time: hour.time,
+        temperatureC: hour.temperatureC,
+        weatherCode: hour.weatherCode,
+      })),
+      updatedAt: assistant.weather?.updatedAt,
+      error: compactDeviceText(assistant.weather?.error, 80) || null,
+    },
+    quote: {
+      enabled: assistant.quote?.enabled === true,
+      status: assistant.quote?.status,
+      text: compactDeviceText(assistant.quote?.text, 80),
+      attribution: compactDeviceText(assistant.quote?.attribution, 40),
+      tone: assistant.quote?.tone,
+      updatedAt: assistant.quote?.updatedAt,
+      error: compactDeviceText(assistant.quote?.error, 80) || null,
+    },
+    media: {
+      status: assistant.media?.status,
+      title: compactDeviceText(assistant.media?.title, 32),
+      artist: compactDeviceText(assistant.media?.artist, 24),
+      album: compactDeviceText(assistant.media?.album, 24),
+      durationMs: assistant.media?.durationMs,
+      positionMs: assistant.media?.positionMs,
+      playbackRate: assistant.media?.playbackRate,
+      lyricsStatus: assistant.media?.lyricsStatus,
+      lyricLines: (assistant.media?.lyricLines ?? []).slice(0, 5).map((line) => ({
+        startMs: line.startMs,
+        text: compactDeviceText(line.text, 24),
+        active: line.active === true,
+      })),
+      updatedAt: assistant.media?.updatedAt,
+      error: compactDeviceText(assistant.media?.error, 80) || null,
+    },
+    clipboard: {
+      status: assistant.clipboard?.status,
+      items: (assistant.clipboard?.items ?? []).slice(0, 4).map((item) => ({
+        id: item.id,
+        preview: compactDeviceText(item.preview, 32),
+        kind: item.kind,
+        capturedAt: item.capturedAt,
+      })),
+      sensitiveHidden: assistant.clipboard?.sensitiveHidden === true,
+      updatedAt: assistant.clipboard?.updatedAt,
+      error: compactDeviceText(assistant.clipboard?.error, 80) || null,
+    },
+    macStatus: {
+      status: assistant.macStatus?.status,
+      cpuPercent: assistant.macStatus?.cpuPercent,
+      memoryPercent: assistant.macStatus?.memoryPercent,
+      memoryUsedBytes: assistant.macStatus?.memoryUsedBytes,
+      memoryTotalBytes: assistant.macStatus?.memoryTotalBytes,
+      diskPercent: assistant.macStatus?.diskPercent,
+      diskFreeBytes: assistant.macStatus?.diskFreeBytes,
+      batteryPercent: assistant.macStatus?.batteryPercent,
+      charging: assistant.macStatus?.charging,
+      ipAddress: assistant.macStatus?.ipAddress,
+      uptimeSeconds: assistant.macStatus?.uptimeSeconds,
+      updatedAt: assistant.macStatus?.updatedAt,
+      error: compactDeviceText(assistant.macStatus?.error, 80) || null,
+    },
+    notifications: (assistant.notifications ?? [])
+      .filter((notification) => notification.id !== activeEventId)
+      .slice(0, 4)
+      .map((notification) => ({
+        id: notification.id,
+        type: notification.type,
+        title: compactDeviceText(notification.title, 28),
+        detail: compactDeviceText(notification.detail, 36),
+        occurredAt: notification.occurredAt,
+      })),
+    event: assistant.event ? {
+      id: assistant.event.id,
+      type: assistant.event.type,
+      subjectId: assistant.event.subjectId,
+      title: compactDeviceText(assistant.event.title, 32),
+      detail: compactDeviceText(assistant.event.detail, 56),
+      occurredAt: assistant.event.occurredAt,
+      actions: (assistant.event.actions ?? []).slice(0, 4),
+    } : null,
+  };
+  if (lowBandwidth) {
+    compacted.media = {
+      ...compacted.media,
+      album: "",
+      lyricLines: compacted.media.lyricLines.slice(0, 3),
+    };
+    compacted.clipboard = {
+      ...compacted.clipboard,
+      items: compacted.clipboard.items.slice(0, 2),
+    };
+    compacted.notifications = compacted.notifications.slice(0, 2).map((notification) => ({
+      ...notification,
+      detail: "",
+    }));
+  }
+  return compacted;
+}
+
 export class DeviceHub extends EventEmitter {
   #sessions = new Set();
   #globalCommands = new CommandDeduplicator(2_048);
@@ -619,7 +787,9 @@ export class DeviceHub extends EventEmitter {
       ...baseSnapshot,
       ...(supportsDeskAssistant
         ? {
-            assistant,
+            assistant: compactDesktopAssistant(assistant, {
+              lowBandwidth: session.transport.kind === "ble",
+            }),
             task: null,
             tasks: [],
             taskCounts: { total: 0, active: 0, visible: 0 },

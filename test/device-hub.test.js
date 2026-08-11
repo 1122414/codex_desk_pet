@@ -181,6 +181,50 @@ test("USB pairing provisions a secret and authenticated device commands update t
   assert.deepEqual(lastDeviceSnapshot.tasks, []);
   assert.equal(lastDeviceSnapshot.assistant.focus.status, "idle");
 
+  store.setAssistant({
+    media: {
+      status: "playing",
+      title: "歌".repeat(80),
+      artist: "歌手".repeat(40),
+      album: "专辑".repeat(40),
+      durationMs: 180_000,
+      positionMs: 30_000,
+      lyricsStatus: "synced",
+      lyricLines: Array.from({ length: 5 }, (_, index) => ({
+        startMs: index * 3_000,
+        text: "歌词".repeat(60),
+        active: index === 2,
+      })),
+    },
+    clipboard: {
+      status: "ready",
+      items: Array.from({ length: 4 }, (_, index) => ({
+        id: `${index}`.padStart(16, "0"),
+        preview: "剪贴板".repeat(80),
+        kind: "text",
+        capturedAt: Date.now(),
+      })),
+    },
+  });
+  for (let index = 0; index < 4; index += 1) {
+    store.addAssistantEvent({
+      id: `desktop-summary-cap-test-${index}`,
+      type: "codex.completed",
+      title: "完成标题".repeat(30),
+      detail: "完成详情".repeat(60),
+      occurredAt: Date.now() + index,
+      actions: ["dismiss"],
+    });
+  }
+  await waitFor(() => lastDeviceSnapshot?.assistant?.notifications?.length === 3, 2_000);
+  assert.equal(Array.from(lastDeviceSnapshot.assistant.media.title).length, 32);
+  assert.equal(Array.from(lastDeviceSnapshot.assistant.media.lyricLines[0].text).length, 24);
+  assert.equal(Array.from(lastDeviceSnapshot.assistant.clipboard.items[0].preview).length, 32);
+  assert.equal(Array.from(lastDeviceSnapshot.assistant.notifications[0].detail).length, 36);
+  assert.equal(lastDeviceSnapshot.assistant.notifications.some(
+    ({ id }) => id === lastDeviceSnapshot.assistant.event.id,
+  ), false);
+
   store.addApproval({
     id: "approval-compact-1",
     rpcId: 99,

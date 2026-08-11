@@ -804,6 +804,16 @@ void FirmwareApp::handleUiAction(const UiAction& action) {
           ? "场景正在执行"
           : "无法执行场景";
       break;
+    case UiActionType::MediaControl:
+      connection_detail_ = client != nullptr && client->sendMediaControl(action.value)
+          ? "已发送媒体控制"
+          : "无法控制 Mac 播放";
+      break;
+    case UiActionType::ClipboardCopy:
+      connection_detail_ = client != nullptr && client->sendClipboardCopy(action.value)
+          ? "已复制回 Mac"
+          : "剪贴板内容已过期";
+      break;
     case UiActionType::EventDismiss:
       connection_detail_ = client != nullptr && client->sendEventDismiss(action.value)
           ? "消息已关闭"

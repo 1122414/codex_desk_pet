@@ -19,6 +19,10 @@ enum class UiPage : std::uint8_t {
   Record,
   Scenes,
   More,
+  Music,
+  Clipboard,
+  MacStatus,
+  Notifications,
   WorkStatus,
 };
 
@@ -41,6 +45,8 @@ enum class UiActionType : std::uint8_t {
   ReminderSnooze,
   ReminderDismiss,
   SceneRun,
+  MediaControl,
+  ClipboardCopy,
   EventDismiss,
   Navigate,
   SubmitPairingCode,
@@ -110,6 +116,10 @@ class Tab5Ui {
   void drawRecordPage(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawScenesPage(const Snapshot& snapshot);
   void drawMorePage(const Snapshot& snapshot);
+  void drawMusicPage(const Snapshot& snapshot);
+  void drawClipboardPage(const Snapshot& snapshot);
+  void drawMacStatusPage(const Snapshot& snapshot);
+  void drawNotificationsPage(const Snapshot& snapshot);
   void drawWorkStatusPage(const Snapshot& snapshot);
   void drawAssistantEvent(const AssistantEvent& event);
   void drawPageHeader(const String& title, const String& subtitle = "");
@@ -173,8 +183,15 @@ class Tab5Ui {
   static constexpr Rect kFocusSecondaryButton{580, 520, 260, 112};
   static constexpr Rect kFocusTertiaryButton{870, 520, 220, 112};
   static constexpr Rect kRecordVoiceButton{250, 226, 780, 156};
-  static constexpr Rect kMoreWorkButton{190, 196, 420, 146};
-  static constexpr Rect kMoreCameraButton{670, 196, 420, 146};
+  static constexpr Rect kMoreMusicButton{160, 176, 470, 132};
+  static constexpr Rect kMoreClipboardButton{650, 176, 470, 132};
+  static constexpr Rect kMoreMacStatusButton{160, 332, 470, 132};
+  static constexpr Rect kMoreNotificationsButton{650, 332, 470, 132};
+  static constexpr Rect kMoreWorkButton{160, 488, 470, 132};
+  static constexpr Rect kMoreCameraButton{650, 488, 470, 132};
+  static constexpr Rect kMediaPreviousButton{310, 600, 180, 72};
+  static constexpr Rect kMediaPlayButton{510, 600, 260, 72};
+  static constexpr Rect kMediaNextButton{790, 600, 180, 72};
   static constexpr Rect kEventCard{48, 100, 1184, 584};
   static constexpr Rect kTaskListArea{464, 288, 758, 390};
   static constexpr Rect kDeclineButton{540, 554, 292, 104};

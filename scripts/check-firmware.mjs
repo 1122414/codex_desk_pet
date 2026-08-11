@@ -108,6 +108,18 @@ try {
   ) {
     throw new Error("Tab5 v0.5 必须提供专注、速记、场景、更多和高优先级事件界面");
   }
+  if (
+    !tab5Ui.includes("drawMusicPage(snapshot)") ||
+    !tab5Ui.includes("drawClipboardPage(snapshot)") ||
+    !tab5Ui.includes("drawMacStatusPage(snapshot)") ||
+    !tab5Ui.includes("drawNotificationsPage(snapshot)") ||
+    !tab5Ui.includes('drawPageHeader("音乐与歌词"') ||
+    !tab5Ui.includes('drawPageHeader("剪贴板中转站"') ||
+    !tab5Ui.includes('drawPageHeader("Mac 状态面板"') ||
+    !tab5Ui.includes('drawPageHeader("通知摘要"')
+  ) {
+    throw new Error("Tab5 更多页必须提供音乐歌词、剪贴板、Mac 状态与通知摘要四项工具");
+  }
   const homeSource = tab5Ui.slice(
     tab5Ui.indexOf("void Tab5Ui::drawHome("),
     tab5Ui.indexOf("void Tab5Ui::drawFocusPage("),
@@ -280,13 +292,17 @@ try {
     !deviceProtocol.includes('"focus." + action') ||
     !deviceProtocol.includes('"reminder." + action') ||
     !deviceProtocol.includes('"scene.run"') ||
+    !deviceProtocol.includes('"media.control"') ||
+    !deviceProtocol.includes('"clipboard.copy"') ||
     !deviceProtocol.includes('payload["assistant"].is<JsonObjectConst>()') ||
     !deviceVoice.includes('mode != "assistant"') ||
     !firmwareApp.includes("UiActionType::FocusStart") ||
     !firmwareApp.includes("UiActionType::ReminderSnooze") ||
-    !firmwareApp.includes("UiActionType::SceneRun")
+    !firmwareApp.includes("UiActionType::SceneRun") ||
+    !firmwareApp.includes("UiActionType::MediaControl") ||
+    !firmwareApp.includes("UiActionType::ClipboardCopy")
   ) {
-    throw new Error("Tab5 v0.5 必须端到端接入桌面助理语音、专注、提醒与白名单场景命令");
+    throw new Error("Tab5 v0.5 必须端到端接入桌面助理及更多页安全命令");
   }
   const ledcClockSourceIndex = firmwareApp.indexOf(
     "ledcSetClockSource(LEDC_USE_PLL_DIV_CLK);",

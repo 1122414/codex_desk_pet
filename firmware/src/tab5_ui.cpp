@@ -184,6 +184,32 @@ String compactNumber(const std::uint64_t value) {
   return String(text);
 }
 
+String compactBytes(const std::uint64_t value) {
+  char text[24]{};
+  constexpr double kGib = 1024.0 * 1024.0 * 1024.0;
+  constexpr double kMib = 1024.0 * 1024.0;
+  if (value >= static_cast<std::uint64_t>(kGib)) {
+    snprintf(text, sizeof(text), "%.1f GB", static_cast<double>(value) / kGib);
+  } else if (value >= static_cast<std::uint64_t>(kMib)) {
+    snprintf(text, sizeof(text), "%.0f MB", static_cast<double>(value) / kMib);
+  } else {
+    snprintf(text, sizeof(text), "%.0f KB", static_cast<double>(value) / 1024.0);
+  }
+  return String(text);
+}
+
+String formatMediaTime(const std::uint64_t milliseconds) {
+  const auto seconds = milliseconds / 1'000ULL;
+  char text[16]{};
+  snprintf(
+      text,
+      sizeof(text),
+      "%llu:%02llu",
+      static_cast<unsigned long long>(seconds / 60ULL),
+      static_cast<unsigned long long>(seconds % 60ULL));
+  return String(text);
+}
+
 const char* shortStateLabel(const PresentationState state) {
   switch (state) {
     case PresentationState::Running: return "运行";
@@ -356,6 +382,68 @@ std::uint64_t renderFingerprint(
     hashValue(hash, snapshot.quota.resets_at);
     hashValue(hash, snapshot.quota.window_minutes);
     hashString(hash, snapshot.quota.name);
+  }
+  if (page == UiPage::More || page == UiPage::Music) {
+    hashString(hash, snapshot.assistant.media.status);
+    hashString(hash, snapshot.assistant.media.title);
+    if (page == UiPage::Music) {
+      hashString(hash, snapshot.assistant.media.artist);
+      hashString(hash, snapshot.assistant.media.album);
+      hashValue(hash, snapshot.assistant.media.duration_ms);
+      hashValue(hash, snapshot.assistant.media.position_ms);
+      hashValue(hash, snapshot.assistant.media.playback_rate);
+      hashString(hash, snapshot.assistant.media.lyrics_status);
+      hashString(hash, snapshot.assistant.media.error);
+      for (const auto& line : snapshot.assistant.media.lyric_lines) {
+        hashValue(hash, line.start_ms);
+        hashString(hash, line.text);
+        hashValue(hash, line.active);
+      }
+    }
+  }
+  if (page == UiPage::More || page == UiPage::Clipboard) {
+    hashString(hash, snapshot.assistant.clipboard.status);
+    hashValue(hash, snapshot.assistant.clipboard.sensitive_hidden);
+    hashValue(hash, snapshot.assistant.clipboard.items.size());
+    if (page == UiPage::Clipboard) {
+      hashString(hash, snapshot.assistant.clipboard.error);
+      for (const auto& item : snapshot.assistant.clipboard.items) {
+        hashString(hash, item.id);
+        hashString(hash, item.preview);
+        hashString(hash, item.kind);
+        hashValue(hash, item.captured_at);
+      }
+    }
+  }
+  if (page == UiPage::More || page == UiPage::MacStatus) {
+    const auto& status = snapshot.assistant.mac_status;
+    hashString(hash, status.status);
+    hashValue(hash, status.cpu_percent);
+    hashValue(hash, status.memory_percent);
+    if (page == UiPage::MacStatus) {
+      hashValue(hash, status.memory_used_bytes);
+      hashValue(hash, status.memory_total_bytes);
+      hashValue(hash, status.disk_percent);
+      hashValue(hash, status.disk_free_bytes);
+      hashValue(hash, status.battery_percent);
+      hashValue(hash, status.charging_available);
+      hashValue(hash, status.charging);
+      hashString(hash, status.ip_address);
+      hashValue(hash, status.uptime_seconds);
+      hashString(hash, status.error);
+    }
+  }
+  if (page == UiPage::More || page == UiPage::Notifications) {
+    hashValue(hash, snapshot.assistant.notifications.size());
+    if (page == UiPage::Notifications) {
+      for (const auto& notification : snapshot.assistant.notifications) {
+        hashString(hash, notification.id);
+        hashString(hash, notification.type);
+        hashString(hash, notification.title);
+        hashString(hash, notification.detail);
+        hashValue(hash, notification.occurred_at);
+      }
+    }
   }
   hashValue(hash, minute_bucket);
   return hash;
@@ -691,6 +779,10 @@ UiAction Tab5Ui::pageTouch(
       else if (action.value == "record") navigate(UiPage::Record);
       else if (action.value == "scenes") navigate(UiPage::Scenes);
       else if (action.value == "more") navigate(UiPage::More);
+      else if (action.value == "music") navigate(UiPage::Music);
+      else if (action.value == "clipboard") navigate(UiPage::Clipboard);
+      else if (action.value == "mac-status") navigate(UiPage::MacStatus);
+      else if (action.value == "notifications") navigate(UiPage::Notifications);
       else if (action.value == "work") navigate(UiPage::WorkStatus);
     }
     return action;
@@ -730,7 +822,12 @@ UiAction Tab5Ui::pageTouch(
       latch(
           kBackButton,
           {UiActionType::Navigate,
-           page_ == UiPage::WorkStatus ? "more" : "home"});
+           page_ == UiPage::Music || page_ == UiPage::Clipboard ||
+                   page_ == UiPage::MacStatus ||
+                   page_ == UiPage::Notifications ||
+                   page_ == UiPage::WorkStatus
+               ? "more"
+               : "home"});
     }
     return {};
   }
@@ -801,10 +898,47 @@ UiAction Tab5Ui::pageTouch(
     return {};
   }
   if (page_ == UiPage::More) {
-    if (kMoreWorkButton.contains(point)) {
+    if (kMoreMusicButton.contains(point)) {
+      latch(kMoreMusicButton, {UiActionType::Navigate, "music"});
+    } else if (kMoreClipboardButton.contains(point)) {
+      latch(kMoreClipboardButton, {UiActionType::Navigate, "clipboard"});
+    } else if (kMoreMacStatusButton.contains(point)) {
+      latch(kMoreMacStatusButton, {UiActionType::Navigate, "mac-status"});
+    } else if (kMoreNotificationsButton.contains(point)) {
+      latch(kMoreNotificationsButton, {UiActionType::Navigate, "notifications"});
+    } else if (kMoreWorkButton.contains(point)) {
       latch(kMoreWorkButton, {UiActionType::Navigate, "work"});
     } else if (kMoreCameraButton.contains(point)) {
       latch(kMoreCameraButton, {UiActionType::CameraCapture, {}});
+    }
+    return {};
+  }
+  if (page_ == UiPage::Music) {
+    if (kMediaPreviousButton.contains(point)) {
+      latch(kMediaPreviousButton, {UiActionType::MediaControl, "previous"});
+    } else if (kMediaPlayButton.contains(point)) {
+      latch(kMediaPlayButton, {UiActionType::MediaControl, "play-pause"});
+    } else if (kMediaNextButton.contains(point)) {
+      latch(kMediaNextButton, {UiActionType::MediaControl, "next"});
+    }
+    return {};
+  }
+  if (page_ == UiPage::Clipboard) {
+    const auto count = std::min<std::size_t>(
+        snapshot.assistant.clipboard.items.size(), 4);
+    for (std::size_t index = 0; index < count; ++index) {
+      const Rect bounds{
+          170,
+          static_cast<std::int16_t>(184 + index * 108),
+          940,
+          92};
+      if (bounds.contains(point)) {
+        latch(
+            bounds,
+            {UiActionType::ClipboardCopy,
+             String(snapshot.assistant.clipboard.items[index].id.c_str())});
+        return {};
+      }
     }
   }
   return {};
@@ -944,6 +1078,10 @@ void Tab5Ui::drawNormal(
     case UiPage::Record: drawRecordPage(snapshot, now_ms); break;
     case UiPage::Scenes: drawScenesPage(snapshot); break;
     case UiPage::More: drawMorePage(snapshot); break;
+    case UiPage::Music: drawMusicPage(snapshot); break;
+    case UiPage::Clipboard: drawClipboardPage(snapshot); break;
+    case UiPage::MacStatus: drawMacStatusPage(snapshot); break;
+    case UiPage::Notifications: drawNotificationsPage(snapshot); break;
     case UiPage::WorkStatus: drawWorkStatusPage(snapshot); break;
   }
 }
@@ -1674,46 +1812,326 @@ void Tab5Ui::drawScenesPage(const Snapshot& snapshot) {
 }
 
 void Tab5Ui::drawMorePage(const Snapshot& snapshot) {
-  drawPageHeader("更多", "设备能力与次要状态");
-  drawActionButton(kMoreWorkButton, "工作状态");
-  drawActionButton(
+  drawPageHeader("更多", "Mac 桌面信息与设备工具");
+  const auto draw_tool = [this](
+      const Rect& bounds,
+      const String& title,
+      const String& subtitle,
+      const std::uint16_t accent) {
+    canvas_.fillRoundRect(
+        bounds.x, bounds.y, bounds.width, bounds.height, 18, kPanel);
+    canvas_.fillRoundRect(bounds.x + 20, bounds.y + 24, 8, 84, 4, accent);
+    canvas_.setTextDatum(top_left);
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextSize(2);
+    drawTruncated(title, bounds.x + 48, bounds.y + 28, bounds.width - 88);
+    canvas_.setTextSize(1);
+    canvas_.setTextColor(kMuted, kPanel);
+    drawTruncated(subtitle, bounds.x + 50, bounds.y + 82, bounds.width - 96);
+    drawChevron({
+        static_cast<std::int16_t>(bounds.x + bounds.width - 48),
+        static_cast<std::int16_t>(bounds.y + 48),
+        28,
+        36}, true);
+  };
+  const auto& media = snapshot.assistant.media;
+  String media_subtitle = "Mac 暂无播放";
+  if (!media.title.empty()) media_subtitle = String(media.title.c_str());
+  else if (media.status == "failed") media_subtitle = "读取播放状态失败";
+  draw_tool(kMoreMusicButton, "音乐与歌词", media_subtitle, kBlue);
+  const auto clipboard_count = snapshot.assistant.clipboard.items.size();
+  draw_tool(
+      kMoreClipboardButton,
+      "剪贴板中转站",
+      snapshot.assistant.clipboard.sensitive_hidden
+          ? "已自动隐藏敏感内容"
+          : String(clipboard_count) + " 条可复制文本",
+      kGreen);
+  const auto& status = snapshot.assistant.mac_status;
+  const auto status_text = status.cpu_percent >= 0 && status.memory_percent >= 0
+      ? "CPU " + String(status.cpu_percent) + "% · 内存 " +
+          String(status.memory_percent) + "%"
+      : String("正在读取 Mac 状态");
+  draw_tool(kMoreMacStatusButton, "Mac 状态面板", status_text, kOrange);
+  draw_tool(
+      kMoreNotificationsButton,
+      "通知摘要",
+      String(snapshot.assistant.notifications.size()) + " 条最近事件",
+      kBlue);
+  draw_tool(kMoreWorkButton, "工作状态", "Codex 额度、Token 与连接", kOrange);
+  draw_tool(
       kMoreCameraButton,
       camera_busy_ ? "照片发送中" : "拍照",
-      camera_busy_ ? kOrange : kPanelLight);
-  canvas_.setTextColor(kMuted, kPanelLight);
-  canvas_.drawString("Codex 额度与 Token", 226, 292);
-  canvas_.drawString("拍照后加密发送到 Mac", 706, 292);
+      "加密发送到 Mac 后处理",
+      camera_busy_ ? kOrange : kGreen);
+}
 
-  canvas_.fillRoundRect(190, 382, 900, 226, 18, kPanel);
+void Tab5Ui::drawMusicPage(const Snapshot& snapshot) {
+  drawPageHeader("音乐与歌词", "当前播放来自 Mac · 歌词由 LRCLIB 匹配");
+  const auto& media = snapshot.assistant.media;
+  canvas_.fillRoundRect(170, 176, 940, 142, 18, kPanel);
+  canvas_.setTextDatum(top_left);
   canvas_.setTextColor(kText, kPanel);
   canvas_.setTextSize(2);
-  canvas_.drawString("本机能力", 224, 410);
+  drawTruncated(
+      media.title.empty() ? "Mac 暂无播放" : String(media.title.c_str()),
+      204,
+      198,
+      660);
   canvas_.setTextSize(1);
   canvas_.setTextColor(kMuted, kPanel);
+  String byline;
+  if (!media.artist.empty()) byline = String(media.artist.c_str());
+  if (!media.album.empty()) {
+    if (!byline.isEmpty()) byline += " · ";
+    byline += String(media.album.c_str());
+  }
+  drawTruncated(byline.isEmpty() ? "打开 Mac 上的音乐应用即可同步" : byline, 206, 244, 650);
+  String state = "未播放";
+  if (media.status == "playing") state = "播放中";
+  else if (media.status == "paused") state = "已暂停";
+  else if (media.status == "failed") state = "读取失败";
+  canvas_.setTextDatum(top_right);
+  canvas_.setTextColor(media.status == "playing" ? kGreen : kOrange, kPanel);
+  canvas_.drawString(state, 1074, 206);
+  canvas_.setTextDatum(top_left);
+  const auto progress = media.duration_ms == 0
+      ? 0
+      : static_cast<std::uint16_t>(
+            std::min<std::uint64_t>(1'000, media.position_ms * 1'000ULL / media.duration_ms));
+  canvas_.drawRoundRect(204, 284, 738, 10, 5, kPanelLight);
+  canvas_.fillRoundRect(206, 286, 734 * progress / 1'000, 6, 3, kBlue);
+  canvas_.setTextDatum(top_right);
+  canvas_.setTextColor(kMuted, kPanel);
   canvas_.drawString(
-      String("语音 ") + (snapshot.capabilities.voice ? "可用" : "不可用"),
-      224,
-      472);
+      formatMediaTime(media.position_ms) + " / " + formatMediaTime(media.duration_ms),
+      1074,
+      276);
+  canvas_.setTextDatum(top_left);
+
+  canvas_.fillRoundRect(170, 336, 940, 244, 18, kPanel);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.drawString("歌词", 204, 354);
+  if (media.lyric_lines.empty()) {
+    String message = "等待播放后匹配歌词";
+    if (media.lyrics_status == "instrumental") message = "这是一首纯音乐";
+    else if (media.lyrics_status == "not-found") message = "暂未匹配到歌词";
+    else if (media.lyrics_status == "failed") message = "歌词服务暂时不可用";
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kMuted, kPanel);
+    canvas_.setTextSize(2);
+    canvas_.drawString(message, 640, 466);
+  } else {
+    const auto count = std::min<std::size_t>(media.lyric_lines.size(), 5);
+    for (std::size_t index = 0; index < count; ++index) {
+      const auto& line = media.lyric_lines[index];
+      const auto y = static_cast<std::int16_t>(388 + index * 36);
+      if (line.active) {
+        canvas_.fillRoundRect(194, y - 4, 892, 34, 10, kPanelLight);
+        canvas_.fillCircle(214, y + 12, 4, kBlue);
+      }
+      canvas_.setTextDatum(top_left);
+      canvas_.setTextColor(line.active ? kText : kMuted, line.active ? kPanelLight : kPanel);
+      canvas_.setTextSize(line.active ? 2 : 1);
+      drawTruncated(String(line.text.c_str()), 232, y, 826);
+    }
+  }
+  canvas_.setTextSize(1);
+  canvas_.setTextDatum(top_left);
+  drawActionButton(kMediaPreviousButton, "上一首");
+  drawActionButton(
+      kMediaPlayButton,
+      media.status == "playing" ? "暂停" : "播放",
+      media.status == "playing" ? kOrange : kGreen);
+  drawActionButton(kMediaNextButton, "下一首");
+}
+
+void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
+  drawPageHeader("剪贴板中转站", "只保留当前运行期间的安全文本 · 点击复制回 Mac");
+  const auto& clipboard = snapshot.assistant.clipboard;
+  const auto count = std::min<std::size_t>(clipboard.items.size(), 4);
+  if (count == 0) {
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kMuted, kBackground);
+    canvas_.setTextSize(2);
+    canvas_.drawString(
+        clipboard.status == "failed" ? "暂时无法读取 Mac 剪贴板" : "复制一段文字后会出现在这里",
+        640,
+        374);
+    canvas_.setTextSize(1);
+  }
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto& item = clipboard.items[index];
+    const Rect bounds{
+        170,
+        static_cast<std::int16_t>(184 + index * 108),
+        940,
+        92};
+    canvas_.fillRoundRect(
+        bounds.x, bounds.y, bounds.width, bounds.height, 16, kPanel);
+    String kind = "文本";
+    if (item.kind == "link") kind = "链接";
+    else if (item.kind == "code") kind = "代码";
+    canvas_.fillRoundRect(bounds.x + 20, bounds.y + 20, 74, 52, 12, kPanelLight);
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kBlue, kPanelLight);
+    canvas_.drawString(kind, bounds.x + 57, bounds.y + 46);
+    canvas_.setTextDatum(top_left);
+    canvas_.setTextColor(kText, kPanel);
+    drawWrapped(String(item.preview.c_str()), bounds.x + 116, bounds.y + 18, 710, 2, 30);
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kMuted, kPanel);
+    canvas_.drawString("复制", bounds.x + 875, bounds.y + 46);
+    canvas_.setTextDatum(top_left);
+  }
+  if (clipboard.sensitive_hidden) {
+    canvas_.fillRoundRect(170, 632, 940, 42, 12, kPanelLight);
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kOrange, kPanelLight);
+    canvas_.drawString("已识别并隐藏疑似密钥、Token 或密码", 640, 653);
+    canvas_.setTextDatum(top_left);
+  }
+}
+
+void Tab5Ui::drawMacStatusPage(const Snapshot& snapshot) {
+  drawPageHeader("Mac 状态面板", "CPU、内存、磁盘、电池与当前网络");
+  const auto& status = snapshot.assistant.mac_status;
+  const auto percent_text = [](const std::int16_t value) {
+    return value < 0 ? String("--") : String(value) + "%";
+  };
+  const auto draw_metric = [this](
+      const Rect& bounds,
+      const String& label,
+      const String& value,
+      const String& detail,
+      const std::int16_t percent) {
+    canvas_.fillRoundRect(
+        bounds.x, bounds.y, bounds.width, bounds.height, 18, kPanel);
+    canvas_.setTextDatum(top_left);
+    canvas_.setTextColor(kMuted, kPanel);
+    canvas_.setTextSize(1);
+    canvas_.drawString(label, bounds.x + 28, bounds.y + 24);
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextSize(3);
+    canvas_.drawString(value, bounds.x + 28, bounds.y + 58);
+    canvas_.setTextSize(1);
+    canvas_.setTextColor(kMuted, kPanel);
+    drawTruncated(detail, bounds.x + 30, bounds.y + 124, bounds.width - 60);
+    canvas_.drawRoundRect(bounds.x + 248, bounds.y + 82, 170, 10, 5, kPanelLight);
+    if (percent >= 0) {
+      canvas_.fillRoundRect(
+          bounds.x + 250,
+          bounds.y + 84,
+          166 * percent / 100,
+          6,
+          3,
+          percent >= 90 ? kRed : kBlue);
+    }
+  };
+  const Rect cpu{170, 184, 460, 170};
+  const Rect memory{650, 184, 460, 170};
+  const Rect disk{170, 374, 460, 170};
+  const Rect battery{650, 374, 460, 170};
+  draw_metric(cpu, "CPU", percent_text(status.cpu_percent), "当前总体占用", status.cpu_percent);
+  draw_metric(
+      memory,
+      "内存",
+      percent_text(status.memory_percent),
+      status.memory_total_bytes == 0
+          ? "容量暂不可用"
+          : compactBytes(status.memory_used_bytes) + " / " + compactBytes(status.memory_total_bytes),
+      status.memory_percent);
+  draw_metric(
+      disk,
+      "磁盘",
+      percent_text(status.disk_percent),
+      status.disk_free_bytes == 0 ? "剩余容量暂不可用" : "剩余 " + compactBytes(status.disk_free_bytes),
+      status.disk_percent);
+  draw_metric(
+      battery,
+      "电池",
+      percent_text(status.battery_percent),
+      status.charging_available
+          ? (status.charging ? "正在充电" : "使用电池")
+          : "电池状态暂不可用",
+      status.battery_percent);
+  canvas_.fillRoundRect(170, 566, 940, 106, 16, kPanel);
+  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.setTextSize(1);
+  canvas_.drawString("网络", 204, 588);
+  canvas_.setTextColor(kText, kPanel);
+  canvas_.setTextSize(2);
   canvas_.drawString(
-      String("相机 ") + (snapshot.capabilities.vision ? "可用" : "不可用"),
-      464,
-      472);
-  canvas_.drawString(
-      String("声音 ") + (snapshot.capabilities.sound ? "可用" : "不可用"),
-      704,
-      472);
-  canvas_.drawString(
-      String("桌面助理 ") +
-          (snapshot.capabilities.desk_assistant ? "已启用" : "未启用"),
-      224,
-      530);
-  canvas_.drawString(
-      String("日历 ") +
-          (snapshot.assistant.calendar.enabled
-               ? (snapshot.assistant.calendar.status == "ready" ? "只读已连接" : "需要授权")
-               : "未启用"),
-      704,
-      530);
+      status.ip_address.empty() ? "未取得局域网地址" : String(status.ip_address.c_str()),
+      204,
+      620);
+  canvas_.setTextDatum(top_right);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kMuted, kPanel);
+  const auto hours = status.uptime_seconds / 3'600ULL;
+  const auto days = hours / 24ULL;
+  const auto uptime = status.uptime_seconds == 0
+      ? String("运行时长 --")
+      : days > 0
+          ? "已运行 " + String(static_cast<unsigned long long>(days)) + " 天 " +
+              String(static_cast<unsigned long long>(hours % 24ULL)) + " 小时"
+          : "已运行 " + String(static_cast<unsigned long long>(hours)) + " 小时";
+  canvas_.drawString(uptime, 1076, 622);
+  canvas_.setTextDatum(top_left);
+}
+
+void Tab5Ui::drawNotificationsPage(const Snapshot& snapshot) {
+  drawPageHeader("通知摘要", "最近的 Codex Desk 事件 · 系统通知不会被读取");
+  const auto count = std::min<std::size_t>(snapshot.assistant.notifications.size(), 5);
+  if (count == 0) {
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kMuted, kBackground);
+    canvas_.setTextSize(2);
+    canvas_.drawString("还没有新的桌面事件", 640, 388);
+    canvas_.setTextSize(1);
+    canvas_.setTextDatum(top_left);
+    return;
+  }
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto& notification = snapshot.assistant.notifications[index];
+    const Rect bounds{
+        170,
+        static_cast<std::int16_t>(176 + index * 98),
+        940,
+        84};
+    canvas_.fillRoundRect(
+        bounds.x, bounds.y, bounds.width, bounds.height, 14, kPanel);
+    String kind = "桌面事件";
+    if (notification.type == "codex.completed") kind = "Codex 完成";
+    else if (notification.type == "codex.needs-input") kind = "需要处理";
+    else if (notification.type == "codex.blocked") kind = "执行受阻";
+    else if (notification.type == "reminder.due") kind = "提醒";
+    else if (notification.type == "calendar.upcoming") kind = "日程";
+    canvas_.setTextDatum(top_left);
+    canvas_.setTextColor(kBlue, kPanel);
+    canvas_.setTextSize(1);
+    canvas_.drawString(kind, bounds.x + 22, bounds.y + 16);
+    canvas_.setTextColor(kText, kPanel);
+    drawTruncated(
+        String(notification.title.c_str()),
+        bounds.x + 142,
+        bounds.y + 14,
+        560);
+    canvas_.setTextColor(kMuted, kPanel);
+    drawTruncated(
+        String(notification.detail.c_str()),
+        bounds.x + 142,
+        bounds.y + 48,
+        650);
+    canvas_.setTextDatum(top_right);
+    canvas_.drawString(
+        formatLocalTime(
+            notification.occurred_at,
+            snapshot.clock.utc_offset_minutes),
+        bounds.x + bounds.width - 24,
+        bounds.y + 16);
+    canvas_.setTextDatum(top_left);
+  }
 }
 
 void Tab5Ui::drawWorkStatusPage(const Snapshot& snapshot) {

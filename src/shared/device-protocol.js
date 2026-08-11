@@ -77,7 +77,7 @@ export const DEVICE_COMMANDS = Object.freeze([
 ]);
 
 export const TRANSPORT_PROFILES = Object.freeze({
-  usb: Object.freeze({ maxEnvelopeBytes: 8 * 1024, resourceChunkBytes: 3 * 1024 }),
+  usb: Object.freeze({ maxEnvelopeBytes: 12 * 1024, resourceChunkBytes: 3 * 1024 }),
   wifi: Object.freeze({ maxEnvelopeBytes: 15 * 1024, resourceChunkBytes: 6 * 1024 }),
   ble: Object.freeze({ maxEnvelopeBytes: 8 * 1024, resourceChunkBytes: 96, linkMtuBytes: 180 }),
   memory: Object.freeze({ maxEnvelopeBytes: 64 * 1024, resourceChunkBytes: 12 * 1024 }),

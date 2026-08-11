@@ -241,6 +241,66 @@ struct QuoteSummary {
   std::string error;
 };
 
+struct LyricLineSummary {
+  std::uint32_t start_ms = 0;
+  std::string text;
+  bool active = false;
+};
+
+struct MediaSummary {
+  std::string status = "unavailable";
+  std::string title;
+  std::string artist;
+  std::string album;
+  std::uint64_t duration_ms = 0;
+  std::uint64_t position_ms = 0;
+  float playback_rate = 0.0F;
+  std::string lyrics_status = "idle";
+  std::vector<LyricLineSummary> lyric_lines;
+  std::uint64_t updated_at = 0;
+  std::string error;
+};
+
+struct ClipboardItemSummary {
+  std::string id;
+  std::string preview;
+  std::string kind = "text";
+  std::uint64_t captured_at = 0;
+};
+
+struct ClipboardSummary {
+  std::string status = "unavailable";
+  std::vector<ClipboardItemSummary> items;
+  bool sensitive_hidden = false;
+  std::uint64_t updated_at = 0;
+  std::string error;
+};
+
+struct MacStatusSummary {
+  std::string status = "failed";
+  std::int16_t cpu_percent = -1;
+  std::int16_t memory_percent = -1;
+  std::uint64_t memory_used_bytes = 0;
+  std::uint64_t memory_total_bytes = 0;
+  std::int16_t disk_percent = -1;
+  std::uint64_t disk_free_bytes = 0;
+  std::int16_t battery_percent = -1;
+  bool charging_available = false;
+  bool charging = false;
+  std::string ip_address;
+  std::uint64_t uptime_seconds = 0;
+  std::uint64_t updated_at = 0;
+  std::string error;
+};
+
+struct NotificationSummary {
+  std::string id;
+  std::string type;
+  std::string title;
+  std::string detail;
+  std::uint64_t occurred_at = 0;
+};
+
 struct AssistantEvent {
   bool present = false;
   std::string id;
@@ -263,6 +323,10 @@ struct AssistantState {
   CalendarSummary calendar;
   WeatherSummary weather;
   QuoteSummary quote;
+  MediaSummary media;
+  ClipboardSummary clipboard;
+  MacStatusSummary mac_status;
+  std::vector<NotificationSummary> notifications;
   AssistantEvent event;
 };
 

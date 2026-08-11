@@ -522,6 +522,28 @@ bool DeviceProtocolClient::sendSceneRun(const String& scene_id) {
       [&scene_id](JsonObject payload) { payload["sceneId"] = scene_id; });
 }
 
+bool DeviceProtocolClient::sendMediaControl(const String& action) {
+  if (action != "play-pause" && action != "next" && action != "previous") {
+    return false;
+  }
+  return sendCommand(
+      "media.control",
+      [&action](JsonObject payload) { payload["action"] = action; });
+}
+
+bool DeviceProtocolClient::sendClipboardCopy(const String& clipboard_id) {
+  if (clipboard_id.length() != 16) return false;
+  for (std::size_t index = 0; index < clipboard_id.length(); ++index) {
+    const auto value = clipboard_id[index];
+    if (!isDigit(value) && (value < 'a' || value > 'f')) return false;
+  }
+  return sendCommand(
+      "clipboard.copy",
+      [&clipboard_id](JsonObject payload) {
+        payload["clipboardId"] = clipboard_id;
+      });
+}
+
 bool DeviceProtocolClient::sendEventDismiss(const String& event_id) {
   if (event_id.isEmpty() || event_id.length() > 128) return false;
   return sendCommand(
@@ -1250,6 +1272,150 @@ void DeviceProtocolClient::handleSnapshot(const JsonObjectConst payload) {
           quote["updatedAt"].as<std::uint64_t>();
       snapshot.assistant.quote.error =
           boundedString(quote["error"] | "", 240);
+    }
+    if (assistant["media"].is<JsonObjectConst>()) {
+      const auto media = assistant["media"].as<JsonObjectConst>();
+      const auto status = boundedString(media["status"] | "unavailable", 16);
+      snapshot.assistant.media.status =
+          status == "idle" || status == "paused" || status == "playing" ||
+              status == "failed"
+          ? status
+          : "unavailable";
+      snapshot.assistant.media.title =
+          boundedString(media["title"] | "", 360);
+      snapshot.assistant.media.artist =
+          boundedString(media["artist"] | "", 360);
+      snapshot.assistant.media.album =
+          boundedString(media["album"] | "", 360);
+      snapshot.assistant.media.duration_ms = std::min<std::uint64_t>(
+          media["durationMs"].as<std::uint64_t>(), 24ULL * 60ULL * 60ULL * 1'000ULL);
+      snapshot.assistant.media.position_ms = std::min<std::uint64_t>(
+          media["positionMs"].as<std::uint64_t>(),
+          snapshot.assistant.media.duration_ms == 0
+              ? 24ULL * 60ULL * 60ULL * 1'000ULL
+              : snapshot.assistant.media.duration_ms);
+      snapshot.assistant.media.playback_rate = std::clamp<float>(
+          media["playbackRate"] | 0.0F, 0.0F, 4.0F);
+      const auto lyrics_status = boundedString(
+          media["lyricsStatus"] | "idle", 16);
+      snapshot.assistant.media.lyrics_status =
+          lyrics_status == "synced" || lyrics_status == "plain" ||
+              lyrics_status == "instrumental" || lyrics_status == "not-found" ||
+              lyrics_status == "failed"
+          ? lyrics_status
+          : "idle";
+      snapshot.assistant.media.updated_at =
+          media["updatedAt"].as<std::uint64_t>();
+      snapshot.assistant.media.error =
+          boundedString(media["error"] | "", 240);
+      if (media["lyricLines"].is<JsonArrayConst>()) {
+        const auto lines = media["lyricLines"].as<JsonArrayConst>();
+        const auto count = std::min<std::size_t>(lines.size(), 5);
+        snapshot.assistant.media.lyric_lines.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+          const auto value = lines[index].as<JsonObjectConst>();
+          LyricLineSummary line;
+          line.start_ms = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+              value["startMs"].as<std::uint64_t>(),
+              24ULL * 60ULL * 60ULL * 1'000ULL));
+          line.text = boundedString(value["text"] | "", 360);
+          line.active = value["active"] | false;
+          if (!line.text.empty()) {
+            snapshot.assistant.media.lyric_lines.push_back(std::move(line));
+          }
+        }
+      }
+    }
+    if (assistant["clipboard"].is<JsonObjectConst>()) {
+      const auto clipboard = assistant["clipboard"].as<JsonObjectConst>();
+      const auto status = boundedString(
+          clipboard["status"] | "unavailable", 16);
+      snapshot.assistant.clipboard.status =
+          status == "ready" || status == "failed" ? status : "unavailable";
+      snapshot.assistant.clipboard.sensitive_hidden =
+          clipboard["sensitiveHidden"] | false;
+      snapshot.assistant.clipboard.updated_at =
+          clipboard["updatedAt"].as<std::uint64_t>();
+      snapshot.assistant.clipboard.error =
+          boundedString(clipboard["error"] | "", 240);
+      if (clipboard["items"].is<JsonArrayConst>()) {
+        const auto items = clipboard["items"].as<JsonArrayConst>();
+        const auto count = std::min<std::size_t>(items.size(), 4);
+        snapshot.assistant.clipboard.items.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+          const auto value = items[index].as<JsonObjectConst>();
+          ClipboardItemSummary item;
+          item.id = boundedString(value["id"] | "", 16);
+          item.preview = boundedString(value["preview"] | "", 540);
+          const auto kind = boundedString(value["kind"] | "text", 8);
+          item.kind = kind == "link" || kind == "code" ? kind : "text";
+          item.captured_at = value["capturedAt"].as<std::uint64_t>();
+          auto valid_id = item.id.size() == 16;
+          for (const auto byte : item.id) {
+            valid_id = valid_id &&
+                ((byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f'));
+          }
+          if (valid_id && !item.preview.empty()) {
+            snapshot.assistant.clipboard.items.push_back(std::move(item));
+          }
+        }
+      }
+    }
+    if (assistant["macStatus"].is<JsonObjectConst>()) {
+      const auto status = assistant["macStatus"].as<JsonObjectConst>();
+      const auto optional_percent = [](const JsonVariantConst value) {
+        return value.isNull()
+            ? static_cast<std::int16_t>(-1)
+            : static_cast<std::int16_t>(
+                  std::clamp<int>(value.as<int>(), 0, 100));
+      };
+      snapshot.assistant.mac_status.status =
+          strcmp(status["status"] | "failed", "ready") == 0
+          ? "ready"
+          : "failed";
+      snapshot.assistant.mac_status.cpu_percent =
+          optional_percent(status["cpuPercent"]);
+      snapshot.assistant.mac_status.memory_percent =
+          optional_percent(status["memoryPercent"]);
+      snapshot.assistant.mac_status.memory_used_bytes =
+          status["memoryUsedBytes"].as<std::uint64_t>();
+      snapshot.assistant.mac_status.memory_total_bytes =
+          status["memoryTotalBytes"].as<std::uint64_t>();
+      snapshot.assistant.mac_status.disk_percent =
+          optional_percent(status["diskPercent"]);
+      snapshot.assistant.mac_status.disk_free_bytes =
+          status["diskFreeBytes"].as<std::uint64_t>();
+      snapshot.assistant.mac_status.battery_percent =
+          optional_percent(status["batteryPercent"]);
+      snapshot.assistant.mac_status.charging_available =
+          !status["charging"].isNull();
+      snapshot.assistant.mac_status.charging = status["charging"] | false;
+      snapshot.assistant.mac_status.ip_address =
+          boundedString(status["ipAddress"] | "", 45);
+      snapshot.assistant.mac_status.uptime_seconds =
+          status["uptimeSeconds"].as<std::uint64_t>();
+      snapshot.assistant.mac_status.updated_at =
+          status["updatedAt"].as<std::uint64_t>();
+      snapshot.assistant.mac_status.error =
+          boundedString(status["error"] | "", 240);
+    }
+    if (assistant["notifications"].is<JsonArrayConst>()) {
+      const auto notifications = assistant["notifications"].as<JsonArrayConst>();
+      const auto count = std::min<std::size_t>(notifications.size(), 6);
+      snapshot.assistant.notifications.reserve(count);
+      for (std::size_t index = 0; index < count; ++index) {
+        const auto value = notifications[index].as<JsonObjectConst>();
+        NotificationSummary notification;
+        notification.id = boundedString(value["id"] | "", 128);
+        notification.type = boundedString(value["type"] | "", 64);
+        notification.title = boundedString(value["title"] | "", 360);
+        notification.detail = boundedString(value["detail"] | "", 960);
+        notification.occurred_at = value["occurredAt"].as<std::uint64_t>();
+        if (!notification.id.empty() && !notification.type.empty() &&
+            !notification.title.empty()) {
+          snapshot.assistant.notifications.push_back(std::move(notification));
+        }
+      }
     }
     if (assistant["event"].is<JsonObjectConst>()) {
       const auto event = assistant["event"].as<JsonObjectConst>();

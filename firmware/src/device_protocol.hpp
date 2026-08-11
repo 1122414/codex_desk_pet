@@ -76,6 +76,8 @@ class DeviceProtocolClient {
       const String& reminder_id,
       const String& option = "");
   bool sendSceneRun(const String& scene_id);
+  bool sendMediaControl(const String& action);
+  bool sendClipboardCopy(const String& clipboard_id);
   bool sendEventDismiss(const String& event_id);
   bool sendVisionBegin(
       const String& capture_id,
