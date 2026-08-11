@@ -7,6 +7,7 @@
 
 #include "codex_core/animation.hpp"
 #include "codex_core/input.hpp"
+#include "codex_core/theme.hpp"
 #include "codex_core/types.hpp"
 #include "pet_store.hpp"
 
@@ -97,6 +98,11 @@ class Tab5Ui {
       const Snapshot& snapshot,
       const String& connection_detail);
   void drawHome(const Snapshot& snapshot, std::uint64_t now_ms);
+  void drawThemeScene(const Snapshot& snapshot, std::uint64_t now_ms);
+  void drawThemeMotion(std::uint64_t now_ms);
+  void drawStandbyScene(const Snapshot& snapshot, std::uint64_t now_ms);
+  void drawWeatherCard();
+  void drawNewsCard();
   void drawPetPanel(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawFocusPage(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawFocusCountdown(const Snapshot& snapshot, std::uint64_t now_ms);
@@ -131,6 +137,9 @@ class Tab5Ui {
   std::uint64_t currentUnixSeconds(
       const Snapshot& snapshot,
       std::uint64_t now_ms);
+  DeskTheme themeForSnapshot(
+      const Snapshot& snapshot,
+      std::uint64_t now_ms);
   std::uint64_t focusRemainingSeconds(
       const Snapshot& snapshot,
       std::uint64_t now_ms);
@@ -141,6 +150,7 @@ class Tab5Ui {
 
   static constexpr std::int16_t kScreenWidth = 1280;
   static constexpr std::int16_t kScreenHeight = 720;
+  static constexpr Rect kThemeSceneArea{0, 72, 420, 648};
   static constexpr Rect kPetArea{24, 88, 408, 608};
   static constexpr Rect kPetSpriteArea{36, 108, 384, 416};
   static constexpr Rect kPreviousPetButton{44, 636, 64, 44};
@@ -148,11 +158,11 @@ class Tab5Ui {
   static constexpr Rect kPhoneCallButton{112, 626, 132, 56};
   static constexpr Rect kCameraButton{254, 626, 96, 56};
   static constexpr Rect kConversationArea{464, 88, 792, 594};
-  static constexpr Rect kHomeNextCard{464, 88, 792, 134};
-  static constexpr Rect kHomeFocusButton{464, 242, 374, 204};
-  static constexpr Rect kHomeRecordButton{854, 242, 402, 204};
-  static constexpr Rect kHomeScenesButton{464, 462, 374, 220};
-  static constexpr Rect kHomeMoreButton{854, 462, 402, 220};
+  static constexpr Rect kHomeOverviewCard{432, 88, 824, 262};
+  static constexpr Rect kHomeScenesButton{1080, 112, 160, 104};
+  static constexpr Rect kHomeMoreButton{1080, 228, 160, 104};
+  static constexpr Rect kHomeWeatherCard{432, 366, 320, 330};
+  static constexpr Rect kHomeNewsCard{768, 366, 488, 330};
   static constexpr Rect kBackButton{32, 94, 108, 54};
   static constexpr Rect kFocusCountdownArea{190, 178, 900, 130};
   static constexpr Rect kFocusPrimaryButton{190, 520, 360, 112};
@@ -177,10 +187,15 @@ class Tab5Ui {
   M5Canvas canvas_{&M5.Display};
   std::uint16_t* frame_pixels_ = nullptr;
   std::uint16_t* region_pixels_ = nullptr;
+  std::uint16_t* theme_scene_pixels_ = nullptr;
   std::vector<std::uint8_t> bundled_pet_buffer_;
   std::vector<std::uint8_t> bundled_pet_compressed_buffer_;
+  std::vector<std::uint8_t> theme_asset_buffer_;
   String bundled_pet_cached_path_;
   bool bundled_pet_ready_ = false;
+  bool theme_scene_cached_ = false;
+  DeskTheme active_theme_ = DeskTheme::Standby;
+  DeskTheme cached_theme_ = DeskTheme::Standby;
   bool bundled_storage_suspended_for_camera_ = false;
   AnimationPlayer animation_player_;
   InputController input_{kInputLayout};
@@ -216,6 +231,7 @@ class Tab5Ui {
   std::uint64_t look_until_ = 0;
   std::uint64_t rendered_fingerprint_ = 0;
   std::uint8_t rendered_pet_frame_index_ = UINT8_MAX;
+  std::uint8_t rendered_theme_motion_frame_ = UINT8_MAX;
   std::uint64_t rendered_focus_second_ = UINT64_MAX;
   UiPage page_ = UiPage::Home;
   bool pairing_screen_rendered_ = false;

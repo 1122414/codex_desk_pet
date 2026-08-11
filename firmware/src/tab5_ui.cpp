@@ -37,6 +37,66 @@ constexpr std::uint8_t kDefaultSpeakerVolume = 102;
 constexpr std::size_t kBundledPetPixels =
     static_cast<std::size_t>(kBundledPetWidth) * kBundledPetHeight;
 
+std::uint16_t themeBackground(const DeskTheme theme) {
+  switch (theme) {
+    case DeskTheme::TidalSanctuary: return 0x0042;
+    case DeskTheme::CrimsonTheater: return 0x1000;
+    case DeskTheme::AbyssalHunt: return 0x0022;
+    case DeskTheme::Standby: return 0x0000;
+  }
+  return 0x0000;
+}
+
+std::uint16_t themePanel(const DeskTheme theme) {
+  switch (theme) {
+    case DeskTheme::TidalSanctuary: return 0x08c3;
+    case DeskTheme::CrimsonTheater: return 0x2882;
+    case DeskTheme::AbyssalHunt: return 0x0863;
+    case DeskTheme::Standby: return 0x0841;
+  }
+  return kPanel;
+}
+
+std::uint16_t themePanelLight(const DeskTheme theme) {
+  switch (theme) {
+    case DeskTheme::TidalSanctuary: return 0x1966;
+    case DeskTheme::CrimsonTheater: return 0x4103;
+    case DeskTheme::AbyssalHunt: return 0x18c5;
+    case DeskTheme::Standby: return 0x1082;
+  }
+  return kPanelLight;
+}
+
+std::uint16_t themeBorder(const DeskTheme theme) {
+  switch (theme) {
+    case DeskTheme::TidalSanctuary:
+    case DeskTheme::CrimsonTheater: return 0xd5ea;
+    case DeskTheme::AbyssalHunt: return 0x94b2;
+    case DeskTheme::Standby: return 0x632c;
+  }
+  return kMuted;
+}
+
+std::uint16_t themeAccent(const DeskTheme theme) {
+  switch (theme) {
+    case DeskTheme::TidalSanctuary: return 0x4dff;
+    case DeskTheme::CrimsonTheater: return 0xfb09;
+    case DeskTheme::AbyssalHunt: return 0x05df;
+    case DeskTheme::Standby: return 0x7bef;
+  }
+  return kBlue;
+}
+
+const char* themeAssetPath(const DeskTheme theme) {
+  switch (theme) {
+    case DeskTheme::TidalSanctuary: return "/themes/tidal-sanctuary.jpg";
+    case DeskTheme::CrimsonTheater: return "/themes/crimson-theater.jpg";
+    case DeskTheme::AbyssalHunt: return "/themes/abyssal-hunt.jpg";
+    case DeskTheme::Standby: return nullptr;
+  }
+  return nullptr;
+}
+
 const char* stateLabel(const PresentationState state) {
   switch (state) {
     case PresentationState::Running: return "运行中";
@@ -260,10 +320,19 @@ bool Tab5Ui::begin(
   if (region_pixels_ == nullptr) {
     region_pixels_ = static_cast<std::uint16_t*>(malloc(region_bytes));
   }
+  const auto theme_scene_bytes =
+      static_cast<std::size_t>(kThemeSceneArea.width) *
+      kThemeSceneArea.height * sizeof(std::uint16_t);
+  theme_scene_pixels_ = static_cast<std::uint16_t*>(heap_caps_malloc(
+      theme_scene_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (theme_scene_pixels_ == nullptr) {
+    theme_scene_pixels_ = static_cast<std::uint16_t*>(malloc(theme_scene_bytes));
+  }
   M5.Display.setBrightness(128);
   M5.Speaker.setVolume(kDefaultSpeakerVolume);
   bundled_pet_ready_ = SPIFFS.begin(false);
-  return frame_pixels_ != nullptr && region_pixels_ != nullptr;
+  return frame_pixels_ != nullptr && region_pixels_ != nullptr &&
+      theme_scene_pixels_ != nullptr;
 }
 
 void Tab5Ui::suspendBundledStorageForCamera() {
@@ -278,6 +347,7 @@ bool Tab5Ui::resumeBundledStorageAfterCamera() {
   bundled_pet_ready_ = SPIFFS.begin(false);
   if (!bundled_pet_ready_) return false;
   bundled_storage_suspended_for_camera_ = false;
+  theme_scene_cached_ = false;
   return true;
 }
 
@@ -309,6 +379,12 @@ void Tab5Ui::render(
     // redraw it atomically when playback finishes.
     if (speech_playback_active_ && normal_screen_rendered_) return;
     const auto minute_bucket = currentUnixSeconds(snapshot, now_ms) / 60;
+    const auto next_theme = themeForSnapshot(snapshot, now_ms);
+    if (next_theme != active_theme_) {
+      active_theme_ = next_theme;
+      theme_scene_cached_ = false;
+      rendered_theme_motion_frame_ = UINT8_MAX;
+    }
     const auto fingerprint = renderFingerprint(
         snapshot,
         connection_detail,
@@ -330,9 +406,14 @@ void Tab5Ui::render(
             pushCanvasRegion(kFocusCountdownArea);
           }
         }
-        const auto frame_index = frameIndex(snapshot, now_ms);
-        if ((page_ == UiPage::Home || phone_call_active_) &&
-            frame_index != rendered_pet_frame_index_) {
+        const auto theme_motion_frame = static_cast<std::uint8_t>((now_ms / 700) % 8);
+        if (page_ == UiPage::Home && !phone_call_active_ &&
+            theme_motion_frame != rendered_theme_motion_frame_) {
+          drawThemeScene(snapshot, now_ms);
+          pushCanvasRegion(kThemeSceneArea);
+        } else if (phone_call_active_) {
+          const auto frame_index = frameIndex(snapshot, now_ms);
+          if (frame_index == rendered_pet_frame_index_) return;
           canvas_.fillRect(
               kPetSpriteArea.x,
               kPetSpriteArea.y,
@@ -348,7 +429,10 @@ void Tab5Ui::render(
     }
     rendered_fingerprint_ = fingerprint;
   }
-  canvas_.fillScreen(kBackground);
+  canvas_.fillScreen(
+      paired && page_ == UiPage::Home && !phone_call_active_
+          ? themeBackground(active_theme_)
+          : kBackground);
   if (paired) {
     pairing_screen_rendered_ = false;
     drawNormal(snapshot, now_ms, connection_detail, transfer_progress);
@@ -465,8 +549,8 @@ UiAction Tab5Ui::pollTouch(
         phase, point, now_ms, false, safe);
     if (
         released && input_action.type == ActionType::LookAt &&
-        !touch_moved_ && kPetSpriteArea.contains(touch_start_) &&
-        kPetSpriteArea.contains(point)) {
+        !touch_moved_ && kThemeSceneArea.contains(touch_start_) &&
+        kThemeSceneArea.contains(point)) {
       return phone_call_active_
           ? UiAction{UiActionType::VoiceEndCall, {}}
           : UiAction{UiActionType::VoiceStart, "phone"};
@@ -496,8 +580,8 @@ UiAction Tab5Ui::pollTouch(
       TouchPhase::Released, last_touch_, now_ms, false, safe);
   if (
       input_action.type == ActionType::LookAt && !touch_moved_ &&
-      kPetSpriteArea.contains(touch_start_) &&
-      kPetSpriteArea.contains(last_touch_)) {
+      kThemeSceneArea.contains(touch_start_) &&
+      kThemeSceneArea.contains(last_touch_)) {
     return phone_call_active_
         ? UiAction{UiActionType::VoiceEndCall, {}}
         : UiAction{UiActionType::VoiceStart, "phone"};
@@ -568,21 +652,7 @@ UiAction Tab5Ui::pageTouch(
     return {};
   }
   if (page_ == UiPage::Home) {
-    if (kPreviousPetButton.contains(point)) {
-      latch(kPreviousPetButton, {UiActionType::PreviousPet, {}});
-    } else if (kNextPetButton.contains(point)) {
-      latch(kNextPetButton, {UiActionType::NextPet, {}});
-    } else if (kPhoneCallButton.contains(point)) {
-      latch(
-          kPhoneCallButton,
-          phone_call_active_
-              ? UiAction{UiActionType::VoiceEndCall, {}}
-              : UiAction{UiActionType::VoiceStart, "phone"});
-    } else if (!phone_call_active_ && kHomeFocusButton.contains(point)) {
-      latch(kHomeFocusButton, {UiActionType::Navigate, "focus"});
-    } else if (!phone_call_active_ && kHomeRecordButton.contains(point)) {
-      latch(kHomeRecordButton, {UiActionType::Navigate, "record"});
-    } else if (!phone_call_active_ && kHomeScenesButton.contains(point)) {
+    if (!phone_call_active_ && kHomeScenesButton.contains(point)) {
       latch(kHomeScenesButton, {UiActionType::Navigate, "scenes"});
     } else if (!phone_call_active_ && kHomeMoreButton.contains(point)) {
       latch(kHomeMoreButton, {UiActionType::Navigate, "more"});
@@ -828,15 +898,24 @@ void Tab5Ui::drawPetPanel(
 void Tab5Ui::drawHome(
     const Snapshot& snapshot,
     const std::uint64_t now_ms) {
-  drawPetPanel(snapshot, now_ms);
+  drawThemeScene(snapshot, now_ms);
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
   canvas_.fillRoundRect(
-      kHomeNextCard.x, kHomeNextCard.y,
-      kHomeNextCard.width, kHomeNextCard.height, 18, kPanel);
-  drawQuota(snapshot);
+      kHomeOverviewCard.x, kHomeOverviewCard.y,
+      kHomeOverviewCard.width, kHomeOverviewCard.height, 18, panel);
+  canvas_.drawRoundRect(
+      kHomeOverviewCard.x, kHomeOverviewCard.y,
+      kHomeOverviewCard.width, kHomeOverviewCard.height, 18, border);
+  canvas_.drawFastVLine(718, 108, 222, panel_light);
+  canvas_.drawFastVLine(1068, 108, 222, panel_light);
   canvas_.setTextDatum(top_left);
   canvas_.setTextSize(1);
-  canvas_.setTextColor(kMuted, kPanel);
-  canvas_.drawString("接下来", 492, 108);
+  canvas_.setTextColor(border, panel);
+  canvas_.drawString("接下来", 456, 112);
+  canvas_.drawFastHLine(456, 144, 226, border);
 
   const auto& reminder = snapshot.assistant.next_reminder;
   const auto& calendar = snapshot.assistant.calendar.next_event;
@@ -847,46 +926,224 @@ void Tab5Ui::drawHome(
     const auto title = use_reminder
         ? String(reminder.text.c_str())
         : String(calendar.title.c_str());
-    canvas_.setTextColor(use_reminder ? kOrange : kBlue, kPanel);
-    canvas_.drawString(use_reminder ? "提醒" : "日程", 492, 144);
-    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextColor(use_reminder ? kOrange : accent, panel);
+    canvas_.drawString(use_reminder ? "提醒" : "日程", 456, 174);
+    canvas_.setTextColor(kText, panel);
     canvas_.setTextSize(2);
-    drawTruncated(title, 566, 132, 304);
+    drawWrapped(title, 456, 208, 226, 2, 40);
     canvas_.setTextSize(1);
-    canvas_.setTextColor(kMuted, kPanel);
-    canvas_.setTextDatum(top_right);
+    canvas_.setTextColor(kMuted, panel);
     canvas_.drawString(
         formatLocalTime(timestamp, snapshot.clock.utc_offset_minutes),
-        1014,
-        144);
+        456,
+        292);
   } else {
-    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextColor(accent, panel);
+    canvas_.fillCircle(570, 192, 5, accent);
+    canvas_.drawCircle(570, 192, 18, panel_light);
+    canvas_.setTextColor(kText, panel);
     canvas_.setTextSize(2);
-    canvas_.drawString("今天暂时没有提醒", 492, 136);
-    canvas_.setTextColor(kMuted, kPanel);
+    canvas_.drawString("今天暂无提醒", 456, 226);
+    canvas_.setTextColor(kMuted, panel);
     canvas_.setTextSize(1);
-    canvas_.drawString("点“速记”说一句话创建提醒", 492, 182);
+    canvas_.drawString("日程与提醒会显示在这里", 456, 282);
   }
   canvas_.setTextDatum(top_left);
 
-  drawActionButton(kHomeFocusButton, "专注");
-  drawActionButton(kHomeRecordButton, "速记");
-  drawActionButton(kHomeScenesButton, "快捷场景");
-  drawActionButton(kHomeMoreButton, "更多");
-  canvas_.setTextColor(kMuted, kPanelLight);
+  drawQuota(snapshot);
+  for (const auto& button : {kHomeScenesButton, kHomeMoreButton}) {
+    canvas_.fillRoundRect(
+        button.x, button.y, button.width, button.height, 14, panel_light);
+    canvas_.drawRoundRect(
+        button.x, button.y, button.width, button.height, 14, border);
+  }
+  canvas_.setTextDatum(middle_left);
+  canvas_.setTextColor(kText, panel_light);
   canvas_.setTextSize(1);
-  canvas_.drawString(
-      snapshot.assistant.focus.active()
-          ? "正在进行 · 点此查看"
-          : "开始一个安静时段",
-      500,
-      372);
-  canvas_.drawString(
-      "语音便签与可靠提醒",
-      890,
-      372);
-  canvas_.drawString("一键执行白名单动作", 500, 598);
-  canvas_.drawString("相机、工作状态与能力", 890, 598);
+  canvas_.drawString("场景", 1126, 164);
+  canvas_.drawString("更多", 1126, 280);
+  canvas_.setTextColor(border, panel_light);
+  canvas_.drawCircle(1104, 164, 10, border);
+  canvas_.drawLine(1098, 164, 1110, 164, border);
+  canvas_.fillCircle(1098, 280, 2, border);
+  canvas_.fillCircle(1104, 280, 2, border);
+  canvas_.fillCircle(1110, 280, 2, border);
+  canvas_.setTextDatum(top_left);
+
+  drawWeatherCard();
+  drawNewsCard();
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.setTextSize(1);
+}
+
+void Tab5Ui::drawThemeScene(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
+  if (theme_scene_pixels_ == nullptr) return;
+  if (!theme_scene_cached_ || cached_theme_ != active_theme_) {
+    const auto* path = themeAssetPath(active_theme_);
+    bool drawn = false;
+    if (path != nullptr && bundled_pet_ready_) {
+      auto file = SPIFFS.open(path, FILE_READ);
+      if (file && !file.isDirectory() && file.size() >= 1'024 &&
+          file.size() <= 96 * 1'024) {
+        theme_asset_buffer_.resize(file.size());
+        const auto read = file.read(
+            theme_asset_buffer_.data(), theme_asset_buffer_.size());
+        drawn = read == theme_asset_buffer_.size() &&
+            canvas_.drawJpg(
+                theme_asset_buffer_.data(),
+                theme_asset_buffer_.size(),
+                kThemeSceneArea.x,
+                kThemeSceneArea.y);
+      }
+      file.close();
+      theme_asset_buffer_.clear();
+    }
+    if (!drawn) drawStandbyScene(snapshot, now_ms);
+    canvas_.readRect(
+        kThemeSceneArea.x,
+        kThemeSceneArea.y,
+        kThemeSceneArea.width,
+        kThemeSceneArea.height,
+        theme_scene_pixels_);
+    cached_theme_ = active_theme_;
+    theme_scene_cached_ = true;
+  } else {
+    canvas_.pushImage(
+        kThemeSceneArea.x,
+        kThemeSceneArea.y,
+        kThemeSceneArea.width,
+        kThemeSceneArea.height,
+        theme_scene_pixels_);
+  }
+  drawThemeMotion(now_ms);
+  rendered_theme_motion_frame_ = static_cast<std::uint8_t>((now_ms / 700) % 8);
+}
+
+void Tab5Ui::drawThemeMotion(const std::uint64_t now_ms) {
+  const auto frame = static_cast<std::uint8_t>((now_ms / 700) % 8);
+  const auto accent = themeAccent(active_theme_);
+  if (active_theme_ == DeskTheme::TidalSanctuary) {
+    constexpr std::int16_t xs[]{38, 92, 360, 386};
+    constexpr std::int16_t ys[]{170, 604, 142, 534};
+    for (std::size_t index = 0; index < 4; ++index) {
+      const auto drift = static_cast<std::int16_t>((frame + index * 2) % 8);
+      canvas_.fillCircle(xs[index] + drift, ys[index] - drift * 2, 2, kText);
+    }
+    canvas_.drawArc(210, 604, 72 + frame * 2, 70 + frame * 2, 205, 335, accent);
+    canvas_.drawArc(210, 604, 104 + frame * 2, 102 + frame * 2, 210, 330, accent);
+  } else if (active_theme_ == DeskTheme::CrimsonTheater) {
+    constexpr std::int16_t xs[]{26, 78, 356, 392, 324};
+    constexpr std::int16_t ys[]{162, 580, 130, 508, 632};
+    for (std::size_t index = 0; index < 5; ++index) {
+      const auto drift = static_cast<std::int16_t>((frame * 3 + index * 5) % 18);
+      const auto x = xs[index] + drift / 2;
+      const auto y = ys[index] + drift;
+      canvas_.fillTriangle(x, y - 4, x + 4, y, x, y + 5, accent);
+    }
+    canvas_.fillCircle(174, 206, 2 + frame % 3, kOrange);
+  } else if (active_theme_ == DeskTheme::AbyssalHunt) {
+    constexpr std::int16_t xs[]{28, 74, 354, 394, 332};
+    for (std::size_t index = 0; index < 5; ++index) {
+      const auto y = static_cast<std::int16_t>(100 + ((frame * 64 + index * 123) % 560));
+      canvas_.drawLine(xs[index], y, xs[index] - 9, y + 24, index == 2 ? accent : kMuted);
+    }
+    canvas_.drawCircle(102, 178, 6 + frame % 4, accent);
+    canvas_.drawCircle(102, 178, 12 + frame % 4, themePanelLight(active_theme_));
+  } else {
+    constexpr std::int16_t xs[]{54, 112, 306, 372};
+    constexpr std::int16_t ys[]{138, 248, 172, 412};
+    for (std::size_t index = 0; index < 4; ++index) {
+      const auto radius = static_cast<std::int16_t>(1 + ((frame + index) % 3));
+      canvas_.fillCircle(xs[index], ys[index], radius, accent);
+    }
+  }
+}
+
+void Tab5Ui::drawStandbyScene(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
+  canvas_.fillRect(
+      kThemeSceneArea.x,
+      kThemeSceneArea.y,
+      kThemeSceneArea.width,
+      kThemeSceneArea.height,
+      themeBackground(active_theme_));
+  for (std::int16_t y = kThemeSceneArea.y; y < kScreenHeight; y += 36) {
+    canvas_.drawFastHLine(0, y, kThemeSceneArea.width, themePanel(active_theme_));
+  }
+  drawBundledPet(frameIndex(snapshot, now_ms));
+  canvas_.setTextDatum(bottom_center);
+  canvas_.setTextColor(kMuted, themeBackground(active_theme_));
+  canvas_.setTextSize(1);
+  canvas_.drawString("安静待机 · 轻触开始通话", 210, 690);
+  canvas_.setTextDatum(top_left);
+}
+
+void Tab5Ui::drawWeatherCard() {
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
+  canvas_.fillRoundRect(
+      kHomeWeatherCard.x, kHomeWeatherCard.y,
+      kHomeWeatherCard.width, kHomeWeatherCard.height, 18, panel);
+  canvas_.drawRoundRect(
+      kHomeWeatherCard.x, kHomeWeatherCard.y,
+      kHomeWeatherCard.width, kHomeWeatherCard.height, 18, border);
+  canvas_.setTextDatum(top_left);
+  canvas_.setTextColor(border, panel);
+  canvas_.setTextSize(1);
+  canvas_.drawString("天气", 456, 390);
+  canvas_.drawFastHLine(456, 422, 110, border);
+  canvas_.setTextColor(accent, panel);
+  canvas_.setTextSize(3);
+  canvas_.drawString("--°", 456, 446);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kText, panel);
+  canvas_.drawString("等待配置", 458, 532);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("请在 Mac 端设置城市", 458, 570);
+  canvas_.fillRoundRect(456, 620, 272, 52, 12, panel_light);
+  canvas_.setTextDatum(middle_center);
+  canvas_.setTextColor(kMuted, panel_light);
+  canvas_.drawString("天气同步后显示预报", 592, 646);
+  canvas_.setTextDatum(top_left);
+}
+
+void Tab5Ui::drawNewsCard() {
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  canvas_.fillRoundRect(
+      kHomeNewsCard.x, kHomeNewsCard.y,
+      kHomeNewsCard.width, kHomeNewsCard.height, 18, panel);
+  canvas_.drawRoundRect(
+      kHomeNewsCard.x, kHomeNewsCard.y,
+      kHomeNewsCard.width, kHomeNewsCard.height, 18, border);
+  canvas_.setTextDatum(top_left);
+  canvas_.setTextColor(border, panel);
+  canvas_.setTextSize(1);
+  canvas_.drawString("资讯", 792, 390);
+  canvas_.drawFastHLine(792, 422, 110, border);
+  canvas_.fillRoundRect(792, 452, 54, 54, 12, panel_light);
+  canvas_.setTextColor(kText, panel);
+  canvas_.setTextSize(1);
+  canvas_.drawString("你的订阅源将在这里显示", 866, 450);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("聚合 RSS 与 Atom 资讯摘要", 866, 486);
+  canvas_.drawFastHLine(792, 534, 440, panel_light);
+  canvas_.fillRoundRect(792, 564, 54, 54, 12, panel_light);
+  canvas_.setTextColor(kText, panel);
+  canvas_.drawString("暂无新的资讯", 866, 562);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("请先在 Mac 端添加订阅源", 866, 598);
+  canvas_.setTextDatum(middle_center);
+  canvas_.setTextColor(border, panel_light);
+  canvas_.drawString("RSS", 819, 479);
+  canvas_.drawString("+", 819, 591);
+  canvas_.setTextDatum(top_left);
 }
 
 void Tab5Ui::drawFocusPage(
@@ -1613,8 +1870,15 @@ void Tab5Ui::drawStatus(
     const Snapshot& snapshot,
     const std::uint64_t now_ms,
     const String& connection_detail) {
-  canvas_.fillRect(0, 0, kScreenWidth, 72, kPanel);
-  canvas_.fillCircle(32, 36, 12, snapshot.bridge_connected ? kGreen : kRed);
+  const auto panel = themePanel(active_theme_);
+  const auto accent = themeAccent(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  canvas_.fillRect(0, 0, kScreenWidth, 72, panel);
+  canvas_.drawFastHLine(0, 71, kScreenWidth, themePanelLight(active_theme_));
+  canvas_.drawCircle(34, 36, 13, border);
+  canvas_.drawLine(34, 20, 34, 52, border);
+  canvas_.drawLine(18, 36, 50, 36, border);
+  canvas_.fillCircle(34, 36, 4, snapshot.bridge_connected ? accent : kRed);
   const bool phone_listening = voice_recording_ && voice_mode_ == "phone";
   const bool phone_speaking = phone_call_active_ && speech_playback_active_;
   const bool transcribing = !voice_recording_ && (
@@ -1627,149 +1891,143 @@ void Tab5Ui::drawStatus(
       !snapshot.companion.reply.empty();
   const bool chat_failed = phone_call_active_ &&
       snapshot.companion.mode == "chat" && snapshot.companion.status == "failed";
-  String status_text = snapshot.bridge_connected ? "斯卡蒂在线" : "暂时离线";
-  auto status_color = snapshot.bridge_connected ? kGreen : kRed;
-  String detail = snapshot.bridge_connected
-      ? "想说什么都可以。"
-      : "请检查数据线或电脑上的 Bridge。";
+  String status_text = themeName(active_theme_);
+  auto status_color = snapshot.bridge_connected ? kText : kMuted;
   if (phone_speaking) {
-    status_text = "斯卡蒂在说";
+    status_text = "通话中 · 播放回复";
     status_color = kGreen;
-    detail = "先听她说完，随后会继续听你说。";
   } else if (phone_listening) {
-    status_text = "我在听";
+    status_text = "通话中 · 我在听";
     status_color = kGreen;
-    detail = "慢慢说，不用按住。";
   } else if (transcribing) {
-    status_text = "斯卡蒂在回";
-    status_color = kBlue;
-    detail = "……";
+    status_text = "通话中 · 正在识别";
+    status_color = accent;
   } else if (chat_thinking) {
-    status_text = "斯卡蒂在回";
-    status_color = kBlue;
-    detail = "……";
+    status_text = "通话中 · 正在回复";
+    status_color = accent;
   } else if (chat_completed) {
-    status_text = "她回答了";
+    status_text = "通话中 · 已回复";
     status_color = kGreen;
-    detail = "她：" + String(snapshot.companion.reply.c_str());
   } else if (chat_failed) {
-    status_text = "再试一次";
+    status_text = "通话中 · 请重试";
     status_color = kRed;
-    detail = "这次没听清，我们重新说。";
-  } else if (phone_call_active_) {
-    detail = connection_detail.isEmpty() ? "电话还在，随时可以说。" : connection_detail;
+  } else if (!snapshot.bridge_connected) {
+    status_text = "暂时离线";
+    status_color = kRed;
   }
-  canvas_.setTextColor(status_color, kPanel);
-  canvas_.setTextSize(2);
-  canvas_.setTextDatum(middle_left);
-  canvas_.drawString(status_text, 62, 36);
-  canvas_.setTextColor(kMuted, kPanel);
+  (void)connection_detail;
+  canvas_.setTextColor(status_color, panel);
   canvas_.setTextSize(1);
-  const auto detail_x = static_cast<std::int16_t>(
-      62 + canvas_.textWidth(status_text) * 2 + 24);
-  drawTruncated(detail, detail_x, 28, 872 - detail_x);
+  canvas_.setTextDatum(middle_left);
+  drawTruncated(status_text, 62, 28, 178);
 
   const auto unix_seconds = currentUnixSeconds(snapshot, now_ms);
   std::time_t now = static_cast<std::time_t>(
       unix_seconds + snapshot.clock.utc_offset_minutes * 60);
   std::tm local{};
   gmtime_r(&now, &local);
-  char time_text[24]{};
+  char time_text[8]{};
+  char date_text[24]{};
   if (unix_seconds > 1'700'000'000) {
+    static constexpr const char* kWeekdays[]{
+        "周日", "周一", "周二", "周三", "周四", "周五", "周六"};
+    snprintf(time_text, sizeof(time_text), "%02d:%02d", local.tm_hour, local.tm_min);
     snprintf(
-        time_text,
-        sizeof(time_text),
-        "%02d/%02d  %02d:%02d",
+        date_text,
+        sizeof(date_text),
+        "%02d/%02d  %s",
         local.tm_mon + 1,
         local.tm_mday,
-        local.tm_hour,
-        local.tm_min);
+        kWeekdays[local.tm_wday]);
   } else {
-    snprintf(time_text, sizeof(time_text), "--/--  --:--");
+    snprintf(time_text, sizeof(time_text), "--:--");
+    snprintf(date_text, sizeof(date_text), "--/--");
   }
+  canvas_.setTextColor(kText, panel);
+  canvas_.setTextSize(2);
+  canvas_.drawString(time_text, 250, 36);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString(date_text, 410, 36);
 
-  const auto transport_x = 900;
-  canvas_.setTextColor(snapshot.bridge_connected ? kBlue : kMuted, kPanel);
+  const auto transport_x = 1100;
+  const auto transport_color = snapshot.bridge_connected ? accent : kMuted;
+  canvas_.setTextColor(transport_color, panel);
   if (snapshot.telemetry.transport == TransportKind::Wifi) {
-    canvas_.drawArc(transport_x, 37, 20, 17, 210, 330, kBlue);
-    canvas_.drawArc(transport_x, 37, 12, 9, 215, 325, kBlue);
-    canvas_.fillCircle(transport_x, 43, 3, kBlue);
+    canvas_.drawArc(transport_x, 37, 20, 17, 210, 330, transport_color);
+    canvas_.drawArc(transport_x, 37, 12, 9, 215, 325, transport_color);
+    canvas_.fillCircle(transport_x, 43, 3, transport_color);
   } else {
-    canvas_.drawLine(transport_x - 18, 38, transport_x + 10, 38, kBlue);
-    canvas_.drawLine(transport_x + 10, 38, transport_x + 18, 30, kBlue);
-    canvas_.drawLine(transport_x + 10, 38, transport_x + 18, 46, kBlue);
-    canvas_.drawLine(transport_x + 18, 30, transport_x + 18, 24, kBlue);
-    canvas_.fillCircle(transport_x + 18, 47, 3, kBlue);
+    canvas_.drawLine(transport_x - 18, 38, transport_x + 10, 38, transport_color);
+    canvas_.drawLine(transport_x + 10, 38, transport_x + 18, 30, transport_color);
+    canvas_.drawLine(transport_x + 10, 38, transport_x + 18, 46, transport_color);
+    canvas_.drawLine(transport_x + 18, 30, transport_x + 18, 24, transport_color);
+    canvas_.fillCircle(transport_x + 18, 47, 3, transport_color);
   }
-  canvas_.setTextDatum(middle_left);
-  canvas_.setTextColor(kMuted, kPanel);
-  canvas_.drawString(time_text, 940, 36);
 
   const auto battery = std::min<std::uint8_t>(snapshot.telemetry.battery_percent, 100);
-  canvas_.drawRoundRect(1178, 25, 42, 22, 4, kMuted);
-  canvas_.fillRect(1220, 31, 4, 10, kMuted);
+  canvas_.setTextDatum(middle_right);
+  canvas_.setTextColor(kText, panel);
+  canvas_.drawString(String(battery) + "%", 1182, 36);
+  canvas_.drawRoundRect(1194, 25, 42, 22, 4, kMuted);
+  canvas_.fillRect(1236, 31, 4, 10, kMuted);
   canvas_.fillRoundRect(
-      1181,
+      1197,
       28,
       36 * battery / 100,
       16,
       2,
-      snapshot.telemetry.charging ? kGreen : kBlue);
-  canvas_.setTextDatum(middle_right);
-  canvas_.drawString(String(battery) + "%", 1264, 36);
+      snapshot.telemetry.charging ? kGreen : accent);
   canvas_.setTextDatum(top_left);
   canvas_.setTextSize(1);
 }
 
 void Tab5Ui::drawQuota(const Snapshot& snapshot) {
-  constexpr std::int16_t kQuotaX = 1042;
-  constexpr std::int16_t kQuotaWidth = 186;
-  canvas_.drawFastVLine(kQuotaX - 18, 104, 102, kPanelLight);
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
   canvas_.setTextDatum(top_left);
-  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.setTextColor(border, panel);
   canvas_.setTextSize(1);
-  canvas_.drawString("CODEX 周额度", kQuotaX, 104);
+  canvas_.drawString("CODEX 本周额度", 742, 112);
+  canvas_.drawFastHLine(742, 144, 292, border);
   const auto used = snapshot.quota.available ? snapshot.quota.used_percent : 0;
   const auto remaining = snapshot.quota.available ? 100 - used : 0;
-  const auto quota_color = used >= 90 ? kRed : kBlue;
-  canvas_.setTextColor(snapshot.quota.available ? quota_color : kMuted, kPanel);
+  const auto quota_color = used >= 90 ? kRed : accent;
+  canvas_.drawArc(850, 238, 74, 64, 0, 360, panel_light);
+  if (snapshot.quota.available) {
+    canvas_.drawArc(
+        850,
+        238,
+        74,
+        64,
+        0,
+        std::max<std::int16_t>(4, remaining * 360 / 100),
+        quota_color);
+  }
+  canvas_.setTextDatum(middle_center);
+  canvas_.setTextColor(snapshot.quota.available ? kText : kMuted, panel);
   canvas_.setTextSize(2);
   canvas_.drawString(
       snapshot.quota.available
-          ? String(remaining) + "% 剩余"
+          ? String(remaining) + "%"
           : "--",
-      kQuotaX,
-      136);
+      850,
+      226);
   canvas_.setTextSize(1);
-  canvas_.setTextColor(kMuted, kPanel);
-  String reset_text = "等待同步";
-  if (snapshot.quota.available && snapshot.quota.resets_at > 0) {
-    auto reset = static_cast<std::time_t>(
-        snapshot.quota.resets_at + snapshot.clock.utc_offset_minutes * 60);
-    std::tm local{};
-    gmtime_r(&reset, &local);
-    char text[32]{};
-    snprintf(
-        text,
-        sizeof(text),
-        "%02d/%02d %02d:%02d 重置",
-        local.tm_mon + 1,
-        local.tm_mday,
-        local.tm_hour,
-        local.tm_min);
-    reset_text = text;
-  }
-  canvas_.drawString(reset_text, kQuotaX, 178);
-  canvas_.drawRoundRect(kQuotaX, 198, kQuotaWidth, 8, 4, kPanelLight);
-  if (snapshot.quota.available && used > 0) {
-    canvas_.fillRoundRect(
-        kQuotaX + 2,
-        200,
-        (kQuotaWidth - 4) * used / 100,
-        4,
-        2,
-        quota_color);
-  }
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("剩余", 850, 274);
+  canvas_.setTextDatum(top_left);
+  canvas_.setTextColor(snapshot.quota.available ? kRed : kMuted, panel);
+  canvas_.setTextSize(2);
+  canvas_.drawString(
+      snapshot.quota.available ? String(used) + "%" : "--",
+      962,
+      202);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("已用", 964, 254);
 }
 
 void Tab5Ui::drawTokenSummary(const Snapshot& snapshot) {
@@ -1952,6 +2210,18 @@ std::uint64_t Tab5Ui::currentUnixSeconds(
   }
   const auto local = std::time(nullptr);
   return local > 1'700'000'000 ? static_cast<std::uint64_t>(local) : 0;
+}
+
+DeskTheme Tab5Ui::themeForSnapshot(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
+  const auto unix_seconds = currentUnixSeconds(snapshot, now_ms);
+  if (unix_seconds <= 1'700'000'000) return DeskTheme::Standby;
+  auto local_seconds = static_cast<std::time_t>(
+      unix_seconds + snapshot.clock.utc_offset_minutes * 60);
+  std::tm local{};
+  gmtime_r(&local_seconds, &local);
+  return themeForLocalHour(local.tm_hour);
 }
 
 std::uint64_t Tab5Ui::focusRemainingSeconds(

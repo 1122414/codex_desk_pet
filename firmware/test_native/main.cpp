@@ -14,6 +14,7 @@
 #include "codex_core/reconnect.hpp"
 #include "codex_core/resource.hpp"
 #include "codex_core/sequence.hpp"
+#include "codex_core/theme.hpp"
 #include "codex_core/types.hpp"
 #include "codex_core/voice_activity.hpp"
 
@@ -61,6 +62,31 @@ void testAnimations() {
   player.set(codex::Animation::Waving, 100);
   expect(player.frame(399) == 0, "animation keeps the first frame for its duration");
   expect(player.frame(400) == 1, "animation advances at the exact frame boundary");
+}
+
+void testDeskThemes() {
+  using codex::DeskTheme;
+  expect(
+      codex::themeForLocalHour(-1) == DeskTheme::Standby &&
+          codex::themeForLocalHour(0) == DeskTheme::Standby &&
+          codex::themeForLocalHour(9) == DeskTheme::Standby,
+      "hours before ten use the standby theme");
+  expect(
+      codex::themeForLocalHour(10) == DeskTheme::TidalSanctuary &&
+          codex::themeForLocalHour(13) == DeskTheme::TidalSanctuary,
+      "ten through thirteen use the tidal sanctuary theme");
+  expect(
+      codex::themeForLocalHour(14) == DeskTheme::CrimsonTheater &&
+          codex::themeForLocalHour(17) == DeskTheme::CrimsonTheater,
+      "fourteen through seventeen use the crimson theater theme");
+  expect(
+      codex::themeForLocalHour(18) == DeskTheme::AbyssalHunt &&
+          codex::themeForLocalHour(23) == DeskTheme::AbyssalHunt,
+      "eighteen through twenty-three use the abyssal hunt theme");
+  expect(
+      codex::themeForLocalHour(24) == DeskTheme::Standby &&
+          std::string(codex::themeName(DeskTheme::CrimsonTheater)) == "绯红剧场",
+      "invalid hours fail closed and theme labels remain stable");
 }
 
 void testAudioPlans() {
@@ -425,6 +451,7 @@ void testStressCycles() {
 
 int main() {
   testAnimations();
+  testDeskThemes();
   testAudioPlans();
   testVoiceActivity();
   testModel();

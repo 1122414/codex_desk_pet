@@ -76,7 +76,7 @@ try {
     throw new Error("Tab5 必须跳过内容未变化的整屏提交，避免周期性闪烁");
   }
   if (
-    !tab5Ui.includes("frame_index != rendered_pet_frame_index_") ||
+    !tab5Ui.includes("frame_index == rendered_pet_frame_index_") ||
     !tab5Ui.includes("pushCanvasRegion(kPetSpriteArea)")
   ) {
     throw new Error("Tab5 动画帧必须局部提交，不能被静态界面缓存跳过");
@@ -113,7 +113,7 @@ try {
   );
   if (
     !homeSource.includes("drawQuota(snapshot);") ||
-    !tab5Ui.includes('canvas_.drawString("CODEX 周额度"')
+    !tab5Ui.includes('canvas_.drawString("CODEX 本周额度"')
   ) {
     throw new Error("Tab5 主界面必须常驻显示 Codex 周额度");
   }
@@ -154,6 +154,37 @@ try {
     if (pixels !== 192 * 208) {
       throw new Error(`Tab5 内置 Pet 帧像素数无效：${frame}`);
     }
+  }
+  const themeDirectory = path.join(root, "firmware", "data", "themes");
+  const expectedThemes = [
+    "abyssal-hunt.jpg",
+    "crimson-theater.jpg",
+    "tidal-sanctuary.jpg",
+  ];
+  const themeAssets = (await readdir(themeDirectory))
+    .filter((file) => file.endsWith(".jpg"))
+    .sort();
+  if (JSON.stringify(themeAssets) !== JSON.stringify(expectedThemes)) {
+    throw new Error("Tab5 必须包含三套且仅包含三套定时主题底图");
+  }
+  let spiffsAssetBytes = 0;
+  for (const directory of [bundledPetDirectory, themeDirectory]) {
+    for (const file of await readdir(directory)) {
+      spiffsAssetBytes += (await readFile(path.join(directory, file))).length;
+    }
+  }
+  if (spiffsAssetBytes > 540 * 1024) {
+    throw new Error("Tab5 内置主题与 Pet 资源超过 SPIFFS 安全容量");
+  }
+  if (
+    !tab5Ui.includes("themeForSnapshot(snapshot, now_ms)") ||
+    !tab5Ui.includes("pushCanvasRegion(kThemeSceneArea)") ||
+    !tab5Ui.includes('canvas_.drawString("天气"') ||
+    !tab5Ui.includes('canvas_.drawString("资讯"') ||
+    tab5Ui.includes('drawActionButton(kHomeFocusButton') ||
+    tab5Ui.includes('drawActionButton(kHomeRecordButton')
+  ) {
+    throw new Error("Tab5 首页必须使用定时主题和天气、资讯大卡片");
   }
   const firmwareApp = await readFile(
     path.join(root, "firmware", "src", "firmware_app.cpp"),
