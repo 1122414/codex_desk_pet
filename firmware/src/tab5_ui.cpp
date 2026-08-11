@@ -936,19 +936,14 @@ void Tab5Ui::drawHome(
   const auto panel_light = themePanelLight(active_theme_);
   const auto border = themeBorder(active_theme_);
   const auto accent = themeAccent(active_theme_);
-  canvas_.fillRoundRect(
-      kHomeOverviewCard.x, kHomeOverviewCard.y,
-      kHomeOverviewCard.width, kHomeOverviewCard.height, 18, panel);
-  canvas_.drawRoundRect(
-      kHomeOverviewCard.x, kHomeOverviewCard.y,
-      kHomeOverviewCard.width, kHomeOverviewCard.height, 18, border);
+  drawThemeCardFrame(kHomeOverviewCard);
   canvas_.drawFastVLine(718, 108, 222, panel_light);
   canvas_.drawFastVLine(1068, 108, 222, panel_light);
   canvas_.setTextDatum(top_left);
-  canvas_.setTextSize(1);
+  canvas_.setTextSize(2);
   canvas_.setTextColor(border, panel);
-  canvas_.drawString("接下来", 456, 112);
-  canvas_.drawFastHLine(456, 144, 226, border);
+  canvas_.drawString("接下来", 456, 104);
+  canvas_.drawFastHLine(456, 150, 226, border);
 
   const auto& reminder = snapshot.assistant.next_reminder;
   const auto& calendar = snapshot.assistant.calendar.next_event;
@@ -989,6 +984,9 @@ void Tab5Ui::drawHome(
         button.x, button.y, button.width, button.height, 14, panel_light);
     canvas_.drawRoundRect(
         button.x, button.y, button.width, button.height, 14, border);
+    canvas_.drawRoundRect(
+        button.x + 3, button.y + 3,
+        button.width - 6, button.height - 6, 11, panel);
   }
   canvas_.setTextDatum(middle_left);
   canvas_.setTextColor(kText, panel_light);
@@ -1007,6 +1005,35 @@ void Tab5Ui::drawHome(
   drawNewsCard(snapshot.assistant.news);
   canvas_.setTextColor(kMuted, panel);
   canvas_.setTextSize(1);
+}
+
+void Tab5Ui::drawThemeCardFrame(const Rect& bounds) {
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  canvas_.fillRoundRect(
+      bounds.x, bounds.y, bounds.width, bounds.height, 18, panel);
+  canvas_.drawRoundRect(
+      bounds.x, bounds.y, bounds.width, bounds.height, 18, border);
+  canvas_.drawRoundRect(
+      bounds.x + 4, bounds.y + 4,
+      bounds.width - 8, bounds.height - 8, 15, panel_light);
+
+  const auto center_x = static_cast<std::int16_t>(bounds.x + bounds.width / 2);
+  for (const auto x : {
+           static_cast<std::int16_t>(bounds.x + 14),
+           center_x,
+           static_cast<std::int16_t>(bounds.x + bounds.width - 14)}) {
+    canvas_.drawLine(x - 4, bounds.y + 4, x, bounds.y, border);
+    canvas_.drawLine(x, bounds.y, x + 4, bounds.y + 4, border);
+  }
+  canvas_.drawLine(bounds.x + 8, bounds.y + 14, bounds.x + 14, bounds.y + 8, border);
+  canvas_.drawLine(
+      bounds.x + bounds.width - 15,
+      bounds.y + 8,
+      bounds.x + bounds.width - 9,
+      bounds.y + 14,
+      border);
 }
 
 void Tab5Ui::drawThemeScene(
@@ -1140,26 +1167,35 @@ void Tab5Ui::drawWeatherCard(const WeatherSummary& weather) {
   const auto panel_light = themePanelLight(active_theme_);
   const auto border = themeBorder(active_theme_);
   const auto accent = themeAccent(active_theme_);
-  canvas_.fillRoundRect(
-      kHomeWeatherCard.x, kHomeWeatherCard.y,
-      kHomeWeatherCard.width, kHomeWeatherCard.height, 18, panel);
-  canvas_.drawRoundRect(
-      kHomeWeatherCard.x, kHomeWeatherCard.y,
-      kHomeWeatherCard.width, kHomeWeatherCard.height, 18, border);
+  drawThemeCardFrame(kHomeWeatherCard);
   canvas_.setTextDatum(top_left);
   canvas_.setTextColor(border, panel);
+  canvas_.setTextSize(2);
+  canvas_.drawString("天气", 456, 378);
+  canvas_.drawFastHLine(456, 424, 110, border);
   canvas_.setTextSize(1);
-  canvas_.drawString("天气", 456, 390);
-  canvas_.drawFastHLine(456, 422, 110, border);
   if (!weather.enabled) {
     canvas_.setTextColor(accent, panel);
     canvas_.setTextSize(3);
     canvas_.drawString("--°", 456, 446);
+    canvas_.fillCircle(642, 482, 26, panel_light);
+    canvas_.fillCircle(672, 472, 36, panel_light);
+    canvas_.fillCircle(704, 486, 24, panel_light);
+    canvas_.fillRoundRect(624, 484, 102, 30, 14, panel_light);
     canvas_.setTextSize(1);
     canvas_.setTextColor(kText, panel);
-    canvas_.drawString("等待配置", 458, 532);
+    canvas_.drawString("等待配置天气", 458, 532);
     canvas_.setTextColor(kMuted, panel);
     canvas_.drawString("请在 Mac 端设置城市", 458, 570);
+    for (std::int16_t index = 0; index < 4; ++index) {
+      const auto x = static_cast<std::int16_t>(456 + index * 68);
+      canvas_.fillRoundRect(x, 610, 62, 60, 10, panel_light);
+      canvas_.setTextDatum(middle_center);
+      canvas_.setTextColor(index == 0 ? accent : kMuted, panel_light);
+      canvas_.drawCircle(x + 31, 628, 6, index == 0 ? accent : kMuted);
+      canvas_.drawString("--", x + 31, 652);
+    }
+    canvas_.setTextDatum(top_left);
   } else if (!weather.available()) {
     canvas_.setTextColor(accent, panel);
     canvas_.setTextSize(2);
@@ -1208,36 +1244,56 @@ void Tab5Ui::drawNewsCard(const NewsSummary& news) {
   const auto panel = themePanel(active_theme_);
   const auto panel_light = themePanelLight(active_theme_);
   const auto border = themeBorder(active_theme_);
-  canvas_.fillRoundRect(
-      kHomeNewsCard.x, kHomeNewsCard.y,
-      kHomeNewsCard.width, kHomeNewsCard.height, 18, panel);
-  canvas_.drawRoundRect(
-      kHomeNewsCard.x, kHomeNewsCard.y,
-      kHomeNewsCard.width, kHomeNewsCard.height, 18, border);
+  drawThemeCardFrame(kHomeNewsCard);
   canvas_.setTextDatum(top_left);
   canvas_.setTextColor(border, panel);
+  canvas_.setTextSize(2);
+  canvas_.drawString("资讯", 792, 378);
+  canvas_.drawFastHLine(792, 424, 110, border);
   canvas_.setTextSize(1);
-  canvas_.drawString("资讯", 792, 390);
-  canvas_.drawFastHLine(792, 422, 110, border);
   if (!news.enabled || news.status == "loading" || news.status == "failed" ||
       news.items.empty()) {
     canvas_.fillRoundRect(792, 452, 54, 54, 12, panel_light);
-    canvas_.setTextDatum(middle_center);
     canvas_.setTextColor(border, panel_light);
-    canvas_.drawString(news.enabled ? "…" : "RSS", 819, 479);
+    if (news.enabled) {
+      canvas_.setTextDatum(middle_center);
+      canvas_.setTextSize(1);
+      canvas_.drawString("…", 819, 479);
+    } else {
+      canvas_.drawCircle(806, 489, 3, border);
+      canvas_.drawArc(806, 489, 15, 15, 270, 360, border);
+      canvas_.drawArc(806, 489, 26, 26, 270, 360, border);
+    }
     canvas_.setTextDatum(top_left);
+    canvas_.setTextSize(1);
     canvas_.setTextColor(kText, panel);
     canvas_.drawString(
         !news.enabled
-            ? "等待添加订阅源"
+            ? "你的订阅源将在这里显示"
             : news.status == "loading" ? "正在同步资讯" : "资讯暂不可用",
         866, 450);
     canvas_.setTextColor(kMuted, panel);
     drawWrapped(
         String(news.error.empty()
-            ? "请在 Mac 端配置 RSS 或 Atom"
+            ? "聚合 RSS 与精选资讯摘要"
             : news.error.c_str()),
-        866, 486, 350, 3, 30);
+        866, 486, 330, 2, 28);
+    canvas_.drawLine(1208, 470, 1218, 479, border);
+    canvas_.drawLine(1218, 479, 1208, 488, border);
+    canvas_.drawFastHLine(792, 552, 440, panel_light);
+
+    canvas_.fillRoundRect(792, 574, 54, 54, 12, panel_light);
+    canvas_.setTextColor(border, panel_light);
+    canvas_.drawRect(805, 590, 13, 22, border);
+    canvas_.drawRect(820, 590, 13, 22, border);
+    canvas_.drawLine(819, 592, 819, 614, border);
+    canvas_.setTextDatum(top_left);
+    canvas_.setTextColor(kText, panel);
+    canvas_.drawString("点击查看完整资讯", 866, 574);
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.drawString("稍后可按兴趣自定义来源", 866, 610);
+    canvas_.drawLine(1208, 592, 1218, 601, border);
+    canvas_.drawLine(1218, 601, 1208, 610, border);
     canvas_.setTextDatum(top_left);
     return;
   }
@@ -2107,9 +2163,9 @@ void Tab5Ui::drawQuota(const Snapshot& snapshot) {
   const auto accent = themeAccent(active_theme_);
   canvas_.setTextDatum(top_left);
   canvas_.setTextColor(border, panel);
-  canvas_.setTextSize(1);
-  canvas_.drawString("CODEX 本周额度", 742, 112);
-  canvas_.drawFastHLine(742, 144, 292, border);
+  canvas_.setTextSize(2);
+  canvas_.drawString("CODEX 本周额度", 742, 104);
+  canvas_.drawFastHLine(742, 150, 292, border);
   const auto used = snapshot.quota.available ? snapshot.quota.used_percent : 0;
   const auto remaining = snapshot.quota.available ? 100 - used : 0;
   const auto quota_color = used >= 90 ? kRed : accent;

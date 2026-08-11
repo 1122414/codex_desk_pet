@@ -4,6 +4,7 @@ import path from "node:path";
 import { inflateSync } from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const coreDirectory = path.join(root, "firmware", "lib", "codex_core", "src");
@@ -167,6 +168,20 @@ try {
     .sort();
   if (JSON.stringify(themeAssets) !== JSON.stringify(expectedThemes)) {
     throw new Error("Tab5 必须包含三套定时主题底图与潮汐圣庭完成态");
+  }
+  for (const theme of themeAssets) {
+    const assetPath = path.join(themeDirectory, theme);
+    const metadata = await sharp(assetPath).metadata();
+    if (
+      metadata.format !== "jpeg" ||
+      metadata.width !== 420 ||
+      metadata.height !== 648 ||
+      metadata.isProgressive
+    ) {
+      throw new Error(
+        `Tab5 主题底图必须是 420×648 的 baseline JPEG：${theme}`,
+      );
+    }
   }
   let spiffsAssetBytes = 0;
   for (const directory of [bundledPetDirectory, themeDirectory]) {

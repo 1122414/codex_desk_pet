@@ -112,6 +112,7 @@ class Tab5Ui {
   void drawWorkStatusPage(const Snapshot& snapshot);
   void drawAssistantEvent(const AssistantEvent& event);
   void drawPageHeader(const String& title, const String& subtitle = "");
+  void drawThemeCardFrame(const Rect& bounds);
   void drawActionButton(
       const Rect& bounds,
       const String& label,
