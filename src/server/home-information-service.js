@@ -1,29 +1,39 @@
-import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import {
-  fetchBoundedHttps,
-  fetchBoundedJson,
-} from "./bounded-https-client.js";
+import { fetchBoundedJson } from "./bounded-https-client.js";
 
 const REFRESH_INTERVAL_MS = 15 * 60 * 1_000;
 const WEATHER_STALE_AFTER_MS = 6 * 60 * 60 * 1_000;
-const NEWS_STALE_AFTER_MS = 24 * 60 * 60 * 1_000;
-const QUOTA_RESET_VISIBLE_MS = 24 * 60 * 60 * 1_000;
-const MAX_FEED_BYTES = 1024 * 1024;
-const AI_RADAR_CATEGORIES = Object.freeze(["model", "agent", "coding"]);
-const AI_TITLE_PATTERNS = Object.freeze({
-  "model-openai": /^(introducing|announcing|launching|gpt-|openai (?:gpt|o\d)|o\d)|\b(new models?|model release|models? (?:is|are) (?:now )?available)\b/i,
-  "model-deepmind": /^(introducing|announcing|we.re launching|gemini|gemma|veo|imagen|lyria)|\b(new models?|model release)\b/i,
-  "model-huggingface": /^(introducing|announcing)|\b(open weights?|open source|new model|model release)\b/i,
-  "agent-openai": /\b(agent|agentic|multi-agent|orchestration|computer use|tool use|responses api|mcp)\b/i,
-  "agent-deepmind": /\b(agent|agentic|multi-agent|orchestration|computer use|tool use|mcp)\b/i,
+
+export const LOCAL_QUOTE_LIBRARY = Object.freeze({
+  calm: Object.freeze([
+    Object.freeze({ text: "行到水穷处，坐看云起时。", attribution: "王维《终南别业》" }),
+    Object.freeze({ text: "采菊东篱下，悠然见南山。", attribution: "陶渊明《饮酒·其五》" }),
+    Object.freeze({ text: "明月松间照，清泉石上流。", attribution: "王维《山居秋暝》" }),
+    Object.freeze({ text: "绿蚁新醅酒，红泥小火炉。", attribution: "白居易《问刘十九》" }),
+    Object.freeze({ text: "慢一点没关系，方向仍在，光也仍在。", attribution: "今日句笺" }),
+  ]),
+  elegant: Object.freeze([
+    Object.freeze({ text: "疏影横斜水清浅，暗香浮动月黄昏。", attribution: "林逋《山园小梅》" }),
+    Object.freeze({ text: "落霞与孤鹜齐飞，秋水共长天一色。", attribution: "王勃《滕王阁序》" }),
+    Object.freeze({ text: "水光潋滟晴方好，山色空蒙雨亦奇。", attribution: "苏轼《饮湖上初晴后雨》" }),
+    Object.freeze({ text: "春水碧于天，画船听雨眠。", attribution: "韦庄《菩萨蛮》" }),
+    Object.freeze({ text: "愿你做事有锋芒，待人有余温。", attribution: "今日句笺" }),
+  ]),
+  inspiring: Object.freeze([
+    Object.freeze({ text: "长风破浪会有时，直挂云帆济沧海。", attribution: "李白《行路难·其一》" }),
+    Object.freeze({ text: "千磨万击还坚劲，任尔东西南北风。", attribution: "郑燮《竹石》" }),
+    Object.freeze({ text: "不畏浮云遮望眼，自缘身在最高层。", attribution: "王安石《登飞来峰》" }),
+    Object.freeze({ text: "路漫漫其修远兮，吾将上下而求索。", attribution: "屈原《离骚》" }),
+    Object.freeze({ text: "今天不必惊天动地，只要比昨天更靠近答案。", attribution: "今日句笺" }),
+  ]),
+  reflective: Object.freeze([
+    Object.freeze({ text: "人生如逆旅，我亦是行人。", attribution: "苏轼《临江仙·送钱穆父》" }),
+    Object.freeze({ text: "回首向来萧瑟处，归去，也无风雨也无晴。", attribution: "苏轼《定风波》" }),
+    Object.freeze({ text: "山重水复疑无路，柳暗花明又一村。", attribution: "陆游《游山西村》" }),
+    Object.freeze({ text: "此心安处是吾乡。", attribution: "苏轼《定风波·南海归赠王定国侍人寓娘》" }),
+    Object.freeze({ text: "把复杂留给过程，把从容留给自己。", attribution: "今日句笺" }),
+  ]),
 });
-const CODING_RELEASE_NAMES = Object.freeze({
-  "coding-codex": "Codex",
-  "coding-claude-code": "Claude Code",
-  "coding-gemini-cli": "Gemini CLI",
-});
-const PRERELEASE_PATTERN = /(?:^|[.\s_-])(alpha|beta|rc|nightly|dev|canary|preview)(?:[.\s_-]|$)/i;
 
 function boundedText(value, maximum) {
   return typeof value === "string"
@@ -147,194 +157,37 @@ export class OpenMeteoClient {
   }
 }
 
-function decodeXmlText(value) {
-  const source = String(value ?? "")
-    .replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/i, "$1")
-    .replace(/<[^>]*>/g, " ");
-  return source.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (match, entity) => {
-    const normalized = entity.toLowerCase();
-    if (normalized === "amp") return "&";
-    if (normalized === "lt") return "<";
-    if (normalized === "gt") return ">";
-    if (normalized === "quot") return '"';
-    if (normalized === "apos") return "'";
-    const codePoint = normalized.startsWith("#x")
-      ? Number.parseInt(normalized.slice(2), 16)
-      : Number.parseInt(normalized.slice(1), 10);
-    return Number.isInteger(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
-      ? String.fromCodePoint(codePoint)
-      : match;
-  });
+function quotePeriod(date) {
+  const hour = date.getHours();
+  if (hour < 10) return { tone: "calm", label: "静谧", startHour: 0 };
+  if (hour < 14) return { tone: "elegant", label: "清雅", startHour: 10 };
+  if (hour < 18) return { tone: "inspiring", label: "向前", startHour: 14 };
+  return { tone: "reflective", label: "沉思", startHour: 18 };
 }
 
-function tagValue(block, names) {
-  for (const name of names) {
-    const match = block.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${name}>`, "i"));
-    if (match) return match[1];
+function stableQuoteIndex(key, size) {
+  let hash = 2_166_136_261;
+  for (const character of key) {
+    hash ^= character.codePointAt(0);
+    hash = Math.imul(hash, 16_777_619);
   }
-  return "";
+  return (hash >>> 0) % size;
 }
 
-function itemLink(block) {
-  const atom = block.match(/<link\b[^>]*\bhref=["']([^"']+)["'][^>]*>/i)?.[1];
-  const rss = decodeXmlText(tagValue(block, ["link"]));
-  const raw = decodeXmlText(atom || rss);
-  try {
-    const url = new URL(raw);
-    if (!["https:", "http:"].includes(url.protocol)) return "";
-    url.username = "";
-    url.password = "";
-    url.hash = "";
-    return url.toString().slice(0, 2_048);
-  } catch {
-    return "";
-  }
-}
-
-export function parseFeed(xml, { sourceId, sourceLabel }) {
-  const text = Buffer.isBuffer(xml) ? xml.toString("utf8") : String(xml ?? "");
-  if (text.length > MAX_FEED_BYTES || !/<(?:rss|feed|rdf:RDF)\b/i.test(text)) {
-    throw new Error("订阅源不是受支持的 RSS 或 Atom 文档");
-  }
-  const blocks = [
-    ...text.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi),
-    ...text.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi),
-  ].slice(0, 40);
-  const items = [];
-  for (const match of blocks) {
-    const block = match[1];
-    const title = boundedText(decodeXmlText(tagValue(block, ["title"])), 120);
-    if (!title) continue;
-    const link = itemLink(block);
-    const dateText = boundedText(
-      decodeXmlText(tagValue(block, ["pubDate", "published", "updated", "dc:date"])),
-      80,
-    );
-    const parsedDate = Date.parse(dateText);
-    items.push({
-      id: createHash("sha256")
-        .update(`${sourceId}\n${link || title}`)
-        .digest("hex")
-        .slice(0, 24),
-      title,
-      source: boundedText(sourceLabel, 48),
-      category: AI_RADAR_CATEGORIES.includes(sourceId.split("-")[0])
-        ? sourceId.split("-")[0]
-        : "general",
-      publishedAt: Number.isFinite(parsedDate) ? parsedDate : null,
-      link,
-    });
-    if (items.length >= 20) break;
-  }
-  if (items.length === 0) throw new Error("订阅源没有可用条目");
-  return items;
-}
-
-export class FeedClient {
-  constructor({ fetchText = fetchBoundedHttps } = {}) {
-    this.fetchText = fetchText;
-  }
-
-  async latest(feeds) {
-    const responses = new Map();
-    const results = await Promise.allSettled(feeds.map(async (feed) => {
-      if (!responses.has(feed.url)) {
-        responses.set(feed.url, this.fetchText(feed.url, { maximumBytes: MAX_FEED_BYTES }));
-      }
-      const response = await responses.get(feed.url);
-      if (response.contentType.includes("text/html")) {
-        throw new Error("订阅源返回了 HTML 页面");
-      }
-      const items = parseFeed(response.body, {
-        sourceId: feed.id,
-        sourceLabel: feed.label,
-      });
-      const pattern = AI_TITLE_PATTERNS[feed.id];
-      const releaseName = CODING_RELEASE_NAMES[feed.id];
-      return items
-        .filter((item) => !pattern || pattern.test(item.title))
-        .filter((item) => !releaseName || !PRERELEASE_PATTERN.test(item.title))
-        .map((item) => releaseName ? {
-          ...item,
-          title: `${releaseName} 发布 ${item.title.replace(/^release\s+/i, "")}`,
-        } : item);
-    }));
-    const items = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
-    if (items.length === 0) throw new Error("所有 AI 雷达来源均不可用");
-    const seen = new Set();
-    const unique = items
-      .sort((left, right) => (right.publishedAt ?? 0) - (left.publishedAt ?? 0))
-      .filter((item) => {
-        const key = item.title.toLocaleLowerCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-    const radarCategories = new Set(
-      unique.map((item) => item.category).filter((category) => AI_RADAR_CATEGORIES.includes(category)),
-    );
-    const selected = [];
-    const deferred = [];
-    const sourceCounts = new Map();
-    if (radarCategories.size > 0) {
-      for (const category of AI_RADAR_CATEGORIES) {
-        const item = unique.find((candidate) => candidate.category === category);
-        if (!item) continue;
-        selected.push(item);
-        sourceCounts.set(item.source || "AI 动态", 1);
-      }
-    }
-    for (const item of unique) {
-      const source = item.source || "AI 动态";
-      if (selected.some((candidate) => candidate.id === item.id)) continue;
-      if (!sourceCounts.has(source)) {
-        selected.push(item);
-        sourceCounts.set(source, 1);
-      } else {
-        deferred.push(item);
-      }
-      if (selected.length >= 6) return selected;
-    }
-    for (const item of deferred) {
-      const source = item.source || "AI 动态";
-      const count = sourceCounts.get(source) ?? 0;
-      if (count >= 2) continue;
-      selected.push(item);
-      sourceCounts.set(source, count + 1);
-      if (selected.length >= 6) break;
-    }
-    return selected;
-  }
-}
-
-function epochMilliseconds(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number) || number <= 0) return 0;
-  return number < 10_000_000_000 ? number * 1_000 : number;
-}
-
-export function quotaResetNewsItem(previous, current, now = Date.now()) {
-  if (!previous?.available || !current?.available) return null;
-  const previousUsed = Number(previous.usedPercent);
-  const currentUsed = Number(current.usedPercent);
-  if (!Number.isFinite(previousUsed) || !Number.isFinite(currentUsed)) return null;
-  const previousReset = epochMilliseconds(previous.resetsAt);
-  const currentReset = epochMilliseconds(current.resetsAt);
-  const usageReset = previousUsed >= 10 && currentUsed <= 5 && previousUsed - currentUsed >= 10;
-  const windowMoved = currentReset > previousReset + 60 * 60 * 1_000;
-  if (!usageReset || !windowMoved) return null;
-  const early = previousReset > now + 30 * 60 * 1_000;
-  return {
-    id: createHash("sha256")
-      .update(`quota-reset\n${current.resetsAt}\n${now}`)
-      .digest("hex")
-      .slice(0, 24),
-    title: early ? "Tibo 重置了 Codex 额度" : "Codex 周额度已重置",
-    source: "额度 · Codex",
-    category: "quota",
-    publishedAt: now,
-    link: "",
-  };
+export function quoteForTime(value = Date.now()) {
+  const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  if (Number.isNaN(date.getTime())) throw new TypeError("句笺时间无效");
+  const period = quotePeriod(date);
+  const quotes = LOCAL_QUOTE_LIBRARY[period.tone];
+  const dateKey = [date.getFullYear(), date.getMonth() + 1, date.getDate(), period.tone].join("-");
+  const quote = quotes[stableQuoteIndex(dateKey, quotes.length)];
+  const updatedAt = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    period.startHour,
+  ).getTime();
+  return { ...quote, tone: period.label, updatedAt };
 }
 
 function disabledWeather() {
@@ -356,11 +209,13 @@ function disabledWeather() {
   };
 }
 
-function disabledNews() {
+function disabledQuote() {
   return {
     enabled: false,
     status: "disabled",
-    items: [],
+    text: "",
+    attribution: "",
+    tone: "",
     updatedAt: null,
     error: null,
   };
@@ -371,7 +226,6 @@ export class HomeInformationService extends EventEmitter {
     settings,
     store,
     weatherClient = new OpenMeteoClient(),
-    feedClient = new FeedClient(),
     locationProvider = null,
     now = () => Date.now(),
     refreshIntervalMs = REFRESH_INTERVAL_MS,
@@ -380,24 +234,15 @@ export class HomeInformationService extends EventEmitter {
     this.settings = settings;
     this.store = store;
     this.weatherClient = weatherClient;
-    this.feedClient = feedClient;
     this.locationProvider = locationProvider;
     this.now = now;
     this.refreshIntervalMs = refreshIntervalMs;
     this.timer = null;
     this.refreshPromise = null;
     this.lastWeather = null;
-    this.lastNews = null;
-    this.previousQuota = null;
-    this.quotaResetItem = null;
-    this.onStoreChange = (snapshot, reason) => {
-      if (reason !== "rate-limits") return;
-      this.#observeQuota(snapshot?.quota);
-    };
   }
 
   async start() {
-    this.store.on?.("change", this.onStoreChange);
     await this.refreshSettings();
     this.timer = setInterval(() => {
       void this.refresh().catch((error) => this.emit("diagnostic", error.message));
@@ -407,7 +252,7 @@ export class HomeInformationService extends EventEmitter {
 
   async refreshSettings() {
     const assistant = (await this.settings.load()).assistant;
-    const available = assistant.weather.enabled || assistant.news.enabled;
+    const available = assistant.weather.enabled || assistant.quote.enabled;
     this.store.setRuntimeCapabilities(
       { deskAssistant: available },
       { source: "home-information" },
@@ -425,12 +270,12 @@ export class HomeInformationService extends EventEmitter {
 
   async #refresh(assistantSettings) {
     const assistant = assistantSettings ?? (await this.settings.load()).assistant;
-    const [weather, news] = await Promise.all([
-      this.#weatherState(assistant.weather),
-      this.#newsState(assistant.news),
-    ]);
-    this.store.setAssistant({ weather, news });
-    return { weather, news };
+    const weather = await this.#weatherState(assistant.weather);
+    const quote = assistant.quote.enabled
+      ? { enabled: true, status: "ready", ...quoteForTime(this.now()), error: null }
+      : disabledQuote();
+    this.store.setAssistant({ weather, quote });
+    return { weather, quote };
   }
 
   async #weatherState(settings) {
@@ -473,64 +318,9 @@ export class HomeInformationService extends EventEmitter {
     }
   }
 
-  async #newsState(settings) {
-    if (!settings.enabled) {
-      this.lastNews = null;
-      return disabledNews();
-    }
-    const now = this.now();
-    try {
-      const items = this.#withQuotaReset(await this.feedClient.latest(settings.feeds), now);
-      this.lastNews = {
-        enabled: true,
-        status: "ready",
-        items,
-        updatedAt: now,
-        error: null,
-      };
-      return this.lastNews;
-    } catch (error) {
-      this.emit("diagnostic", `AI 雷达同步失败：${error.message}`);
-      if (this.lastNews && now - this.lastNews.updatedAt <= NEWS_STALE_AFTER_MS) {
-        return { ...this.lastNews, status: "stale", error: boundedText(error.message, 240) };
-      }
-      return {
-        ...disabledNews(),
-        enabled: true,
-        status: "failed",
-        updatedAt: now,
-        error: boundedText(error.message, 240),
-      };
-    }
-  }
-
-  #observeQuota(quota) {
-    const previous = this.previousQuota;
-    this.previousQuota = quota ? { ...quota } : null;
-    const item = quotaResetNewsItem(previous, quota, this.now());
-    if (!item) return;
-    this.quotaResetItem = item;
-    if (!this.lastNews?.enabled) return;
-    this.lastNews = {
-      ...this.lastNews,
-      items: this.#withQuotaReset(this.lastNews.items, item.publishedAt),
-    };
-    this.store.setAssistant({ news: this.lastNews });
-  }
-
-  #withQuotaReset(items, now) {
-    const base = items.filter((item) => item.category !== "quota");
-    if (!this.quotaResetItem || now - this.quotaResetItem.publishedAt > QUOTA_RESET_VISIBLE_MS) {
-      this.quotaResetItem = null;
-      return base.slice(0, 6);
-    }
-    return [this.quotaResetItem, ...base].slice(0, 6);
-  }
-
   close() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    this.store.off?.("change", this.onStoreChange);
     this.store.setRuntimeCapabilities(
       { deskAssistant: false },
       { source: "home-information" },

@@ -238,34 +238,20 @@ function normalizeWeatherState(value) {
   };
 }
 
-function normalizeNewsState(value) {
-  const news = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  const enabled = news.enabled === true;
-  const status = ASSISTANT_HOME_INFORMATION_STATUSES.has(news.status)
-    ? news.status
+function normalizeQuoteState(value) {
+  const quote = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const enabled = quote.enabled === true;
+  const status = ASSISTANT_HOME_INFORMATION_STATUSES.has(quote.status)
+    ? quote.status
     : enabled ? "loading" : "disabled";
-  const ids = new Set();
-  const items = [];
-  for (const candidate of Array.isArray(news.items) ? news.items : []) {
-    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
-    const id = boundedAssistantText(candidate.id, 64);
-    const title = boundedAssistantText(candidate.title, 120);
-    if (!id || !title || ids.has(id)) continue;
-    ids.add(id);
-    items.push({
-      id,
-      title,
-      source: boundedAssistantText(candidate.source, 48),
-      publishedAt: assistantTimestamp(candidate.publishedAt),
-    });
-    if (items.length >= 6) break;
-  }
   return {
     enabled,
     status: enabled ? status === "disabled" ? "loading" : status : "disabled",
-    items,
-    updatedAt: assistantTimestamp(news.updatedAt),
-    error: boundedAssistantText(news.error, 240) || null,
+    text: boundedAssistantText(quote.text, 120),
+    attribution: boundedAssistantText(quote.attribution, 80),
+    tone: boundedAssistantText(quote.tone, 16),
+    updatedAt: assistantTimestamp(quote.updatedAt),
+    error: boundedAssistantText(quote.error, 240) || null,
   };
 }
 
@@ -367,7 +353,7 @@ function normalizeAssistantState(value = {}) {
       updatedAt: assistantTimestamp(calendar.updatedAt),
     },
     weather: normalizeWeatherState(value.weather),
-    news: normalizeNewsState(value.news),
+    quote: normalizeQuoteState(value.quote),
   };
 }
 
@@ -877,7 +863,7 @@ export class DeskStore extends EventEmitter {
       reminders: { ...this.assistant.reminders, ...(candidate.reminders ?? {}) },
       calendar: { ...this.assistant.calendar, ...(candidate.calendar ?? {}) },
       weather: { ...this.assistant.weather, ...(candidate.weather ?? {}) },
-      news: { ...this.assistant.news, ...(candidate.news ?? {}) },
+      quote: { ...this.assistant.quote, ...(candidate.quote ?? {}) },
     });
     if (JSON.stringify(next) === JSON.stringify(this.assistant)) return;
     this.assistant = next;
@@ -1117,10 +1103,7 @@ export class DeskStore extends EventEmitter {
           ...this.assistant.weather,
           hourly: this.assistant.weather.hourly.map((hour) => ({ ...hour })),
         },
-        news: {
-          ...this.assistant.news,
-          items: this.assistant.news.items.map((item) => ({ ...item })),
-        },
+        quote: { ...this.assistant.quote },
         event: assistantEvent ? {
           ...assistantEvent,
           actions: [...assistantEvent.actions],

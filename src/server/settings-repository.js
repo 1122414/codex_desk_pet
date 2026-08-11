@@ -53,55 +53,12 @@ const ASSISTANT_SETTING_KEYS = new Set([
   "focusPresets",
   "scenes",
   "weather",
-  "news",
+  "quote",
 ]);
 
 export const DEFAULT_FOCUS_PRESETS = Object.freeze([
   Object.freeze({ id: "standard", label: "专注 25 分钟", focusMinutes: 25, restMinutes: 5 }),
   Object.freeze({ id: "deep", label: "深度工作 50 分钟", focusMinutes: 50, restMinutes: 10 }),
-]);
-
-export const DEFAULT_AI_RADAR_FEEDS = Object.freeze([
-  Object.freeze({
-    id: "model-openai",
-    label: "模型 · OpenAI",
-    url: "https://openai.com/news/rss.xml",
-  }),
-  Object.freeze({
-    id: "model-deepmind",
-    label: "模型 · DeepMind",
-    url: "https://deepmind.google/blog/rss.xml",
-  }),
-  Object.freeze({
-    id: "model-huggingface",
-    label: "模型 · Hugging Face",
-    url: "https://huggingface.co/blog/feed.xml",
-  }),
-  Object.freeze({
-    id: "agent-openai",
-    label: "Agent · OpenAI",
-    url: "https://openai.com/news/rss.xml",
-  }),
-  Object.freeze({
-    id: "agent-deepmind",
-    label: "Agent · DeepMind",
-    url: "https://deepmind.google/blog/rss.xml",
-  }),
-  Object.freeze({
-    id: "coding-codex",
-    label: "Coding · Codex",
-    url: "https://github.com/openai/codex/releases.atom",
-  }),
-  Object.freeze({
-    id: "coding-claude-code",
-    label: "Coding · Claude Code",
-    url: "https://github.com/anthropics/claude-code/releases.atom",
-  }),
-  Object.freeze({
-    id: "coding-gemini-cli",
-    label: "Coding · Gemini CLI",
-    url: "https://github.com/google-gemini/gemini-cli/releases.atom",
-  }),
 ]);
 
 export const DEFAULT_ASSISTANT_SETTINGS = Object.freeze({
@@ -117,9 +74,8 @@ export const DEFAULT_ASSISTANT_SETTINGS = Object.freeze({
     latitude: null,
     longitude: null,
   }),
-  news: Object.freeze({
-    enabled: false,
-    feeds: DEFAULT_AI_RADAR_FEEDS,
+  quote: Object.freeze({
+    enabled: true,
   }),
 });
 
@@ -302,40 +258,12 @@ function validateWeatherSettings(value, current) {
   return next;
 }
 
-function validateNewsSettings(value, current) {
-  requireExactObject(value, ["enabled", "feeds"], "AI 雷达设置");
+function validateQuoteSettings(value, current) {
+  requireExactObject(value, ["enabled"], "今日一句设置");
   const next = { ...current };
   if (Object.hasOwn(value, "enabled")) {
-    requireBoolean(value.enabled, "AI 雷达开关");
+    requireBoolean(value.enabled, "今日一句开关");
     next.enabled = value.enabled;
-  }
-  if (Object.hasOwn(value, "feeds")) {
-    if (!Array.isArray(value.feeds) || value.feeds.length > 8) {
-      throw new TypeError("AI 雷达来源必须是不超过 8 项的数组");
-    }
-    const ids = new Set();
-    next.feeds = value.feeds.map((feed) => {
-      requireExactObject(feed, ["id", "label", "url"], "AI 雷达来源");
-      const id = requireIdentifier(feed.id, PRESET_ID_PATTERN, "AI 雷达来源 ID");
-      if (ids.has(id)) throw new TypeError("AI 雷达来源 ID 重复");
-      const label = requireLabel(feed.label, "AI 雷达来源名称");
-      let url;
-      try {
-        url = new URL(typeof feed.url === "string" ? feed.url.trim() : "");
-      } catch {
-        throw new TypeError("AI 雷达来源 URL 无效");
-      }
-      if (url.protocol !== "https:" || url.username || url.password ||
-          url.port || url.toString().length > 2_048) {
-        throw new TypeError("AI 雷达来源只允许标准端口、无凭据的 HTTPS URL");
-      }
-      url.hash = "";
-      ids.add(id);
-      return { id, label, url: url.toString() };
-    });
-  }
-  if (next.enabled && next.feeds.length === 0) {
-    throw new TypeError("启用 AI 雷达前必须至少添加一个来源");
   }
   return next;
 }
@@ -366,8 +294,8 @@ export function validateAssistantSettingsPatch(value, current = DEFAULT_ASSISTAN
   if (Object.hasOwn(value, "weather")) {
     next.weather = validateWeatherSettings(value.weather, next.weather);
   }
-  if (Object.hasOwn(value, "news")) {
-    next.news = validateNewsSettings(value.news, next.news);
+  if (Object.hasOwn(value, "quote")) {
+    next.quote = validateQuoteSettings(value.quote, next.quote);
   }
   return next;
 }
@@ -568,33 +496,12 @@ function normalizeWeatherSettings(value) {
   };
 }
 
-function normalizeNewsSettings(value) {
-  if (value === undefined) {
-    return {
-      enabled: DEFAULT_ASSISTANT_SETTINGS.news.enabled,
-      feeds: DEFAULT_AI_RADAR_FEEDS.map((feed) => ({ ...feed })),
-    };
-  }
+function normalizeQuoteSettings(value) {
   const candidate = isRecord(value) ? value : {};
-  const feeds = [];
-  const ids = new Set();
-  for (const feed of Array.isArray(candidate.feeds) ? candidate.feeds : []) {
-    try {
-      const normalized = validateNewsSettings(
-        { feeds: [feed] },
-        { enabled: false, feeds: [] },
-      ).feeds[0];
-      if (ids.has(normalized.id)) continue;
-      ids.add(normalized.id);
-      feeds.push(normalized);
-    } catch {
-      continue;
-    }
-    if (feeds.length >= 8) break;
-  }
   return {
-    enabled: candidate.enabled === true && feeds.length > 0,
-    feeds,
+    enabled: candidate.enabled === undefined
+      ? DEFAULT_ASSISTANT_SETTINGS.quote.enabled
+      : candidate.enabled === true,
   };
 }
 
@@ -614,7 +521,7 @@ export function normalizeAssistantSettings(value = {}) {
     focusPresets,
     scenes: normalizeScenes(candidate.scenes, focusPresets),
     weather: normalizeWeatherSettings(candidate.weather),
-    news: normalizeNewsSettings(candidate.news),
+    quote: normalizeQuoteSettings(candidate.quote),
   };
 }
 

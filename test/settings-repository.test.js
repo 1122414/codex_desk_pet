@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import {
   CARE_ACTION_NAMES,
-  DEFAULT_AI_RADAR_FEEDS,
   DEFAULT_ASSISTANT_SETTINGS,
   DEFAULT_CARE_SETTINGS,
   SettingsRepository,
@@ -24,9 +23,9 @@ test("care settings are bounded and partial saves preserve existing values", asy
   assert.deepEqual(defaults.care.allowedActions, CARE_ACTION_NAMES);
   assert.equal(defaults.assistant.calendarEnabled, false);
   assert.deepEqual(defaults.assistant.focusPresets, DEFAULT_ASSISTANT_SETTINGS.focusPresets);
-  assert.deepEqual(defaults.assistant.news.feeds, DEFAULT_AI_RADAR_FEEDS);
+  assert.equal(defaults.assistant.quote.enabled, true);
   assert.deepEqual(defaults.assistant.weather, DEFAULT_ASSISTANT_SETTINGS.weather);
-  assert.deepEqual(defaults.assistant.news, DEFAULT_ASSISTANT_SETTINGS.news);
+  assert.deepEqual(defaults.assistant.quote, DEFAULT_ASSISTANT_SETTINGS.quote);
 
   const saved = await repository.save({
     care: {
@@ -129,7 +128,7 @@ test("assistant settings validate focus presets and strictly whitelisted scenes"
   );
 });
 
-test("assistant weather and news settings require complete bounded HTTPS configuration", () => {
+test("assistant weather and local quote settings validate independently", () => {
   const assistant = validateAssistantSettingsPatch({
     weather: {
       enabled: true,
@@ -138,10 +137,7 @@ test("assistant weather and news settings require complete bounded HTTPS configu
       latitude: 31.2304,
       longitude: 121.4737,
     },
-    news: {
-      enabled: true,
-      feeds: [{ id: "tech", label: "技术资讯", url: "https://example.com/feed.xml#latest" }],
-    },
+    quote: { enabled: false },
   });
   assert.deepEqual(assistant.weather, {
     enabled: true,
@@ -150,7 +146,7 @@ test("assistant weather and news settings require complete bounded HTTPS configu
     latitude: 31.2304,
     longitude: 121.4737,
   });
-  assert.equal(assistant.news.feeds[0].url, "https://example.com/feed.xml");
+  assert.equal(assistant.quote.enabled, false);
 
   const automatic = validateAssistantSettingsPatch({
     weather: { enabled: true, automaticLocation: true },
@@ -172,17 +168,12 @@ test("assistant weather and news settings require complete bounded HTTPS configu
     /纬度/,
   );
   assert.throws(
-    () => validateAssistantSettingsPatch({ news: { enabled: true, feeds: [] } }),
-    /至少添加一个来源/,
+    () => validateAssistantSettingsPatch({ quote: { enabled: "yes" } }),
+    /今日一句开关/,
   );
   assert.throws(
-    () => validateAssistantSettingsPatch({
-      news: {
-        enabled: true,
-        feeds: [{ id: "local", label: "本地", url: "http://127.0.0.1/feed" }],
-      },
-    }),
-    /HTTPS/,
+    () => validateAssistantSettingsPatch({ quote: { enabled: true, feeds: [] } }),
+    /格式无效/,
   );
 });
 
@@ -191,6 +182,12 @@ test("legacy settings gain assistant defaults without losing existing private pr
   const filePath = path.join(root, "settings.json");
   await writeFile(filePath, JSON.stringify({
     selectedPetId: "chibi-skadi",
+    assistant: {
+      news: {
+        enabled: true,
+        feeds: [{ id: "legacy", label: "旧资讯", url: "https://example.com/feed.xml" }],
+      },
+    },
     care: {
       enabled: true,
       appPresets: [{ id: "music", label: "音乐", bundleId: "com.example.music" }],
@@ -204,6 +201,8 @@ test("legacy settings gain assistant defaults without losing existing private pr
   assert.equal(migrated.care.appPresets[0].bundleId, "com.example.music");
   assert.equal(migrated.care.mediaPresets[0].url, "https://example.com/focus");
   assert.deepEqual(migrated.assistant.focusPresets, DEFAULT_ASSISTANT_SETTINGS.focusPresets);
+  assert.equal(migrated.assistant.quote.enabled, true);
+  assert.equal(Object.hasOwn(migrated.assistant, "news"), false);
   assert.deepEqual(JSON.parse(await readFile(filePath, "utf8")), migrated);
   assert.equal((await stat(filePath)).mode & 0o777, 0o600);
 });

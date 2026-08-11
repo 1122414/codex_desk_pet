@@ -1,13 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import {
   airQualityLabel,
-  FeedClient,
   HomeInformationService,
+  LOCAL_QUOTE_LIBRARY,
   OpenMeteoClient,
-  parseFeed,
-  quotaResetNewsItem,
+  quoteForTime,
   weatherCondition,
 } from "../src/server/home-information-service.js";
 
@@ -73,148 +71,38 @@ test("Open-Meteo client maps bounded forecast and optional air quality data", as
   assert.deepEqual(current.hourly.map((item) => item.time), ["10:00", "13:00", "16:00", "19:00"]);
 });
 
-test("RSS and Atom feeds are reduced to safe bounded news summaries", () => {
-  const rss = `<?xml version="1.0"?><rss><channel>
-    <item><title><![CDATA[第一条 <b>资讯</b>]]></title><link>https://example.com/a?x=1&amp;y=2</link><pubDate>Tue, 11 Aug 2026 08:00:00 GMT</pubDate></item>
-    <item><title>第二条资讯</title><link>javascript:alert(1)</link></item>
-  </channel></rss>`;
-  const items = parseFeed(rss, { sourceId: "tech", sourceLabel: "技术源" });
-  assert.equal(items.length, 2);
-  assert.equal(items[0].title, "第一条 资讯");
-  assert.equal(items[0].link, "https://example.com/a?x=1&y=2");
-  assert.equal(items[1].link, "");
-  assert.match(items[0].id, /^[a-f0-9]{24}$/);
+test("local quote library follows the four theme periods and stays stable within each period", () => {
+  const hours = [2, 10, 14, 18];
+  const tones = ["静谧", "清雅", "向前", "沉思"];
+  const libraryKeys = ["calm", "elegant", "inspiring", "reflective"];
+
+  for (let index = 0; index < hours.length; index += 1) {
+    const date = new Date(2026, 7, 11, hours[index], 5);
+    const quote = quoteForTime(date);
+    assert.equal(quote.tone, tones[index]);
+    assert.equal(
+      LOCAL_QUOTE_LIBRARY[libraryKeys[index]].some((item) => item.text === quote.text),
+      true,
+    );
+    assert.equal(quoteForTime(new Date(2026, 7, 11, hours[index], 55)).text, quote.text);
+    assert.equal(new Date(quote.updatedAt).getHours(), hours[index] === 2 ? 0 : hours[index]);
+  }
 });
 
-test("feed client prioritizes source diversity and limits each source to two items", async () => {
-  const feeds = [
-    { id: "fast", label: "高频源", url: "https://fast.example.com/feed" },
-    { id: "curated", label: "精选源", url: "https://curated.example.com/feed" },
-  ];
-  const documents = new Map([
-    [feeds[0].url, `<?xml version="1.0"?><rss><channel>
-      <item><title>高频一</title><pubDate>Tue, 11 Aug 2026 10:00:00 GMT</pubDate></item>
-      <item><title>高频二</title><pubDate>Tue, 11 Aug 2026 09:00:00 GMT</pubDate></item>
-      <item><title>高频三</title><pubDate>Tue, 11 Aug 2026 08:00:00 GMT</pubDate></item>
-    </channel></rss>`],
-    [feeds[1].url, `<?xml version="1.0"?><rss><channel>
-      <item><title>精选一</title><pubDate>Tue, 11 Aug 2026 07:00:00 GMT</pubDate></item>
-      <item><title>精选二</title><pubDate>Tue, 11 Aug 2026 06:00:00 GMT</pubDate></item>
-      <item><title>精选三</title><pubDate>Tue, 11 Aug 2026 05:00:00 GMT</pubDate></item>
-    </channel></rss>`],
-  ]);
-  const client = new FeedClient({
-    fetchText: async (url) => ({ body: documents.get(url), contentType: "application/rss+xml" }),
-  });
-  const items = await client.latest(feeds);
-  assert.deepEqual(items.map((item) => item.source), ["高频源", "精选源", "高频源", "精选源"]);
-  assert.deepEqual(items.map((item) => item.title), ["高频一", "精选一", "高频二", "精选二"]);
+test("local quote rotation is deterministic by day and rejects invalid time", () => {
+  const date = new Date(2026, 7, 11, 12, 0);
+  assert.deepEqual(quoteForTime(date), quoteForTime(date.getTime()));
+  assert.throws(() => quoteForTime("not-a-date"), /时间无效/);
 });
 
-test("AI radar prioritizes model, agent, and coding categories", async () => {
-  const feeds = [
-    { id: "coding-codex", label: "Coding · Codex", url: "https://example.com/coding" },
-    { id: "agent-openai", label: "Agent · OpenAI", url: "https://example.com/agent" },
-    { id: "model-openai", label: "模型 · OpenAI", url: "https://example.com/model" },
-  ];
-  const documents = new Map([
-    [feeds[0].url, `<?xml version="1.0"?><rss><channel>
-      <item><title>v9.1.0-alpha.1</title><pubDate>Tue, 11 Aug 2026 10:00:00 GMT</pubDate></item>
-      <item><title>v9.0.0</title><pubDate>Tue, 11 Aug 2026 07:00:00 GMT</pubDate></item>
-    </channel></rss>`],
-    [feeds[1].url, `<?xml version="1.0"?><rss><channel>
-      <item><title>New orchestration patterns for agents</title><pubDate>Tue, 11 Aug 2026 09:00:00 GMT</pubDate></item>
-    </channel></rss>`],
-    [feeds[2].url, `<?xml version="1.0"?><rss><channel>
-      <item><title>Introducing GPT-9</title><pubDate>Tue, 11 Aug 2026 08:00:00 GMT</pubDate></item>
-      <item><title>OpenAI opens a new office</title><pubDate>Tue, 11 Aug 2026 11:00:00 GMT</pubDate></item>
-    </channel></rss>`],
-  ]);
-  const client = new FeedClient({
-    fetchText: async (url) => ({ body: documents.get(url), contentType: "application/rss+xml" }),
-  });
-  const items = await client.latest(feeds);
-  assert.deepEqual(items.map((item) => item.category), ["model", "agent", "coding"]);
-  assert.deepEqual(
-    items.map((item) => item.title),
-    ["Introducing GPT-9", "New orchestration patterns for agents", "Codex 发布 v9.0.0"],
-  );
-});
-
-test("quota reset news distinguishes an early Tibo reset from a scheduled weekly reset", () => {
-  const now = Date.parse("2026-08-11T10:00:00Z");
-  const early = quotaResetNewsItem(
-    { available: true, usedPercent: 82, resetsAt: (now + 2 * 86_400_000) / 1_000 },
-    { available: true, usedPercent: 0, resetsAt: (now + 7 * 86_400_000) / 1_000 },
-    now,
-  );
-  assert.equal(early.title, "Tibo 重置了 Codex 额度");
-  assert.equal(early.source, "额度 · Codex");
-
-  const scheduled = quotaResetNewsItem(
-    { available: true, usedPercent: 75, resetsAt: now / 1_000 },
-    { available: true, usedPercent: 1, resetsAt: (now + 7 * 86_400_000) / 1_000 },
-    now,
-  );
-  assert.equal(scheduled.title, "Codex 周额度已重置");
-  assert.equal(quotaResetNewsItem(
-    { available: true, usedPercent: 8, resetsAt: now / 1_000 },
-    { available: true, usedPercent: 2, resetsAt: (now + 7 * 86_400_000) / 1_000 },
-    now,
-  ), null);
-});
-
-test("home information service injects a detected quota reset ahead of feed items", async () => {
-  const now = Date.parse("2026-08-11T10:00:00Z");
-  const patches = [];
-  const store = new EventEmitter();
-  store.setAssistant = (patch) => patches.push(patch);
-  store.setRuntimeCapabilities = () => {};
-  const assistant = {
-    weather: { enabled: false },
-    news: {
-      enabled: true,
-      feeds: [{ id: "model-openai", label: "模型 · OpenAI", url: "https://example.com/feed" }],
-    },
-  };
-  const service = new HomeInformationService({
-    settings: { load: async () => ({ assistant }) },
-    store,
-    feedClient: {
-      latest: async () => [{
-        id: "model-one",
-        title: "Introducing GPT-9",
-        source: "模型 · OpenAI",
-        category: "model",
-        publishedAt: now - 1_000,
-        link: "",
-      }],
-    },
-    now: () => now,
-  });
-  await service.start();
-  store.emit("change", {
-    quota: { available: true, usedPercent: 80, resetsAt: (now + 2 * 86_400_000) / 1_000 },
-  }, "rate-limits");
-  store.emit("change", {
-    quota: { available: true, usedPercent: 0, resetsAt: (now + 7 * 86_400_000) / 1_000 },
-  }, "rate-limits");
-  assert.deepEqual(
-    patches.at(-1).news.items.map((item) => item.title),
-    ["Tibo 重置了 Codex 额度", "Introducing GPT-9"],
-  );
-  service.close();
-});
-
-test("home information service publishes ready, stale, and disabled states", async () => {
-  let now = 10_000;
+test("home information service publishes local quote plus ready, stale, and disabled weather", async () => {
+  let now = new Date(2026, 7, 11, 10, 30).getTime();
   let failWeather = false;
-  let failNews = false;
   const patches = [];
   const capabilities = [];
   const assistant = {
     weather: { enabled: true, locationLabel: "上海", latitude: 31.23, longitude: 121.47 },
-    news: { enabled: true, feeds: [{ id: "tech", label: "技术源", url: "https://example.com/feed" }] },
+    quote: { enabled: true },
   };
   const service = new HomeInformationService({
     settings: { load: async () => ({ assistant }) },
@@ -228,31 +116,25 @@ test("home information service publishes ready, stale, and disabled states", asy
         return { locationLabel: "上海", temperatureC: 28, hourly: [] };
       },
     },
-    feedClient: {
-      latest: async () => {
-        if (failNews) throw new Error("feed down");
-        return [{ id: "one", title: "资讯", source: "技术源", publishedAt: now, link: "" }];
-      },
-    },
     now: () => now,
   });
 
   const ready = await service.refreshSettings();
   assert.equal(capabilities.at(-1).deskAssistant, true);
   assert.equal(ready.weather.status, "ready");
-  assert.equal(ready.news.status, "ready");
+  assert.equal(ready.quote.status, "ready");
+  assert.equal(ready.quote.tone, "清雅");
   failWeather = true;
-  failNews = true;
   now += 60_000;
   const stale = await service.refresh(assistant);
   assert.equal(stale.weather.status, "stale");
-  assert.equal(stale.news.status, "stale");
+  assert.equal(stale.quote.status, "ready");
   assistant.weather.enabled = false;
-  assistant.news.enabled = false;
+  assistant.quote.enabled = false;
   const disabled = await service.refreshSettings();
   assert.equal(capabilities.at(-1).deskAssistant, false);
   assert.equal(disabled.weather.status, "disabled");
-  assert.equal(disabled.news.status, "disabled");
+  assert.equal(disabled.quote.status, "disabled");
   assert.equal(patches.length, 3);
 });
 
@@ -266,7 +148,7 @@ test("home information service resolves automatic Mac location without persistin
       latitude: null,
       longitude: null,
     },
-    news: { enabled: false, feeds: [] },
+    quote: { enabled: true },
   };
   const service = new HomeInformationService({
     settings: { load: async () => ({ assistant }) },
@@ -289,4 +171,5 @@ test("home information service resolves automatic Mac location without persistin
   assert.equal(result.weather.locationLabel, "上海市·浦东新区");
   assert.equal(weatherSettings.latitude, 31.23);
   assert.equal(assistant.weather.latitude, null);
+  assert.equal(result.quote.status, "ready");
 });
