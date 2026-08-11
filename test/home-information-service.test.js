@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   airQualityLabel,
+  FeedClient,
   HomeInformationService,
   OpenMeteoClient,
   parseFeed,
@@ -81,6 +82,31 @@ test("RSS and Atom feeds are reduced to safe bounded news summaries", () => {
   assert.equal(items[0].link, "https://example.com/a?x=1&y=2");
   assert.equal(items[1].link, "");
   assert.match(items[0].id, /^[a-f0-9]{24}$/);
+});
+
+test("feed client prioritizes source diversity and limits each source to two items", async () => {
+  const feeds = [
+    { id: "fast", label: "高频源", url: "https://fast.example.com/feed" },
+    { id: "curated", label: "精选源", url: "https://curated.example.com/feed" },
+  ];
+  const documents = new Map([
+    [feeds[0].url, `<?xml version="1.0"?><rss><channel>
+      <item><title>高频一</title><pubDate>Tue, 11 Aug 2026 10:00:00 GMT</pubDate></item>
+      <item><title>高频二</title><pubDate>Tue, 11 Aug 2026 09:00:00 GMT</pubDate></item>
+      <item><title>高频三</title><pubDate>Tue, 11 Aug 2026 08:00:00 GMT</pubDate></item>
+    </channel></rss>`],
+    [feeds[1].url, `<?xml version="1.0"?><rss><channel>
+      <item><title>精选一</title><pubDate>Tue, 11 Aug 2026 07:00:00 GMT</pubDate></item>
+      <item><title>精选二</title><pubDate>Tue, 11 Aug 2026 06:00:00 GMT</pubDate></item>
+      <item><title>精选三</title><pubDate>Tue, 11 Aug 2026 05:00:00 GMT</pubDate></item>
+    </channel></rss>`],
+  ]);
+  const client = new FeedClient({
+    fetchText: async (url) => ({ body: documents.get(url), contentType: "application/rss+xml" }),
+  });
+  const items = await client.latest(feeds);
+  assert.deepEqual(items.map((item) => item.source), ["高频源", "精选源", "高频源", "精选源"]);
+  assert.deepEqual(items.map((item) => item.title), ["高频一", "精选一", "高频二", "精选二"]);
 });
 
 test("home information service publishes ready, stale, and disabled states", async () => {

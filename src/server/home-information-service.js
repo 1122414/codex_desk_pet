@@ -230,15 +230,36 @@ export class FeedClient {
     const items = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
     if (items.length === 0) throw new Error("所有资讯订阅源均不可用");
     const seen = new Set();
-    return items
+    const unique = items
       .sort((left, right) => (right.publishedAt ?? 0) - (left.publishedAt ?? 0))
       .filter((item) => {
         const key = item.title.toLocaleLowerCase();
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
-      })
-      .slice(0, 6);
+      });
+    const selected = [];
+    const deferred = [];
+    const sourceCounts = new Map();
+    for (const item of unique) {
+      const source = item.source || "订阅资讯";
+      if (!sourceCounts.has(source)) {
+        selected.push(item);
+        sourceCounts.set(source, 1);
+      } else {
+        deferred.push(item);
+      }
+      if (selected.length >= 6) return selected;
+    }
+    for (const item of deferred) {
+      const source = item.source || "订阅资讯";
+      const count = sourceCounts.get(source) ?? 0;
+      if (count >= 2) continue;
+      selected.push(item);
+      sourceCounts.set(source, count + 1);
+      if (selected.length >= 6) break;
+    }
+    return selected;
   }
 }
 
