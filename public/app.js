@@ -11,7 +11,7 @@ const elements = Object.fromEntries([
   "provision-wifi", "care-save", "care-minimum-minutes", "care-maximum-minutes",
   "care-auto-listen-seconds", "care-persona", "care-action-list", "care-app-presets",
   "care-media-presets", "care-observe-now", "care-stop", "toast", "home-info-save",
-  "weather-enabled", "weather-location", "weather-latitude", "weather-longitude",
+  "weather-enabled", "weather-auto-location", "weather-location", "weather-latitude", "weather-longitude",
   "weather-settings-status", "news-enabled", "news-feeds", "news-settings-status",
 ].map((id) => [id, document.getElementById(id)]));
 
@@ -242,12 +242,21 @@ function renderHomeInformationSettings() {
   const weather = assistantSettings.weather || {};
   const news = assistantSettings.news || {};
   elements["weather-enabled"].checked = Boolean(weather.enabled);
+  elements["weather-auto-location"].checked = Boolean(weather.automaticLocation);
   elements["weather-location"].value = weather.locationLabel || "";
   elements["weather-latitude"].value = weather.latitude ?? "";
   elements["weather-longitude"].value = weather.longitude ?? "";
   elements["news-enabled"].checked = Boolean(news.enabled);
   elements["news-feeds"].value = formatPresetLines(news.feeds || [], "url");
+  syncWeatherLocationInputs();
   renderHomeInformationStatus(snapshot?.assistant);
+}
+
+function syncWeatherLocationInputs() {
+  const automatic = elements["weather-auto-location"].checked;
+  for (const id of ["weather-location", "weather-latitude", "weather-longitude"]) {
+    elements[id].disabled = automatic;
+  }
 }
 
 function renderHomeInformationStatus(assistant) {
@@ -467,6 +476,7 @@ async function saveHomeInformationSettings() {
   const longitudeText = elements["weather-longitude"].value.trim();
   const weather = {
     enabled: elements["weather-enabled"].checked,
+    automaticLocation: elements["weather-auto-location"].checked,
     locationLabel: elements["weather-location"].value.trim(),
     latitude: latitudeText ? Number(latitudeText) : null,
     longitude: longitudeText ? Number(longitudeText) : null,
@@ -682,6 +692,7 @@ function bindInteractions() {
   elements["care-observe-now"].addEventListener("click", observeNow);
   elements["care-stop"].addEventListener("click", stopCareConversation);
   elements["home-info-save"].addEventListener("click", saveHomeInformationSettings);
+  elements["weather-auto-location"].addEventListener("change", syncWeatherLocationInputs);
   elements["start-pairing"].addEventListener("click", startPairing);
   elements["provision-wifi"].addEventListener("click", provisionWifi);
 }

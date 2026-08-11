@@ -151,7 +151,10 @@
           <section class="home-info-section" aria-labelledby="weather-settings-heading">
             <div class="settings-section-heading">
               <h3 id="weather-settings-heading">天气</h3>
-              <label class="settings-checkbox"><input id="weather-enabled" type="checkbox"> 在主页显示</label>
+              <div class="settings-toggle-row">
+                <label class="settings-checkbox"><input id="weather-auto-location" type="checkbox"> 跟随 Mac 当前位置</label>
+                <label class="settings-checkbox"><input id="weather-enabled" type="checkbox"> 在主页显示</label>
+              </div>
             </div>
             <div class="home-info-grid weather-settings-grid">
               <label>位置名称<input id="weather-location" maxlength="64" placeholder="例如：上海"></label>

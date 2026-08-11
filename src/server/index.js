@@ -19,6 +19,7 @@ import { SceneExecutionRepository } from "./scene-execution-repository.js";
 import { SceneService } from "./scene-service.js";
 import { DailySummaryService } from "./daily-summary-service.js";
 import { HomeInformationService } from "./home-information-service.js";
+import { MacosLocationProvider } from "./macos-location-provider.js";
 import { MacosCalendarReader } from "./macos-calendar-reader.js";
 import { PetCatalog } from "./pet-catalog.js";
 import { PetAgent } from "./pet-agent.js";
@@ -114,6 +115,7 @@ try {
 const homeInformationService = new HomeInformationService({
   settings,
   store,
+  locationProvider: new MacosLocationProvider(),
 });
 homeInformationService.on("diagnostic", (message) => {
   if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[home-information] ${message}`);

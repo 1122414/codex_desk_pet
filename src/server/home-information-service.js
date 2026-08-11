@@ -277,6 +277,7 @@ export class HomeInformationService extends EventEmitter {
     store,
     weatherClient = new OpenMeteoClient(),
     feedClient = new FeedClient(),
+    locationProvider = null,
     now = () => Date.now(),
     refreshIntervalMs = REFRESH_INTERVAL_MS,
   }) {
@@ -285,6 +286,7 @@ export class HomeInformationService extends EventEmitter {
     this.store = store;
     this.weatherClient = weatherClient;
     this.feedClient = feedClient;
+    this.locationProvider = locationProvider;
     this.now = now;
     this.refreshIntervalMs = refreshIntervalMs;
     this.timer = null;
@@ -336,7 +338,15 @@ export class HomeInformationService extends EventEmitter {
     }
     const now = this.now();
     try {
-      const current = await this.weatherClient.current(settings);
+      const resolvedSettings = settings.automaticLocation
+        ? { ...settings, ...await this.locationProvider?.current() }
+        : settings;
+      if (settings.automaticLocation &&
+          (resolvedSettings.latitude === null || resolvedSettings.latitude === undefined ||
+           resolvedSettings.longitude === null || resolvedSettings.longitude === undefined)) {
+        throw new Error("Mac 自动定位服务不可用");
+      }
+      const current = await this.weatherClient.current(resolvedSettings);
       this.lastWeather = {
         enabled: true,
         status: "ready",
@@ -354,7 +364,7 @@ export class HomeInformationService extends EventEmitter {
         ...disabledWeather(),
         enabled: true,
         status: "failed",
-        locationLabel: settings.locationLabel,
+        locationLabel: settings.automaticLocation ? "当前位置" : settings.locationLabel,
         updatedAt: now,
         error: boundedText(error.message, 240),
       };

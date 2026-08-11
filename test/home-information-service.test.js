@@ -121,3 +121,38 @@ test("home information service publishes ready, stale, and disabled states", asy
   assert.equal(disabled.news.status, "disabled");
   assert.equal(patches.length, 3);
 });
+
+test("home information service resolves automatic Mac location without persisting coordinates", async () => {
+  let weatherSettings;
+  const assistant = {
+    weather: {
+      enabled: true,
+      automaticLocation: true,
+      locationLabel: "",
+      latitude: null,
+      longitude: null,
+    },
+    news: { enabled: false, feeds: [] },
+  };
+  const service = new HomeInformationService({
+    settings: { load: async () => ({ assistant }) },
+    store: {
+      setAssistant() {},
+      setRuntimeCapabilities() {},
+    },
+    locationProvider: {
+      current: async () => ({ locationLabel: "当前位置", latitude: 31.23, longitude: 121.47 }),
+    },
+    weatherClient: {
+      current: async (settings) => {
+        weatherSettings = settings;
+        return { locationLabel: settings.locationLabel, temperatureC: 28, hourly: [] };
+      },
+    },
+  });
+  const result = await service.refreshSettings();
+  assert.equal(result.weather.status, "ready");
+  assert.equal(result.weather.locationLabel, "当前位置");
+  assert.equal(weatherSettings.latitude, 31.23);
+  assert.equal(assistant.weather.latitude, null);
+});

@@ -69,6 +69,7 @@ export const DEFAULT_ASSISTANT_SETTINGS = Object.freeze({
   scenes: Object.freeze([]),
   weather: Object.freeze({
     enabled: false,
+    automaticLocation: false,
     locationLabel: "",
     latitude: null,
     longitude: null,
@@ -218,13 +219,17 @@ function validateScenes(value, focusPresets) {
 function validateWeatherSettings(value, current) {
   requireExactObject(
     value,
-    ["enabled", "locationLabel", "latitude", "longitude"],
+    ["enabled", "automaticLocation", "locationLabel", "latitude", "longitude"],
     "天气设置",
   );
   const next = { ...current };
   if (Object.hasOwn(value, "enabled")) {
     requireBoolean(value.enabled, "天气开关");
     next.enabled = value.enabled;
+  }
+  if (Object.hasOwn(value, "automaticLocation")) {
+    requireBoolean(value.automaticLocation, "自动定位开关");
+    next.automaticLocation = value.automaticLocation;
   }
   if (Object.hasOwn(value, "locationLabel")) {
     if (typeof value.locationLabel !== "string") throw new TypeError("天气位置名称必须是文本");
@@ -247,7 +252,8 @@ function validateWeatherSettings(value, current) {
     }
     next[key] = Math.round(value[key] * 100_000) / 100_000;
   }
-  if (next.enabled && (!next.locationLabel || next.latitude === null || next.longitude === null)) {
+  if (next.enabled && !next.automaticLocation &&
+      (!next.locationLabel || next.latitude === null || next.longitude === null)) {
     throw new TypeError("启用天气前必须填写位置名称、纬度和经度");
   }
   return next;
@@ -507,8 +513,12 @@ function normalizeWeatherSettings(value) {
   const locationLabel = typeof candidate.locationLabel === "string"
     ? candidate.locationLabel.trim().slice(0, 64)
     : "";
+  const automaticLocation = candidate.automaticLocation === true;
   return {
-    enabled: candidate.enabled === true && Boolean(locationLabel) && latitude !== null && longitude !== null,
+    enabled: candidate.enabled === true && (
+      automaticLocation || (Boolean(locationLabel) && latitude !== null && longitude !== null)
+    ),
+    automaticLocation,
     locationLabel,
     latitude,
     longitude,

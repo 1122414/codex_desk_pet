@@ -1,4 +1,5 @@
 #import <CoreBluetooth/CoreBluetooth.h>
+#import <CoreLocation/CoreLocation.h>
 #import <Foundation/Foundation.h>
 #include <errno.h>
 #include <signal.h>
@@ -396,13 +397,106 @@ static void Emit(NSDictionary<NSString *, id> *payload) {
 
 @end
 
+@interface CodexLocationReader : NSObject <CLLocationManagerDelegate>
+@property(nonatomic, strong) CLLocationManager *manager;
+@property(nonatomic) BOOL completed;
+@end
+
+@implementation CodexLocationReader
+
+- (void)start {
+  if (![CLLocationManager locationServicesEnabled]) {
+    [self finishWithMessage:@"Mac 定位服务未开启" exitCode:EXIT_FAILURE];
+    return;
+  }
+  self.manager = [[CLLocationManager alloc] init];
+  self.manager.delegate = self;
+  self.manager.desiredAccuracy = kCLLocationAccuracyKilometer;
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)),
+      dispatch_get_main_queue(),
+      ^{
+        if (!self.completed) {
+          [self finishWithMessage:@"等待 Mac 定位授权或定位结果超时" exitCode:EXIT_FAILURE];
+        }
+      });
+  [self continueForAuthorization:self.manager.authorizationStatus];
+}
+
+- (void)continueForAuthorization:(CLAuthorizationStatus)status {
+  if (self.completed) return;
+  if (status == kCLAuthorizationStatusNotDetermined) {
+    [self.manager requestWhenInUseAuthorization];
+  } else if (status == kCLAuthorizationStatusAuthorized) {
+    [self.manager requestLocation];
+  } else if (status == kCLAuthorizationStatusDenied) {
+    [self finishWithMessage:@"Mac 定位权限未授权，请在系统设置的隐私与安全性中允许 Codex Desk Bridge 使用定位"
+                   exitCode:EXIT_FAILURE];
+  } else if (status == kCLAuthorizationStatusRestricted) {
+    [self finishWithMessage:@"Mac 定位权限受到系统限制" exitCode:EXIT_FAILURE];
+  }
+}
+
+- (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
+  [self continueForAuthorization:manager.authorizationStatus];
+}
+
+- (void)locationManager:(CLLocationManager *)manager
+    didChangeAuthorizationStatus:(CLAuthorizationStatus)status {
+  [self continueForAuthorization:status];
+}
+
+- (void)locationManager:(CLLocationManager *)manager
+     didUpdateLocations:(NSArray<CLLocation *> *)locations {
+  CLLocation *location = locations.lastObject;
+  CLLocationCoordinate2D coordinate = location.coordinate;
+  if (location == nil || !CLLocationCoordinate2DIsValid(coordinate)) {
+    [self finishWithMessage:@"Mac 没有返回有效位置" exitCode:EXIT_FAILURE];
+    return;
+  }
+  self.completed = YES;
+  [self.manager stopUpdatingLocation];
+  Emit(@{
+    @"type" : @"location",
+    @"latitude" : @(coordinate.latitude),
+    @"longitude" : @(coordinate.longitude),
+  });
+  fflush(stdout);
+  exit(EXIT_SUCCESS);
+}
+
+- (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
+  NSString *message = error.code == kCLErrorDenied
+      ? @"Mac 定位权限未授权，请在系统设置的隐私与安全性中允许 Codex Desk Bridge 使用定位"
+      : [NSString stringWithFormat:@"Mac 定位失败：%@", error.localizedDescription ?: @"未知错误"];
+  [self finishWithMessage:message exitCode:EXIT_FAILURE];
+}
+
+- (void)finishWithMessage:(NSString *)message exitCode:(int)exitCode {
+  if (self.completed) return;
+  self.completed = YES;
+  [self.manager stopUpdatingLocation];
+  Emit(@{@"type" : @"location-error", @"message" : message ?: @"Mac 定位失败"});
+  fflush(stdout);
+  exit(exitCode);
+}
+
+@end
+
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
     if (argc == 4 && strcmp(argv[1], "--supervise") == 0) {
       return SuperviseBridge(argv[2], argv[3]);
     }
+    if (argc == 2 && strcmp(argv[1], "--location") == 0) {
+      CodexLocationReader *reader = [[CodexLocationReader alloc] init];
+      if (reader == nil) return EXIT_FAILURE;
+      [reader start];
+      [[NSRunLoop mainRunLoop] run];
+      return EXIT_SUCCESS;
+    }
     if (argc != 1) {
-      fprintf(stderr, "Codex Desk Bluetooth helper arguments are invalid\n");
+      fprintf(stderr, "Codex Desk Bridge helper arguments are invalid\n");
       return EXIT_FAILURE;
     }
     CodexBluetoothBridge *bridge = [[CodexBluetoothBridge alloc] init];

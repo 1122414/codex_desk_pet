@@ -54,6 +54,8 @@ test("buildMacBleHelper caches a compiler result by source contents", async () =
   const info = await readFile(resolve(dirname(first), "../Info.plist"), "utf8");
   assert.match(info, /com\.codex-desk\.bridge\.bluetooth/);
   assert.match(info, /NSBluetoothAlwaysUsageDescription/);
+  assert.match(info, /NSLocationUsageDescription/);
+  assert.match(info, /NSLocationWhenInUseUsageDescription/);
 });
 
 test("MacBleDeviceManager attaches a BLE transport and forwards fragments", async () => {

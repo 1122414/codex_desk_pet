@@ -131,6 +131,7 @@ test("assistant weather and news settings require complete bounded HTTPS configu
   const assistant = validateAssistantSettingsPatch({
     weather: {
       enabled: true,
+      automaticLocation: false,
       locationLabel: "上海",
       latitude: 31.2304,
       longitude: 121.4737,
@@ -142,11 +143,23 @@ test("assistant weather and news settings require complete bounded HTTPS configu
   });
   assert.deepEqual(assistant.weather, {
     enabled: true,
+    automaticLocation: false,
     locationLabel: "上海",
     latitude: 31.2304,
     longitude: 121.4737,
   });
   assert.equal(assistant.news.feeds[0].url, "https://example.com/feed.xml");
+
+  const automatic = validateAssistantSettingsPatch({
+    weather: { enabled: true, automaticLocation: true },
+  });
+  assert.deepEqual(automatic.weather, {
+    enabled: true,
+    automaticLocation: true,
+    locationLabel: "",
+    latitude: null,
+    longitude: null,
+  });
 
   assert.throws(
     () => validateAssistantSettingsPatch({ weather: { enabled: true } }),
