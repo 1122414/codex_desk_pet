@@ -23,37 +23,19 @@ function rgb565(red, green, blue) {
 }
 
 function encodeFrame(rgba) {
-  const runs = [];
-  let color = -1;
-  let length = 0;
+  const pixels = Buffer.allocUnsafe(cellWidth * cellHeight * 2);
+  let destination = 0;
   for (let offset = 0; offset < rgba.length; offset += 4) {
-    const next = rgba[offset + 3] < 128
+    const color = rgba[offset + 3] < 128
       ? transparentColor
       : rgb565(rgba[offset], rgba[offset + 1], rgba[offset + 2]);
-    if (next === color && length < 0xffff) {
-      length += 1;
-      continue;
-    }
-    if (length > 0) runs.push({ length, color });
-    color = next;
-    length = 1;
+    pixels.writeUInt16LE(color, destination);
+    destination += 2;
   }
-  if (length > 0) runs.push({ length, color });
-
-  const output = Buffer.allocUnsafe(8 + runs.length * 4);
-  output.write("CPR1", 0, "ascii");
-  output.writeUInt16LE(cellWidth, 4);
-  output.writeUInt16LE(cellHeight, 6);
-  let offset = 8;
-  for (const run of runs) {
-    output.writeUInt16LE(run.length, offset);
-    output.writeUInt16LE(run.color, offset + 2);
-    offset += 4;
-  }
-  const compressed = deflateSync(output, { level: 9 });
+  const compressed = deflateSync(pixels, { level: 9 });
   const packed = Buffer.allocUnsafe(8 + compressed.length);
-  packed.write("CPZ1", 0, "ascii");
-  packed.writeUInt32LE(output.length, 4);
+  packed.write("CPZ2", 0, "ascii");
+  packed.writeUInt32LE(pixels.length, 4);
   compressed.copy(packed, 8);
   return packed;
 }
@@ -85,10 +67,10 @@ for (let row = 0; row < rows; row += 1) {
       throw new Error("内置 Pet 帧解码尺寸异常");
     }
     await writeFile(
-      path.join(output, `r${row}f${index}.rle`),
+      path.join(output, `r${row}f${index}.rgb565z`),
       encodeFrame(data),
     );
   }
 }
 
-process.stdout.write(`已生成 ${rows * sourceFrames.length} 帧 RLE 内置 Pet：${output}\n`);
+process.stdout.write(`已生成 ${rows * sourceFrames.length} 帧压缩 RGB565 内置 Pet：${output}\n`);

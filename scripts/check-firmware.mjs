@@ -50,11 +50,11 @@ try {
     "utf8",
   );
   if (
-    !tab5Ui.includes('"/bundled-pet/r%uf%u.rle"') ||
+    !tab5Ui.includes('"/bundled-pet/r%uf%u.rgb565z"') ||
     tab5Ui.includes("drawPng(")
   ) {
     throw new Error(
-      "Tab5 内置 Pet 必须使用预解码友好的 RLE 帧，避免 PNG 解码阻塞主循环",
+      "Tab5 内置 Pet 必须使用预解码友好的压缩 RGB565 帧，避免 PNG 解码阻塞主循环",
     );
   }
   if (
@@ -125,35 +125,25 @@ try {
     "bundled-pet",
   );
   const bundledPetFrames = (await readdir(bundledPetDirectory))
-    .filter((file) => /^r[0-8]f[01]\.rle$/.test(file))
+    .filter((file) => /^r[0-8]f[01]\.rgb565z$/.test(file))
     .sort();
   if (bundledPetFrames.length !== 18) {
-    throw new Error("Tab5 内置 Pet 必须包含 18 帧 RLE 资源");
+    throw new Error("Tab5 内置 Pet 必须包含 18 帧压缩 RGB565 资源");
   }
   for (const frame of bundledPetFrames) {
     const packed = await readFile(path.join(bundledPetDirectory, frame));
     if (
       packed.length < 16 ||
-      packed.subarray(0, 4).toString("ascii") !== "CPZ1"
+      packed.subarray(0, 4).toString("ascii") !== "CPZ2"
     ) {
       throw new Error(`Tab5 内置 Pet 压缩帧格式无效：${frame}`);
     }
     const data = inflateSync(packed.subarray(8));
     if (
       data.length !== packed.readUInt32LE(4) ||
-      data.subarray(0, 4).toString("ascii") !== "CPR1" ||
-      data.readUInt16LE(4) !== 192 ||
-      data.readUInt16LE(6) !== 208 ||
-      (data.length - 8) % 4 !== 0
+      data.length !== 192 * 208 * 2
     ) {
       throw new Error(`Tab5 内置 Pet 帧格式无效：${frame}`);
-    }
-    let pixels = 0;
-    for (let offset = 8; offset < data.length; offset += 4) {
-      pixels += data.readUInt16LE(offset);
-    }
-    if (pixels !== 192 * 208) {
-      throw new Error(`Tab5 内置 Pet 帧像素数无效：${frame}`);
     }
   }
   const themeDirectory = path.join(root, "firmware", "data", "themes");

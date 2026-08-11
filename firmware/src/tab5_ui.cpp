@@ -37,6 +37,42 @@ constexpr std::uint8_t kDefaultSpeakerVolume = 102;
 constexpr std::size_t kBundledPetPixels =
     static_cast<std::size_t>(kBundledPetWidth) * kBundledPetHeight;
 
+std::uint16_t bundledPetColor(
+    const std::uint8_t* pixels,
+    const std::size_t index) {
+  const auto offset = index * 2U;
+  return static_cast<std::uint16_t>(pixels[offset]) |
+      (static_cast<std::uint16_t>(pixels[offset + 1]) << 8U);
+}
+
+std::uint16_t blendBundledPetColors(
+    const std::uint16_t first,
+    const std::uint16_t second,
+    const std::uint16_t third = kPetTransparentColor,
+    const std::uint16_t fourth = kPetTransparentColor,
+    const std::uint8_t sample_count = 2) {
+  const std::uint16_t samples[]{first, second, third, fourth};
+  std::uint32_t red = 0;
+  std::uint32_t green = 0;
+  std::uint32_t blue = 0;
+  std::uint8_t opaque = 0;
+  for (std::uint8_t index = 0; index < sample_count; ++index) {
+    const auto color = samples[index];
+    if (color == kPetTransparentColor) continue;
+    red += (color >> 11U) & 0x1fU;
+    green += (color >> 5U) & 0x3fU;
+    blue += color & 0x1fU;
+    ++opaque;
+  }
+  if (opaque == 0 || opaque * 2U < sample_count) {
+    return kPetTransparentColor;
+  }
+  return static_cast<std::uint16_t>(
+      (((red + opaque / 2U) / opaque) << 11U) |
+      (((green + opaque / 2U) / opaque) << 5U) |
+      ((blue + opaque / 2U) / opaque));
+}
+
 std::uint16_t themeBackground(const DeskTheme theme) {
   switch (theme) {
     case DeskTheme::TidalSanctuary: return 0x0042;
@@ -1978,10 +2014,10 @@ bool Tab5Ui::drawBundledPet(const std::uint8_t frame_index) {
   const auto row = std::min<std::uint8_t>(frame_index / 8, 8);
   const auto variant = frame_index % 8 >= 4 ? 1 : 0;
   char path[40]{};
-  snprintf(path, sizeof(path), "/bundled-pet/r%uf%u.rle", row, variant);
+  snprintf(path, sizeof(path), "/bundled-pet/r%uf%u.rgb565z", row, variant);
   if (bundled_pet_cached_path_ != path) {
     auto file = SPIFFS.open(path, FILE_READ);
-    if (!file || file.size() < 16 || file.size() > 160 * 1024) return false;
+    if (!file || file.size() < 16 || file.size() > 96 * 1024) return false;
     bundled_pet_compressed_buffer_.resize(file.size());
     const auto read = file.read(
         bundled_pet_compressed_buffer_.data(),
@@ -1999,10 +2035,10 @@ bool Tab5Ui::drawBundledPet(const std::uint8_t frame_index) {
         (static_cast<std::uint32_t>(packed[5]) << 8U) |
         (static_cast<std::uint32_t>(packed[6]) << 16U) |
         (static_cast<std::uint32_t>(packed[7]) << 24U);
+    const auto expected_unpacked_size = kBundledPetPixels * 2U;
     if (
-        memcmp(packed, "CPZ1", 4) != 0 ||
-        unpacked_size < 12 ||
-        unpacked_size > 160U * 1'024U) {
+        memcmp(packed, "CPZ2", 4) != 0 ||
+        unpacked_size != expected_unpacked_size) {
       bundled_pet_buffer_.clear();
       bundled_pet_compressed_buffer_.clear();
       bundled_pet_cached_path_ = "";
@@ -2039,44 +2075,31 @@ bool Tab5Ui::drawBundledPet(const std::uint8_t frame_index) {
       return false;
     }
     const auto* data = bundled_pet_buffer_.data();
-    if (
-        memcmp(data, "CPR1", 4) != 0 ||
-        (static_cast<std::uint16_t>(data[4]) |
-         (static_cast<std::uint16_t>(data[5]) << 8U)) != kBundledPetWidth ||
-        (static_cast<std::uint16_t>(data[6]) |
-         (static_cast<std::uint16_t>(data[7]) << 8U)) != kBundledPetHeight) {
-      bundled_pet_buffer_.clear();
-      bundled_pet_cached_path_ = "";
-      return false;
-    }
-    std::size_t source_index = 0;
-    std::size_t offset = 8;
-    while (offset + 4 <= bundled_pet_buffer_.size()) {
-      const auto length = static_cast<std::uint16_t>(data[offset]) |
-          (static_cast<std::uint16_t>(data[offset + 1]) << 8U);
-      const auto color = static_cast<std::uint16_t>(data[offset + 2]) |
-          (static_cast<std::uint16_t>(data[offset + 3]) << 8U);
-      if (length == 0 || source_index + length > kBundledPetPixels) {
-        bundled_pet_cached_path_ = "";
-        return false;
-      }
-      for (std::uint16_t index = 0; index < length; ++index, ++source_index) {
-        const auto source_x = source_index % kBundledPetWidth;
-        const auto source_y = source_index / kBundledPetWidth;
+    for (std::uint16_t source_y = 0; source_y < kBundledPetHeight; ++source_y) {
+      const auto next_y = std::min<std::uint16_t>(
+          source_y + 1U, kBundledPetHeight - 1U);
+      for (std::uint16_t source_x = 0; source_x < kBundledPetWidth; ++source_x) {
+        const auto next_x = std::min<std::uint16_t>(
+            source_x + 1U, kBundledPetWidth - 1U);
+        const auto first = bundledPetColor(
+            data, static_cast<std::size_t>(source_y) * kBundledPetWidth + source_x);
+        const auto second = bundledPetColor(
+            data, static_cast<std::size_t>(source_y) * kBundledPetWidth + next_x);
+        const auto third = bundledPetColor(
+            data, static_cast<std::size_t>(next_y) * kBundledPetWidth + source_x);
+        const auto fourth = bundledPetColor(
+            data, static_cast<std::size_t>(next_y) * kBundledPetWidth + next_x);
         const auto destination =
-            (source_y * 2U * kPetFrameWidth) + source_x * 2U;
-        frame_pixels_[destination] = color;
-        frame_pixels_[destination + 1] = color;
-        frame_pixels_[destination + kPetFrameWidth] = color;
-        frame_pixels_[destination + kPetFrameWidth + 1] = color;
+            (static_cast<std::size_t>(source_y) * 2U * kPetFrameWidth) +
+            source_x * 2U;
+        frame_pixels_[destination] = first;
+        frame_pixels_[destination + 1U] =
+            blendBundledPetColors(first, second);
+        frame_pixels_[destination + kPetFrameWidth] =
+            blendBundledPetColors(first, third);
+        frame_pixels_[destination + kPetFrameWidth + 1U] =
+            blendBundledPetColors(first, second, third, fourth, 4);
       }
-      offset += 4;
-    }
-    if (
-        source_index != kBundledPetPixels ||
-        offset != bundled_pet_buffer_.size()) {
-      bundled_pet_cached_path_ = "";
-      return false;
     }
     bundled_pet_cached_path_ = path;
   }
