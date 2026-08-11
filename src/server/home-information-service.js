@@ -8,6 +8,14 @@ import {
 const REFRESH_INTERVAL_MS = 15 * 60 * 1_000;
 const WEATHER_STALE_AFTER_MS = 6 * 60 * 60 * 1_000;
 const NEWS_STALE_AFTER_MS = 24 * 60 * 60 * 1_000;
+const QUOTA_RESET_VISIBLE_MS = 24 * 60 * 60 * 1_000;
+const MAX_FEED_BYTES = 1024 * 1024;
+const AI_RADAR_CATEGORIES = Object.freeze(["model", "agent", "coding"]);
+const AI_MODEL_TITLE_PATTERNS = Object.freeze({
+  "model-openai": /\b(gpt|codex|model|reasoning|realtime|voice|image|video|embedding|api)\b/i,
+  "model-deepmind": /\b(gemini|gemma|model|alphafold|veo|imagen|diffusion|computer use)\b/i,
+  "model-huggingface": /\b(model|introducing|release|transformers|diffusers|agent)\b/i,
+});
 
 function boundedText(value, maximum) {
   return typeof value === "string"
@@ -177,7 +185,7 @@ function itemLink(block) {
 
 export function parseFeed(xml, { sourceId, sourceLabel }) {
   const text = Buffer.isBuffer(xml) ? xml.toString("utf8") : String(xml ?? "");
-  if (text.length > 300_000 || !/<(?:rss|feed|rdf:RDF)\b/i.test(text)) {
+  if (text.length > MAX_FEED_BYTES || !/<(?:rss|feed|rdf:RDF)\b/i.test(text)) {
     throw new Error("订阅源不是受支持的 RSS 或 Atom 文档");
   }
   const blocks = [
@@ -202,6 +210,9 @@ export function parseFeed(xml, { sourceId, sourceLabel }) {
         .slice(0, 24),
       title,
       source: boundedText(sourceLabel, 48),
+      category: AI_RADAR_CATEGORIES.includes(sourceId.split("-")[0])
+        ? sourceId.split("-")[0]
+        : "general",
       publishedAt: Number.isFinite(parsedDate) ? parsedDate : null,
       link,
     });
@@ -218,14 +229,16 @@ export class FeedClient {
 
   async latest(feeds) {
     const results = await Promise.allSettled(feeds.map(async (feed) => {
-      const response = await this.fetchText(feed.url, { maximumBytes: 256 * 1024 });
+      const response = await this.fetchText(feed.url, { maximumBytes: MAX_FEED_BYTES });
       if (response.contentType.includes("text/html")) {
         throw new Error("订阅源返回了 HTML 页面");
       }
-      return parseFeed(response.body, {
+      const items = parseFeed(response.body, {
         sourceId: feed.id,
         sourceLabel: feed.label,
       });
+      const pattern = AI_MODEL_TITLE_PATTERNS[feed.id];
+      return pattern ? items.filter((item) => pattern.test(item.title)) : items;
     }));
     const items = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
     if (items.length === 0) throw new Error("所有资讯订阅源均不可用");
@@ -238,11 +251,23 @@ export class FeedClient {
         seen.add(key);
         return true;
       });
+    const radarCategories = new Set(
+      unique.map((item) => item.category).filter((category) => AI_RADAR_CATEGORIES.includes(category)),
+    );
     const selected = [];
     const deferred = [];
     const sourceCounts = new Map();
+    if (radarCategories.size > 0) {
+      for (const category of AI_RADAR_CATEGORIES) {
+        const item = unique.find((candidate) => candidate.category === category);
+        if (!item) continue;
+        selected.push(item);
+        sourceCounts.set(item.source || "订阅资讯", 1);
+      }
+    }
     for (const item of unique) {
       const source = item.source || "订阅资讯";
+      if (selected.some((candidate) => candidate.id === item.id)) continue;
       if (!sourceCounts.has(source)) {
         selected.push(item);
         sourceCounts.set(source, 1);
@@ -261,6 +286,36 @@ export class FeedClient {
     }
     return selected;
   }
+}
+
+function epochMilliseconds(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 0;
+  return number < 10_000_000_000 ? number * 1_000 : number;
+}
+
+export function quotaResetNewsItem(previous, current, now = Date.now()) {
+  if (!previous?.available || !current?.available) return null;
+  const previousUsed = Number(previous.usedPercent);
+  const currentUsed = Number(current.usedPercent);
+  if (!Number.isFinite(previousUsed) || !Number.isFinite(currentUsed)) return null;
+  const previousReset = epochMilliseconds(previous.resetsAt);
+  const currentReset = epochMilliseconds(current.resetsAt);
+  const usageReset = previousUsed >= 10 && currentUsed <= 5 && previousUsed - currentUsed >= 10;
+  const windowMoved = currentReset > previousReset + 60 * 60 * 1_000;
+  if (!usageReset || !windowMoved) return null;
+  const early = previousReset > now + 30 * 60 * 1_000;
+  return {
+    id: createHash("sha256")
+      .update(`quota-reset\n${current.resetsAt}\n${now}`)
+      .digest("hex")
+      .slice(0, 24),
+    title: early ? "Tibo 重置了 Codex 额度" : "Codex 周额度已重置",
+    source: "额度 · Codex",
+    category: "quota",
+    publishedAt: now,
+    link: "",
+  };
 }
 
 function disabledWeather() {
@@ -314,9 +369,16 @@ export class HomeInformationService extends EventEmitter {
     this.refreshPromise = null;
     this.lastWeather = null;
     this.lastNews = null;
+    this.previousQuota = null;
+    this.quotaResetItem = null;
+    this.onStoreChange = (snapshot, reason) => {
+      if (reason !== "rate-limits") return;
+      this.#observeQuota(snapshot?.quota);
+    };
   }
 
   async start() {
+    this.store.on?.("change", this.onStoreChange);
     await this.refreshSettings();
     this.timer = setInterval(() => {
       void this.refresh().catch((error) => this.emit("diagnostic", error.message));
@@ -399,7 +461,7 @@ export class HomeInformationService extends EventEmitter {
     }
     const now = this.now();
     try {
-      const items = await this.feedClient.latest(settings.feeds);
+      const items = this.#withQuotaReset(await this.feedClient.latest(settings.feeds), now);
       this.lastNews = {
         enabled: true,
         status: "ready",
@@ -423,9 +485,33 @@ export class HomeInformationService extends EventEmitter {
     }
   }
 
+  #observeQuota(quota) {
+    const previous = this.previousQuota;
+    this.previousQuota = quota ? { ...quota } : null;
+    const item = quotaResetNewsItem(previous, quota, this.now());
+    if (!item) return;
+    this.quotaResetItem = item;
+    if (!this.lastNews?.enabled) return;
+    this.lastNews = {
+      ...this.lastNews,
+      items: this.#withQuotaReset(this.lastNews.items, item.publishedAt),
+    };
+    this.store.setAssistant({ news: this.lastNews });
+  }
+
+  #withQuotaReset(items, now) {
+    const base = items.filter((item) => item.category !== "quota");
+    if (!this.quotaResetItem || now - this.quotaResetItem.publishedAt > QUOTA_RESET_VISIBLE_MS) {
+      this.quotaResetItem = null;
+      return base.slice(0, 6);
+    }
+    return [this.quotaResetItem, ...base].slice(0, 6);
+  }
+
   close() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.store.off?.("change", this.onStoreChange);
     this.store.setRuntimeCapabilities(
       { deskAssistant: false },
       { source: "home-information" },

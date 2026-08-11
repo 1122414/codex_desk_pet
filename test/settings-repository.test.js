@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   CARE_ACTION_NAMES,
+  DEFAULT_AI_RADAR_FEEDS,
   DEFAULT_ASSISTANT_SETTINGS,
   DEFAULT_CARE_SETTINGS,
   SettingsRepository,
@@ -23,6 +24,7 @@ test("care settings are bounded and partial saves preserve existing values", asy
   assert.deepEqual(defaults.care.allowedActions, CARE_ACTION_NAMES);
   assert.equal(defaults.assistant.calendarEnabled, false);
   assert.deepEqual(defaults.assistant.focusPresets, DEFAULT_ASSISTANT_SETTINGS.focusPresets);
+  assert.deepEqual(defaults.assistant.news.feeds, DEFAULT_AI_RADAR_FEEDS);
   assert.deepEqual(defaults.assistant.weather, DEFAULT_ASSISTANT_SETTINGS.weather);
   assert.deepEqual(defaults.assistant.news, DEFAULT_ASSISTANT_SETTINGS.news);
 

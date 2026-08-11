@@ -61,6 +61,49 @@ export const DEFAULT_FOCUS_PRESETS = Object.freeze([
   Object.freeze({ id: "deep", label: "深度工作 50 分钟", focusMinutes: 50, restMinutes: 10 }),
 ]);
 
+export const DEFAULT_AI_RADAR_FEEDS = Object.freeze([
+  Object.freeze({
+    id: "model-openai",
+    label: "模型 · OpenAI",
+    url: "https://openai.com/news/rss.xml",
+  }),
+  Object.freeze({
+    id: "model-deepmind",
+    label: "模型 · DeepMind",
+    url: "https://deepmind.google/blog/rss.xml",
+  }),
+  Object.freeze({
+    id: "model-huggingface",
+    label: "模型 · Hugging Face",
+    url: "https://huggingface.co/blog/feed.xml",
+  }),
+  Object.freeze({
+    id: "agent-openai-sdk",
+    label: "Agent · Agents SDK",
+    url: "https://github.com/openai/openai-agents-python/releases.atom",
+  }),
+  Object.freeze({
+    id: "agent-langgraph",
+    label: "Agent · LangGraph",
+    url: "https://github.com/langchain-ai/langgraph/releases.atom",
+  }),
+  Object.freeze({
+    id: "coding-codex",
+    label: "Coding · Codex",
+    url: "https://github.com/openai/codex/releases.atom",
+  }),
+  Object.freeze({
+    id: "coding-claude-code",
+    label: "Coding · Claude Code",
+    url: "https://github.com/anthropics/claude-code/releases.atom",
+  }),
+  Object.freeze({
+    id: "coding-gemini-cli",
+    label: "Coding · Gemini CLI",
+    url: "https://github.com/google-gemini/gemini-cli/releases.atom",
+  }),
+]);
+
 export const DEFAULT_ASSISTANT_SETTINGS = Object.freeze({
   calendarEnabled: false,
   eventSpeechEnabled: true,
@@ -76,7 +119,7 @@ export const DEFAULT_ASSISTANT_SETTINGS = Object.freeze({
   }),
   news: Object.freeze({
     enabled: false,
-    feeds: Object.freeze([]),
+    feeds: DEFAULT_AI_RADAR_FEEDS,
   }),
 });
 
@@ -526,6 +569,12 @@ function normalizeWeatherSettings(value) {
 }
 
 function normalizeNewsSettings(value) {
+  if (value === undefined) {
+    return {
+      enabled: DEFAULT_ASSISTANT_SETTINGS.news.enabled,
+      feeds: DEFAULT_AI_RADAR_FEEDS.map((feed) => ({ ...feed })),
+    };
+  }
   const candidate = isRecord(value) ? value : {};
   const feeds = [];
   const ids = new Set();
