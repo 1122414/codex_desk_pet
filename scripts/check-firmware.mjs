@@ -114,9 +114,11 @@ try {
   );
   if (
     !homeSource.includes("drawQuota(snapshot);") ||
-    !tab5Ui.includes('canvas_.drawString("CODEX 本周额度"')
+    !tab5Ui.includes('canvas_.drawString("CODEX 本周额度"') ||
+    !tab5Ui.includes('String reset_label = "重置时间 ";') ||
+    !tab5Ui.includes("snapshot.quota.resets_at * 1'000ULL")
   ) {
-    throw new Error("Tab5 主界面必须常驻显示 Codex 周额度");
+    throw new Error("Tab5 主界面必须常驻显示 Codex 周额度与本地重置时间");
   }
   const bundledPetDirectory = path.join(
     root,

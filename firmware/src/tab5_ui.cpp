@@ -2370,6 +2370,22 @@ void Tab5Ui::drawQuota(const Snapshot& snapshot) {
   canvas_.setTextSize(1);
   canvas_.setTextColor(kMuted, panel);
   canvas_.drawString("已用", 940, 246);
+  String reset_label = "重置时间 ";
+  if (
+      snapshot.quota.available &&
+      snapshot.quota.resets_at >= 1'700'000'000ULL &&
+      snapshot.quota.resets_at <= 4'102'444'800ULL) {
+    reset_label += formatLocalTime(
+        snapshot.quota.resets_at * 1'000ULL,
+        snapshot.clock.utc_offset_minutes,
+        true);
+  } else {
+    reset_label += "--/-- --:--";
+  }
+  canvas_.setTextDatum(top_center);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString(reset_label, 856, 300);
+  canvas_.setTextDatum(top_left);
 }
 
 void Tab5Ui::drawTokenSummary(const Snapshot& snapshot) {
