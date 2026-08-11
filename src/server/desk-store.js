@@ -56,6 +56,10 @@ const ASSISTANT_HOME_INFORMATION_STATUSES = new Set([
   "stale",
   "failed",
 ]);
+const ASSISTANT_MEDIA_STATUSES = new Set(["unavailable", "idle", "paused", "playing", "failed"]);
+const ASSISTANT_LYRICS_STATUSES = new Set(["idle", "synced", "plain", "instrumental", "not-found", "failed"]);
+const ASSISTANT_CLIPBOARD_STATUSES = new Set(["unavailable", "ready", "failed"]);
+const ASSISTANT_MAC_STATUS_STATUSES = new Set(["ready", "failed"]);
 const ASSISTANT_EVENT_ACTIONS = new Set([
   "dismiss",
   "complete",
@@ -66,6 +70,7 @@ const ASSISTANT_EVENT_ACTIONS = new Set([
 ]);
 const KNOWN_TRANSPORTS = new Set(["usb", "wifi", "ble", "simulator"]);
 const MAX_ASSISTANT_EVENTS = 32;
+const MAX_ASSISTANT_EVENT_HISTORY = 32;
 const MAX_DISMISSED_ASSISTANT_EVENTS = 256;
 
 const DEFAULT_RUNTIME_CAPABILITIES = Object.freeze({
@@ -255,6 +260,88 @@ function normalizeQuoteState(value) {
   };
 }
 
+function normalizeMediaState(value) {
+  const media = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const status = ASSISTANT_MEDIA_STATUSES.has(media.status) ? media.status : "unavailable";
+  const durationMs = Math.min(24 * 60 * 60 * 1_000, safeInteger(media.durationMs));
+  const lyricLines = [];
+  for (const line of Array.isArray(media.lyricLines) ? media.lyricLines : []) {
+    if (!line || typeof line !== "object" || Array.isArray(line)) continue;
+    const text = boundedAssistantText(line.text, 120);
+    const startMs = Math.min(durationMs || 24 * 60 * 60 * 1_000, safeInteger(line.startMs));
+    if (!text) continue;
+    lyricLines.push({ text, startMs, active: line.active === true });
+    if (lyricLines.length >= 5) break;
+  }
+  return {
+    status,
+    title: boundedAssistantText(media.title, 120),
+    artist: boundedAssistantText(media.artist, 120),
+    album: boundedAssistantText(media.album, 120),
+    bundleId: boundedAssistantText(media.bundleId, 160),
+    durationMs,
+    positionMs: Math.min(durationMs || 24 * 60 * 60 * 1_000, safeInteger(media.positionMs)),
+    playbackRate: nullableAssistantNumber(media.playbackRate, 0, 4) ?? 0,
+    lyricsStatus: ASSISTANT_LYRICS_STATUSES.has(media.lyricsStatus) ? media.lyricsStatus : "idle",
+    lyricLines,
+    updatedAt: assistantTimestamp(media.updatedAt),
+    error: boundedAssistantText(media.error, 240) || null,
+  };
+}
+
+function normalizeClipboardState(value) {
+  const clipboard = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const items = [];
+  const ids = new Set();
+  for (const item of Array.isArray(clipboard.items) ? clipboard.items : []) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const id = boundedAssistantText(item.id, 16);
+    const preview = typeof item.preview === "string"
+      ? Array.from(item.preview.trim()).slice(0, 180).join("")
+      : "";
+    const kind = ["text", "link", "code"].includes(item.kind) ? item.kind : "text";
+    if (!/^[a-f0-9]{16}$/u.test(id) || !preview || ids.has(id)) continue;
+    ids.add(id);
+    items.push({
+      id,
+      preview,
+      kind,
+      capturedAt: assistantTimestamp(item.capturedAt),
+    });
+    if (items.length >= 4) break;
+  }
+  return {
+    status: ASSISTANT_CLIPBOARD_STATUSES.has(clipboard.status) ? clipboard.status : "unavailable",
+    items,
+    sensitiveHidden: clipboard.sensitiveHidden === true,
+    updatedAt: assistantTimestamp(clipboard.updatedAt),
+    error: boundedAssistantText(clipboard.error, 240) || null,
+  };
+}
+
+function nullableSafeInteger(value, maximum = Number.MAX_SAFE_INTEGER) {
+  return Number.isSafeInteger(value) && value >= 0 ? Math.min(value, maximum) : null;
+}
+
+function normalizeMacStatusState(value) {
+  const status = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  return {
+    status: ASSISTANT_MAC_STATUS_STATUSES.has(status.status) ? status.status : "failed",
+    cpuPercent: nullableSafeInteger(status.cpuPercent, 100),
+    memoryPercent: nullableSafeInteger(status.memoryPercent, 100),
+    memoryUsedBytes: nullableSafeInteger(status.memoryUsedBytes),
+    memoryTotalBytes: nullableSafeInteger(status.memoryTotalBytes),
+    diskPercent: nullableSafeInteger(status.diskPercent, 100),
+    diskFreeBytes: nullableSafeInteger(status.diskFreeBytes),
+    batteryPercent: nullableSafeInteger(status.batteryPercent, 100),
+    charging: typeof status.charging === "boolean" ? status.charging : null,
+    ipAddress: boundedAssistantText(status.ipAddress, 45),
+    uptimeSeconds: nullableSafeInteger(status.uptimeSeconds) ?? 0,
+    updatedAt: assistantTimestamp(status.updatedAt),
+    error: boundedAssistantText(status.error, 240) || null,
+  };
+}
+
 function normalizeAssistantState(value = {}) {
   const focus = value.focus && typeof value.focus === "object" && !Array.isArray(value.focus)
     ? value.focus
@@ -354,6 +441,9 @@ function normalizeAssistantState(value = {}) {
     },
     weather: normalizeWeatherState(value.weather),
     quote: normalizeQuoteState(value.quote),
+    media: normalizeMediaState(value.media),
+    clipboard: normalizeClipboardState(value.clipboard),
+    macStatus: normalizeMacStatusState(value.macStatus),
   };
 }
 
@@ -454,6 +544,7 @@ export class DeskStore extends EventEmitter {
   #threads = new Map();
   #approvals = new Map();
   #assistantEvents = new Map();
+  #assistantEventHistory = [];
   #dismissedAssistantEvents = new Set();
   #codexWorkStates = new Map();
   #deskAssistantSources = new Set();
@@ -864,6 +955,9 @@ export class DeskStore extends EventEmitter {
       calendar: { ...this.assistant.calendar, ...(candidate.calendar ?? {}) },
       weather: { ...this.assistant.weather, ...(candidate.weather ?? {}) },
       quote: { ...this.assistant.quote, ...(candidate.quote ?? {}) },
+      media: { ...this.assistant.media, ...(candidate.media ?? {}) },
+      clipboard: { ...this.assistant.clipboard, ...(candidate.clipboard ?? {}) },
+      macStatus: { ...this.assistant.macStatus, ...(candidate.macStatus ?? {}) },
     });
     if (JSON.stringify(next) === JSON.stringify(this.assistant)) return;
     this.assistant = next;
@@ -929,6 +1023,10 @@ export class DeskStore extends EventEmitter {
       }
     }
     this.#assistantEvents.set(event.id, event);
+    this.#assistantEventHistory = this.#assistantEventHistory
+      .filter((candidate) => candidate.id !== event.id);
+    this.#assistantEventHistory.push(event);
+    this.#assistantEventHistory = this.#assistantEventHistory.slice(-MAX_ASSISTANT_EVENT_HISTORY);
     while (this.#assistantEvents.size > MAX_ASSISTANT_EVENTS) {
       this.#assistantEvents.delete(this.#assistantEvents.keys().next().value);
     }
@@ -1104,6 +1202,20 @@ export class DeskStore extends EventEmitter {
           hourly: this.assistant.weather.hourly.map((hour) => ({ ...hour })),
         },
         quote: { ...this.assistant.quote },
+        media: {
+          ...this.assistant.media,
+          lyricLines: this.assistant.media.lyricLines.map((line) => ({ ...line })),
+        },
+        clipboard: {
+          ...this.assistant.clipboard,
+          items: this.assistant.clipboard.items.map((item) => ({ ...item })),
+        },
+        macStatus: { ...this.assistant.macStatus },
+        notifications: this.#assistantEventHistory
+          .slice()
+          .sort((left, right) => right.occurredAt - left.occurredAt || left.id.localeCompare(right.id))
+          .slice(0, 6)
+          .map(({ id, type, title, detail, occurredAt }) => ({ id, type, title, detail, occurredAt })),
         event: assistantEvent ? {
           ...assistantEvent,
           actions: [...assistantEvent.actions],

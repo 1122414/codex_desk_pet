@@ -171,6 +171,33 @@ test("protocol rejects malformed command payloads before they reach the Bridge",
     sequence: 10,
     type: "command",
     payload: {
+      command: "media.control",
+      commandId: "command-media-0001",
+      action: "next",
+    },
+  }));
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 11,
+    type: "command",
+    payload: {
+      command: "clipboard.copy",
+      commandId: "command-clipboard-1",
+      clipboardId: "0123456789abcdef",
+    },
+  }));
+  assert.throws(() => createEnvelope({
+    sequence: 12,
+    type: "command",
+    payload: {
+      command: "clipboard.copy",
+      commandId: "command-clipboard-2",
+      clipboardId: "not-an-item-id",
+    },
+  }), /clipboardId/);
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 10,
+    type: "command",
+    payload: {
       command: "camera.capture",
       commandId: "command-camera-0002",
       reason: "scheduled",

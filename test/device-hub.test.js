@@ -124,6 +124,18 @@ test("USB pairing provisions a secret and authenticated device commands update t
       return { ok: true };
     },
   };
+  const desktopCommands = [];
+  const desktopInformationService = {
+    available: true,
+    mediaControl: async (action) => {
+      desktopCommands.push({ type: "media", action });
+      return { ok: true };
+    },
+    copyClipboard: async (clipboardId) => {
+      desktopCommands.push({ type: "clipboard", clipboardId });
+      return { ok: true };
+    },
+  };
   const hub = new DeviceHub({
     store,
     bridge,
@@ -134,6 +146,7 @@ test("USB pairing provisions a secret and authenticated device commands update t
     focusService,
     reminderScheduler,
     sceneService,
+    desktopInformationService,
   });
   await hub.start();
   t.after(() => hub.close());
@@ -227,10 +240,13 @@ test("USB pairing provisions a secret and authenticated device commands update t
   }, reminderCommandId);
   const sceneCommandId = randomUUID();
   device.sendCommand("scene.run", { sceneId: "start-work" }, sceneCommandId);
+  device.sendCommand("media.control", { action: "play-pause" }, randomUUID());
+  device.sendCommand("clipboard.copy", { clipboardId: "0123456789abcdef" }, randomUUID());
   await waitFor(() => store.snapshot().telemetry.batteryPercent === 63);
   await waitFor(() => focusCommands.length === 1);
   await waitFor(() => reminderCommands.length === 1);
   await waitFor(() => sceneCommands.length === 1);
+  await waitFor(() => desktopCommands.length === 2);
   assert.deepEqual(focusCommands[0], {
     action: "start",
     args: { presetId: "standard" },
@@ -245,6 +261,10 @@ test("USB pairing provisions a secret and authenticated device commands update t
     sceneId: "start-work",
     options: { commandId: sceneCommandId, deviceId: "core-s3-1" },
   });
+  assert.deepEqual(desktopCommands, [
+    { type: "media", action: "play-pause" },
+    { type: "clipboard", clipboardId: "0123456789abcdef" },
+  ]);
   assert.equal(store.snapshot().telemetry.transport, "usb");
   assert.equal(store.snapshot().telemetry.temperatureC, 42.8);
   assert.equal(hub.listDevices()[0].primaryTransport, "usb");

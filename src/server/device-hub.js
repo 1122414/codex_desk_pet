@@ -40,6 +40,7 @@ export class DeviceHub extends EventEmitter {
     focusService = null,
     reminderScheduler = null,
     sceneService = null,
+    desktopInformationService = null,
   } = {}) {
     super();
     if (!store || !bridge || !catalog || !settings || !credentials) {
@@ -59,6 +60,7 @@ export class DeviceHub extends EventEmitter {
     this.focusService = focusService;
     this.reminderScheduler = reminderScheduler;
     this.sceneService = sceneService;
+    this.desktopInformationService = desktopInformationService;
     this.onStoreChange = (snapshot) => this.#broadcastSnapshot(snapshot);
   }
 
@@ -547,6 +549,12 @@ export class DeviceHub extends EventEmitter {
           commandId: payload.commandId,
           deviceId: session.deviceId,
         });
+      case "media.control":
+        if (!this.desktopInformationService?.available) throw new Error("Mac 媒体服务不可用");
+        return this.desktopInformationService.mediaControl(payload.action);
+      case "clipboard.copy":
+        if (!this.desktopInformationService?.available) throw new Error("Mac 剪贴板服务不可用");
+        return this.desktopInformationService.copyClipboard(payload.clipboardId);
       case "event.dismiss":
         return { dismissed: this.store.dismissAssistantEvent(payload.eventId) };
       case "state.preview":

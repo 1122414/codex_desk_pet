@@ -382,6 +382,62 @@ test("desk store exposes bounded assistant state, prioritized events, and runtim
   }), false);
 });
 
+test("desk store exposes bounded desktop summaries and keeps recent notification history", () => {
+  const store = new DeskStore();
+  store.setAssistant({
+    media: {
+      status: "playing",
+      title: "正在播放",
+      artist: "歌手",
+      album: "专辑",
+      durationMs: 200_000,
+      positionMs: 50_000,
+      playbackRate: 1,
+      lyricsStatus: "synced",
+      lyricLines: [{ startMs: 49_000, text: "当前歌词", active: true }],
+      updatedAt: 1_000,
+    },
+    clipboard: {
+      status: "ready",
+      items: [{ id: "a".repeat(16), preview: "复制内容", kind: "text", capturedAt: 1_000 }],
+      sensitiveHidden: false,
+      updatedAt: 1_000,
+    },
+    macStatus: {
+      status: "ready",
+      cpuPercent: 20,
+      memoryPercent: 40,
+      diskPercent: 60,
+      batteryPercent: 80,
+      charging: true,
+      ipAddress: "192.168.1.8",
+      uptimeSeconds: 3600,
+      updatedAt: 1_000,
+    },
+  });
+  store.addAssistantEvent({
+    id: "codex:done:desktop-summary",
+    type: "codex.completed",
+    title: "任务完成",
+    detail: "可以查看结果",
+    occurredAt: 2_000,
+    actions: ["dismiss"],
+  });
+  store.dismissAssistantEvent("codex:done:desktop-summary");
+  const snapshot = store.snapshot(3_000);
+  assert.equal(snapshot.assistant.media.lyricLines[0].text, "当前歌词");
+  assert.equal(snapshot.assistant.clipboard.items[0].preview, "复制内容");
+  assert.equal(snapshot.assistant.macStatus.cpuPercent, 20);
+  assert.deepEqual(snapshot.assistant.notifications, [{
+    id: "codex:done:desktop-summary",
+    type: "codex.completed",
+    title: "任务完成",
+    detail: "可以查看结果",
+    occurredAt: 2_000,
+  }]);
+  assert.equal(snapshot.assistant.event, null);
+});
+
 test("desk store selects the seven-day Codex rate-limit window and today's usage", () => {
   const store = new DeskStore();
   const now = new Date(2026, 6, 27, 12).getTime();

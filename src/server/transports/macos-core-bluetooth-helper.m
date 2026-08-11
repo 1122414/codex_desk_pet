@@ -2,6 +2,7 @@
 #import <CoreLocation/CoreLocation.h>
 #import <Foundation/Foundation.h>
 #include <errno.h>
+#include <dlfcn.h>
 #include <signal.h>
 #include <spawn.h>
 #include <string.h>
@@ -9,6 +10,9 @@
 #include <unistd.h>
 
 extern char **environ;
+
+static const char *MediaRemotePath =
+    "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote";
 
 static volatile sig_atomic_t SupervisedChildPid = -1;
 static volatile sig_atomic_t PendingSignal = 0;
@@ -77,6 +81,115 @@ static void Emit(NSDictionary<NSString *, id> *payload) {
   const uint8_t newline = '\n';
   [line appendBytes:&newline length:1];
   [[NSFileHandle fileHandleWithStandardOutput] writeData:line];
+}
+
+typedef void (*MediaRemoteGetNowPlayingInfo)(
+    dispatch_queue_t queue,
+    void (^completion)(CFDictionaryRef information));
+typedef void (*MediaRemoteGetIsPlaying)(
+    dispatch_queue_t queue,
+    void (^completion)(Boolean isPlaying));
+typedef Boolean (*MediaRemoteSendCommand)(NSInteger command, CFDictionaryRef options);
+
+static NSString *MediaText(
+    NSDictionary<NSString *, id> *information,
+    void *handle,
+    const char *symbol) {
+  CFStringRef *key = dlsym(handle, symbol);
+  if (key == NULL || *key == NULL) return @"";
+  id value = information[(__bridge NSString *)*key];
+  return [value isKindOfClass:NSString.class] ? value : @"";
+}
+
+static NSNumber *MediaNumber(
+    NSDictionary<NSString *, id> *information,
+    void *handle,
+    const char *symbol) {
+  CFStringRef *key = dlsym(handle, symbol);
+  if (key == NULL || *key == NULL) return @0;
+  id value = information[(__bridge NSString *)*key];
+  return [value isKindOfClass:NSNumber.class] ? value : @0;
+}
+
+static int ReadNowPlaying(void) {
+  void *handle = dlopen(MediaRemotePath, RTLD_LAZY | RTLD_LOCAL);
+  if (handle == NULL) {
+    Emit(@{@"type" : @"media-error", @"message" : @"macOS 媒体服务不可用"});
+    return EXIT_FAILURE;
+  }
+  MediaRemoteGetNowPlayingInfo getInfo =
+      dlsym(handle, "MRMediaRemoteGetNowPlayingInfo");
+  MediaRemoteGetIsPlaying getIsPlaying =
+      dlsym(handle, "MRMediaRemoteGetNowPlayingApplicationIsPlaying");
+  if (getInfo == NULL || getIsPlaying == NULL) {
+    dlclose(handle);
+    Emit(@{@"type" : @"media-error", @"message" : @"macOS 媒体接口不兼容"});
+    return EXIT_FAILURE;
+  }
+
+  __block NSDictionary<NSString *, id> *information = @{};
+  __block BOOL playing = NO;
+  dispatch_group_t group = dispatch_group_create();
+  dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+  dispatch_group_enter(group);
+  getInfo(queue, ^(CFDictionaryRef value) {
+    if (value != NULL) information = [(__bridge NSDictionary *)value copy];
+    dispatch_group_leave(group);
+  });
+  dispatch_group_enter(group);
+  getIsPlaying(queue, ^(Boolean value) {
+    playing = value;
+    dispatch_group_leave(group);
+  });
+  const long waitResult = dispatch_group_wait(
+      group,
+      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)));
+  if (waitResult != 0) {
+    dlclose(handle);
+    Emit(@{@"type" : @"media-error", @"message" : @"读取 Mac 播放状态超时"});
+    return EXIT_FAILURE;
+  }
+
+  NSString *title = MediaText(
+      information, handle, "kMRMediaRemoteNowPlayingInfoTitle");
+  NSString *status = title.length == 0 ? @"idle" : playing ? @"playing" : @"paused";
+  Emit(@{
+    @"type" : @"media",
+    @"status" : status,
+    @"title" : title,
+    @"artist" : MediaText(
+        information, handle, "kMRMediaRemoteNowPlayingInfoArtist"),
+    @"album" : MediaText(
+        information, handle, "kMRMediaRemoteNowPlayingInfoAlbum"),
+    @"durationSeconds" : MediaNumber(
+        information, handle, "kMRMediaRemoteNowPlayingInfoDuration"),
+    @"elapsedSeconds" : MediaNumber(
+        information, handle, "kMRMediaRemoteNowPlayingInfoElapsedTime"),
+    @"playbackRate" : MediaNumber(
+        information, handle, "kMRMediaRemoteNowPlayingInfoPlaybackRate"),
+    @"bundleId" : @"",
+  });
+  dlclose(handle);
+  return EXIT_SUCCESS;
+}
+
+static int SendMediaCommand(NSString *action) {
+  NSDictionary<NSString *, NSNumber *> *commands = @{
+    @"play-pause" : @2,
+    @"next" : @4,
+    @"previous" : @5,
+  };
+  NSNumber *command = commands[action];
+  if (command == nil) return EXIT_FAILURE;
+  void *handle = dlopen(MediaRemotePath, RTLD_LAZY | RTLD_LOCAL);
+  if (handle == NULL) return EXIT_FAILURE;
+  MediaRemoteSendCommand sendCommand =
+      dlsym(handle, "MRMediaRemoteSendCommand");
+  const BOOL sent = sendCommand != NULL && sendCommand(command.integerValue, NULL);
+  dlclose(handle);
+  if (!sent) return EXIT_FAILURE;
+  Emit(@{@"type" : @"media-command", @"action" : action, @"ok" : @YES});
+  return EXIT_SUCCESS;
 }
 
 @interface CodexBluetoothBridge : NSObject <CBCentralManagerDelegate, CBPeripheralDelegate>
@@ -557,6 +670,12 @@ int main(int argc, const char *argv[]) {
       [reader start];
       [[NSRunLoop mainRunLoop] run];
       return EXIT_SUCCESS;
+    }
+    if (argc == 2 && strcmp(argv[1], "--media") == 0) {
+      return ReadNowPlaying();
+    }
+    if (argc == 3 && strcmp(argv[1], "--media-command") == 0) {
+      return SendMediaCommand([NSString stringWithUTF8String:argv[2]]);
     }
     if (argc != 1) {
       fprintf(stderr, "Codex Desk Bridge helper arguments are invalid\n");

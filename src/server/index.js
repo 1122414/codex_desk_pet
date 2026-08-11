@@ -18,6 +18,7 @@ import { ReminderScheduler } from "./reminder-scheduler.js";
 import { SceneExecutionRepository } from "./scene-execution-repository.js";
 import { SceneService } from "./scene-service.js";
 import { DailySummaryService } from "./daily-summary-service.js";
+import { DesktopInformationService } from "./desktop-information-service.js";
 import { HomeInformationService } from "./home-information-service.js";
 import { MacosLocationProvider } from "./macos-location-provider.js";
 import { MacosCalendarReader } from "./macos-calendar-reader.js";
@@ -125,6 +126,15 @@ try {
 } catch (error) {
   console.warn(`Home information service is unavailable: ${error.message}`);
 }
+const desktopInformationService = new DesktopInformationService({ store });
+desktopInformationService.on("diagnostic", (message) => {
+  if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[desktop-information] ${message}`);
+});
+try {
+  await desktopInformationService.start();
+} catch (error) {
+  console.warn(`Desktop information service is unavailable: ${error.message}`);
+}
 const careMemory = new CareMemoryRepository();
 const refreshCareMemory = (memory) => store.setCareMemory(memory);
 careMemory.on("diagnostic", ({ message }) => console.warn(`[care-memory] ${message}`));
@@ -218,6 +228,7 @@ deviceHub = new DeviceHub({
   focusService,
   reminderScheduler,
   sceneService,
+  desktopInformationService,
 });
 const observationScheduler = new ObservationScheduler({
   store,
@@ -393,6 +404,7 @@ async function shutdown() {
   observationScheduler.stop();
   careActionService.close();
   sceneService.close();
+  desktopInformationService.close();
   homeInformationService.close();
   dailySummaryService.close();
   focusService.close();

@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DesktopInformationService } from "../src/server/desktop-information-service.js";
+import {
+  LrcLibLyricsClient,
+  MacosClipboardProvider,
+  MacosMediaProvider,
+  MacosSystemStatusProvider,
+  clipboardKind,
+  isSensitiveClipboardText,
+  normalizeMediaOutput,
+  parseBatteryStatus,
+  parseDiskUsage,
+  parseMemoryPressure,
+  parseSyncedLyrics,
+} from "../src/server/macos-desktop-information.js";
+
+const NOW = 1_786_000_000_000;
+
+test("macOS media provider normalizes bounded Now Playing data and fixed controls", async () => {
+  const calls = [];
+  const provider = new MacosMediaProvider({
+    platform: "darwin",
+    buildHelper: async () => "/tmp/helper",
+    now: () => NOW,
+    runProcess: async (executable, args) => {
+      calls.push({ executable, args });
+      if (args[0] === "--media-command") {
+        return { stdout: `{"type":"media-command","action":"${args[1]}","ok":true}\n` };
+      }
+      return {
+        stdout: JSON.stringify({
+          type: "media",
+          status: "playing",
+          title: "  一首歌  ",
+          artist: "歌手",
+          album: "专辑",
+          bundleId: "com.example.player",
+          durationSeconds: 233.4,
+          elapsedSeconds: 20.25,
+          playbackRate: 1,
+        }),
+      };
+    },
+  });
+  assert.deepEqual(await provider.current(), {
+    status: "playing",
+    title: "一首歌",
+    artist: "歌手",
+    album: "专辑",
+    bundleId: "com.example.player",
+    durationMs: 233_400,
+    positionMs: 20_250,
+    playbackRate: 1,
+    updatedAt: NOW,
+    error: null,
+  });
+  assert.deepEqual(await provider.control("next"), { action: "next", message: "媒体控制已发送" });
+  assert.deepEqual(calls, [
+    { executable: "/tmp/helper", args: ["--media"] },
+    { executable: "/tmp/helper", args: ["--media-command", "next"] },
+  ]);
+  await assert.rejects(() => provider.control("volume-up"), /动作无效/);
+  assert.equal(normalizeMediaOutput('{"type":"media","status":"idle"}', NOW).status, "idle");
+});
+
+test("clipboard provider hides common secrets and only writes validated text", async () => {
+  const writes = [];
+  const provider = new MacosClipboardProvider({
+    platform: "darwin",
+    now: () => NOW,
+    runProcess: async () => ({ stdout: "https://example.com/path\n" }),
+    writeClipboard: async (text) => writes.push(text),
+  });
+  assert.deepEqual(await provider.current(), {
+    status: "ready",
+    text: "https://example.com/path",
+    sensitive: false,
+    updatedAt: NOW,
+    error: null,
+  });
+  assert.equal(clipboardKind("https://example.com/path"), "link");
+  assert.equal(clipboardKind("const answer = 42;"), "code");
+  assert.equal(isSensitiveClipboardText("api_key=abcdefghijklmnopqrstuvwxyz"), true);
+  await provider.write("重新复制");
+  assert.deepEqual(writes, ["重新复制"]);
+  await assert.rejects(() => provider.write("password=correct-horse-battery-staple"), /敏感信息/);
+});
+
+test("Mac status parsers and provider expose bounded read-only metrics", async () => {
+  assert.deepEqual(
+    parseDiskUsage("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk 1000 250 750 25% /\n"),
+    { diskPercent: 25, diskFreeBytes: 768_000 },
+  );
+  assert.deepEqual(parseBatteryStatus("InternalBattery 87%; charging;"), {
+    batteryPercent: 87,
+    charging: true,
+  });
+  assert.equal(parseMemoryPressure("System-wide memory free percentage: 43%"), 57);
+  const cpuSamples = [
+    [{ times: { user: 100, nice: 0, sys: 100, idle: 800, irq: 0 } }],
+    [{ times: { user: 200, nice: 0, sys: 150, idle: 950, irq: 0 } }],
+  ];
+  const system = {
+    cpus: () => cpuSamples.shift(),
+    totalmem: () => 1_000,
+    freemem: () => 250,
+    uptime: () => 3_661,
+    homedir: () => "/Users/tester",
+    networkInterfaces: () => ({ en0: [{ family: "IPv4", internal: false, address: "192.168.1.8" }] }),
+  };
+  const provider = new MacosSystemStatusProvider({
+    platform: "darwin",
+    system,
+    now: () => NOW,
+    runProcess: async (executable) => {
+      if (executable === "/bin/df") {
+        return { stdout: "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk 1000 250 750 25% /\n" };
+      }
+      if (executable === "/usr/bin/memory_pressure") {
+        return { stdout: "System-wide memory free percentage: 25%" };
+      }
+      return { stdout: "InternalBattery 87%; charging;" };
+    },
+  });
+  assert.equal((await provider.current()).cpuPercent, null);
+  const status = await provider.current();
+  assert.equal(status.cpuPercent, 50);
+  assert.equal(status.memoryPercent, 75);
+  assert.equal(status.ipAddress, "192.168.1.8");
+  assert.equal(status.uptimeSeconds, 3_661);
+});
+
+test("Mac status provider degrades individual denied system metrics without failing", async () => {
+  const denied = () => { throw new Error("EPERM"); };
+  const provider = new MacosSystemStatusProvider({
+    platform: "darwin",
+    system: {
+      cpus: denied,
+      totalmem: denied,
+      freemem: denied,
+      uptime: denied,
+      homedir: denied,
+      networkInterfaces: denied,
+    },
+    now: () => NOW,
+    runProcess: async () => { throw new Error("EPERM"); },
+  });
+  const status = await provider.current();
+  assert.equal(status.status, "ready");
+  assert.equal(status.cpuPercent, null);
+  assert.equal(status.memoryPercent, null);
+  assert.equal(status.ipAddress, "");
+  assert.equal(status.uptimeSeconds, 0);
+});
+
+test("LRCLIB client parses synchronized and plain lyric responses", async () => {
+  assert.deepEqual(parseSyncedLyrics("[00:01.25]第一句\n[00:08.5]第二句"), [
+    { startMs: 1_250, text: "第一句" },
+    { startMs: 8_500, text: "第二句" },
+  ]);
+  let requestedUrl = null;
+  const client = new LrcLibLyricsClient({
+    fetchJson: async (url) => {
+      requestedUrl = url;
+      return { instrumental: false, syncedLyrics: "[00:01.00]第一句\n[00:04.00]第二句" };
+    },
+  });
+  assert.deepEqual(await client.find({
+    title: "歌曲", artist: "歌手", album: "专辑", durationMs: 233_000,
+  }), {
+    status: "synced",
+    lines: [
+      { startMs: 1_000, text: "第一句" },
+      { startMs: 4_000, text: "第二句" },
+    ],
+  });
+  assert.equal(requestedUrl.hostname, "lrclib.net");
+  assert.equal(requestedUrl.searchParams.get("duration"), "233");
+});
+
+test("desktop information service keeps an in-memory clipboard shelf and lyric window", async (t) => {
+  const patches = [];
+  const copied = [];
+  const store = { setAssistant: (patch) => patches.push(patch) };
+  const service = new DesktopInformationService({
+    store,
+    now: () => NOW,
+    refreshIntervalMs: 60_000,
+    mediaProvider: {
+      current: async () => ({
+        status: "playing", title: "歌曲", artist: "歌手", album: "专辑",
+        bundleId: "player", durationMs: 10_000, positionMs: 5_100,
+        playbackRate: 1, updatedAt: NOW, error: null,
+      }),
+      control: async (action) => ({ action }),
+    },
+    clipboardProvider: {
+      current: async () => ({ status: "ready", text: "一段剪贴板内容", sensitive: false, updatedAt: NOW, error: null }),
+      write: async (text) => { copied.push(text); return { message: "已复制回 Mac" }; },
+    },
+    systemStatusProvider: {
+      current: async () => ({ status: "ready", cpuPercent: 10, memoryPercent: 20, updatedAt: NOW, error: null }),
+    },
+    lyricsClient: {
+      find: async () => ({
+        status: "synced",
+        lines: [0, 2_000, 4_000, 6_000, 8_000].map((startMs, index) => ({ startMs, text: `第${index + 1}句` })),
+      }),
+    },
+  });
+  await service.start();
+  t.after(() => service.close());
+  const patch = patches.at(-1);
+  assert.equal(patch.media.lyricsStatus, "synced");
+  assert.equal(patch.media.lyricLines.find((line) => line.active).text, "第3句");
+  assert.equal(patch.clipboard.items.length, 1);
+  assert.equal(Object.hasOwn(patch.clipboard.items[0], "text"), false);
+  await service.copyClipboard(patch.clipboard.items[0].id);
+  assert.deepEqual(copied, ["一段剪贴板内容"]);
+});

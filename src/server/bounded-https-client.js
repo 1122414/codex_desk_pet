@@ -72,7 +72,7 @@ function requestOnce(url, address, { timeoutMs, maximumBytes, accept }) {
       headers: {
         Accept: accept,
         Host: url.hostname,
-        "User-Agent": "Codex-Desk-Buddy/0.5.0",
+        "User-Agent": "Codex-Desk-Buddy/0.5.0 (https://github.com/1122414/codex_desk_pet)",
       },
       rejectUnauthorized: true,
     }, (response) => {

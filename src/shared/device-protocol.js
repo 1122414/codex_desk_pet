@@ -67,6 +67,8 @@ export const DEVICE_COMMANDS = Object.freeze([
   "reminder.snooze",
   "reminder.dismiss",
   "scene.run",
+  "media.control",
+  "clipboard.copy",
   "assistant.voice.start",
   "assistant.voice.stop",
   "event.dismiss",
@@ -398,6 +400,20 @@ function validatePayload(type, payload) {
       requireString(payload.sceneId, "sceneId", /^[a-z0-9][a-z0-9-]{0,63}$/);
       if (Object.keys(payload).some((key) => !["command", "commandId", "sceneId"].includes(key))) {
         throw new ProtocolError("scene command fields are invalid");
+      }
+    }
+    if (payload.command === "media.control") {
+      if (!["play-pause", "next", "previous"].includes(payload.action)) {
+        throw new ProtocolError("media control action is invalid");
+      }
+      if (Object.keys(payload).some((key) => !["command", "commandId", "action"].includes(key))) {
+        throw new ProtocolError("media control fields are invalid");
+      }
+    }
+    if (payload.command === "clipboard.copy") {
+      requireString(payload.clipboardId, "clipboardId", /^[a-f0-9]{16}$/);
+      if (Object.keys(payload).some((key) => !["command", "commandId", "clipboardId"].includes(key))) {
+        throw new ProtocolError("clipboard command fields are invalid");
       }
     }
     if (
