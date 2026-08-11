@@ -1431,8 +1431,8 @@ void Tab5Ui::drawNewsCard(const NewsSummary& news) {
   canvas_.setTextDatum(top_left);
   canvas_.setTextColor(kText, panel);
   canvas_.setTextSize(1);
-  canvas_.drawString("资讯", 800, 372);
-  canvas_.drawFastHLine(800, 410, 110, border);
+  canvas_.drawString("AI 雷达", 800, 372);
+  canvas_.drawFastHLine(800, 410, 126, border);
   canvas_.setFont(&fonts::efontCN_16);
   canvas_.setTextSize(1);
   if (!news.enabled || news.status == "loading" || news.status == "failed" ||
@@ -1454,14 +1454,14 @@ void Tab5Ui::drawNewsCard(const NewsSummary& news) {
     canvas_.setTextColor(kText, panel);
     canvas_.drawString(
         !news.enabled
-            ? "你的订阅源将在这里显示"
-            : news.status == "loading" ? "正在同步资讯" : "资讯暂不可用",
+            ? "AI 前沿动态将在这里显示"
+            : news.status == "loading" ? "正在同步 AI 雷达" : "AI 雷达暂不可用",
         884, 434);
     canvas_.setFont(&fonts::efontCN_16);
     canvas_.setTextColor(kMuted, panel);
     drawWrapped(
         String(news.error.empty()
-            ? "聚合 RSS 与精选资讯摘要"
+            ? "模型发布、额度重置与 Agent 架构"
             : news.error.c_str()),
         884, 472, 308, 2, 28);
     canvas_.drawLine(1208, 452, 1218, 461, border);
@@ -1476,10 +1476,10 @@ void Tab5Ui::drawNewsCard(const NewsSummary& news) {
     canvas_.setTextDatum(top_left);
     canvas_.setFont(&fonts::efontCN_24);
     canvas_.setTextColor(kText, panel);
-    canvas_.drawString("点击查看完整资讯", 884, 556);
+    canvas_.drawString("在 Mac 端管理 AI 来源", 884, 556);
     canvas_.setFont(&fonts::efontCN_16);
     canvas_.setTextColor(kMuted, panel);
-    canvas_.drawString("稍后可按兴趣自定义来源", 884, 592);
+    canvas_.drawString("仅保留官方与项目一手动态", 884, 592);
     canvas_.drawLine(1208, 576, 1218, 585, border);
     canvas_.drawLine(1218, 585, 1208, 594, border);
     canvas_.setTextDatum(top_left);
@@ -1490,15 +1490,28 @@ void Tab5Ui::drawNewsCard(const NewsSummary& news) {
     const auto top = static_cast<std::int16_t>(436 + index * 120);
     canvas_.fillRoundRect(800, top, 54, 54, 12, panel_light);
     canvas_.setTextDatum(middle_center);
-    canvas_.setTextColor(border, panel_light);
-    canvas_.drawString(String(index + 1), 827, top + 27);
+    const String source = String(
+        news.items[index].source.empty() ? "AI 动态" : news.items[index].source.c_str());
+    String badge = String(index + 1);
+    auto badge_color = border;
+    if (source.startsWith("额度")) {
+      badge = "!";
+      badge_color = kOrange;
+    } else if (source.startsWith("模型")) {
+      badge = "M";
+    } else if (source.startsWith("Agent")) {
+      badge = "A";
+    } else if (source.startsWith("Coding")) {
+      badge = "C";
+    }
+    canvas_.setTextColor(badge_color, panel_light);
+    canvas_.drawString(badge, 827, top + 27);
     canvas_.setTextDatum(top_left);
     canvas_.setTextColor(kText, panel);
     drawWrapped(String(news.items[index].title.c_str()), 874, top - 2, 342, 2, 29);
     canvas_.setTextColor(kMuted, panel);
     canvas_.drawString(
-        String(news.items[index].source.empty() ? "订阅资讯" : news.items[index].source.c_str()),
-        874, top + 66);
+        source, 874, top + 66);
     if (index == 0) canvas_.drawFastHLine(800, 540, 432, panel_light);
   }
   if (news.status == "stale") {

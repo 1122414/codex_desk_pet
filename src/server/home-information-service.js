@@ -241,7 +241,7 @@ export class FeedClient {
       return pattern ? items.filter((item) => pattern.test(item.title)) : items;
     }));
     const items = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
-    if (items.length === 0) throw new Error("所有资讯订阅源均不可用");
+    if (items.length === 0) throw new Error("所有 AI 雷达来源均不可用");
     const seen = new Set();
     const unique = items
       .sort((left, right) => (right.publishedAt ?? 0) - (left.publishedAt ?? 0))
@@ -262,11 +262,11 @@ export class FeedClient {
         const item = unique.find((candidate) => candidate.category === category);
         if (!item) continue;
         selected.push(item);
-        sourceCounts.set(item.source || "订阅资讯", 1);
+        sourceCounts.set(item.source || "AI 动态", 1);
       }
     }
     for (const item of unique) {
-      const source = item.source || "订阅资讯";
+      const source = item.source || "AI 动态";
       if (selected.some((candidate) => candidate.id === item.id)) continue;
       if (!sourceCounts.has(source)) {
         selected.push(item);
@@ -277,7 +277,7 @@ export class FeedClient {
       if (selected.length >= 6) return selected;
     }
     for (const item of deferred) {
-      const source = item.source || "订阅资讯";
+      const source = item.source || "AI 动态";
       const count = sourceCounts.get(source) ?? 0;
       if (count >= 2) continue;
       selected.push(item);
@@ -471,7 +471,7 @@ export class HomeInformationService extends EventEmitter {
       };
       return this.lastNews;
     } catch (error) {
-      this.emit("diagnostic", `资讯同步失败：${error.message}`);
+      this.emit("diagnostic", `AI 雷达同步失败：${error.message}`);
       if (this.lastNews && now - this.lastNews.updatedAt <= NEWS_STALE_AFTER_MS) {
         return { ...this.lastNews, status: "stale", error: boundedText(error.message, 240) };
       }

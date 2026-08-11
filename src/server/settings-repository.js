@@ -303,31 +303,31 @@ function validateWeatherSettings(value, current) {
 }
 
 function validateNewsSettings(value, current) {
-  requireExactObject(value, ["enabled", "feeds"], "资讯设置");
+  requireExactObject(value, ["enabled", "feeds"], "AI 雷达设置");
   const next = { ...current };
   if (Object.hasOwn(value, "enabled")) {
-    requireBoolean(value.enabled, "资讯开关");
+    requireBoolean(value.enabled, "AI 雷达开关");
     next.enabled = value.enabled;
   }
   if (Object.hasOwn(value, "feeds")) {
     if (!Array.isArray(value.feeds) || value.feeds.length > 8) {
-      throw new TypeError("资讯订阅源必须是不超过 8 项的数组");
+      throw new TypeError("AI 雷达来源必须是不超过 8 项的数组");
     }
     const ids = new Set();
     next.feeds = value.feeds.map((feed) => {
-      requireExactObject(feed, ["id", "label", "url"], "资讯订阅源");
-      const id = requireIdentifier(feed.id, PRESET_ID_PATTERN, "资讯订阅源 ID");
-      if (ids.has(id)) throw new TypeError("资讯订阅源 ID 重复");
-      const label = requireLabel(feed.label, "资讯订阅源名称");
+      requireExactObject(feed, ["id", "label", "url"], "AI 雷达来源");
+      const id = requireIdentifier(feed.id, PRESET_ID_PATTERN, "AI 雷达来源 ID");
+      if (ids.has(id)) throw new TypeError("AI 雷达来源 ID 重复");
+      const label = requireLabel(feed.label, "AI 雷达来源名称");
       let url;
       try {
         url = new URL(typeof feed.url === "string" ? feed.url.trim() : "");
       } catch {
-        throw new TypeError("资讯订阅源 URL 无效");
+        throw new TypeError("AI 雷达来源 URL 无效");
       }
       if (url.protocol !== "https:" || url.username || url.password ||
           url.port || url.toString().length > 2_048) {
-        throw new TypeError("资讯订阅源只允许标准端口、无凭据的 HTTPS URL");
+        throw new TypeError("AI 雷达来源只允许标准端口、无凭据的 HTTPS URL");
       }
       url.hash = "";
       ids.add(id);
@@ -335,7 +335,7 @@ function validateNewsSettings(value, current) {
     });
   }
   if (next.enabled && next.feeds.length === 0) {
-    throw new TypeError("启用资讯前必须至少添加一个订阅源");
+    throw new TypeError("启用 AI 雷达前必须至少添加一个来源");
   }
   return next;
 }

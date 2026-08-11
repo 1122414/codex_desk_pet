@@ -138,12 +138,12 @@
       </section>
 
       <details class="daily-devices daily-settings">
-        <summary>主页天气与资讯设置</summary>
+        <summary>主页天气与 AI 雷达设置</summary>
         <div class="device-settings">
           <div class="card-heading">
             <div>
               <span class="section-label">HOME INFORMATION</span>
-              <h2>天气与资讯</h2>
+              <h2>天气与 AI 雷达</h2>
             </div>
             <button id="home-info-save" class="primary-button" type="button">保存并刷新</button>
           </div>
@@ -165,11 +165,12 @@
           </section>
           <section class="home-info-section" aria-labelledby="news-settings-heading">
             <div class="settings-section-heading">
-              <h3 id="news-settings-heading">资讯</h3>
+              <h3 id="news-settings-heading">AI 雷达</h3>
               <label class="settings-checkbox"><input id="news-enabled" type="checkbox"> 在主页显示</label>
             </div>
-            <label class="field-label" for="news-feeds">RSS / Atom 订阅源（每行：ID | 名称 | HTTPS URL）</label>
-            <textarea id="news-feeds" class="settings-textarea" rows="5" placeholder="tech | 技术资讯 | https://example.com/feed.xml"></textarea>
+            <label class="field-label" for="news-feeds">前沿 AI RSS / Atom 来源（每行：ID | 分类与名称 | HTTPS URL）</label>
+            <textarea id="news-feeds" class="settings-textarea" rows="8" placeholder="model-openai | 模型 · OpenAI | https://openai.com/news/rss.xml"></textarea>
+            <p class="field-help">推荐源覆盖模型发布、Agent 架构与 Coding Agent；Codex 额度重置由 Mac 本机直接检测，不依赖第三方转发。</p>
             <p id="news-settings-status" class="field-help">尚未配置</p>
           </section>
         </div>

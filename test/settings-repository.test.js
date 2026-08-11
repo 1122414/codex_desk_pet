@@ -173,7 +173,7 @@ test("assistant weather and news settings require complete bounded HTTPS configu
   );
   assert.throws(
     () => validateAssistantSettingsPatch({ news: { enabled: true, feeds: [] } }),
-    /至少添加一个订阅源/,
+    /至少添加一个来源/,
   );
   assert.throws(
     () => validateAssistantSettingsPatch({
