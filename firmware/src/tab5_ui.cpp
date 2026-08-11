@@ -30,6 +30,7 @@ constexpr std::int16_t kTaskRowHeight = 72;
 constexpr std::uint8_t kVisibleTaskRows = 5;
 constexpr std::int16_t kRegionChunkRows = 64;
 constexpr std::int16_t kRegionBufferWidth = 808;
+constexpr const char* kQuotePauseMarks[] = {"，", "；", "。", "！", "？"};
 constexpr std::uint64_t kTaskScrollFrameIntervalMs = 33;
 constexpr std::uint16_t kBundledPetWidth = 192;
 constexpr std::uint16_t kBundledPetHeight = 208;
@@ -358,6 +359,18 @@ std::uint64_t renderFingerprint(
   }
   hashValue(hash, minute_bucket);
   return hash;
+}
+
+String formatQuoteForDisplay(const std::string& text) {
+  String formatted(text.c_str());
+  for (const auto* mark : kQuotePauseMarks) {
+    const auto position = formatted.indexOf(mark);
+    if (position < 0) continue;
+    const auto break_at = static_cast<unsigned int>(position + std::strlen(mark));
+    if (break_at >= formatted.length()) continue;
+    return formatted.substring(0, break_at) + "\n" + formatted.substring(break_at);
+  }
+  return formatted;
 }
 
 }  // namespace
@@ -1465,7 +1478,7 @@ void Tab5Ui::drawQuoteCard(const QuoteSummary& quote) {
   canvas_.drawString("“", 806, 432);
   canvas_.setTextSize(1);
   canvas_.setTextColor(kText, panel);
-  drawWrapped(String(quote.text.c_str()), 864, 448, 338, 3, 43);
+  drawWrapped(formatQuoteForDisplay(quote.text), 864, 448, 338, 3, 43);
 
   canvas_.drawFastHLine(864, 590, 338, panel_light);
   canvas_.fillCircle(864, 616, 3, accent);

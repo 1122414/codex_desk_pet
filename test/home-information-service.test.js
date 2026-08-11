@@ -89,6 +89,16 @@ test("local quote library follows the four theme periods and stays stable within
   }
 });
 
+test("local quote library contains only modern pause-friendly original sentences", () => {
+  const quotes = Object.values(LOCAL_QUOTE_LIBRARY).flat();
+  assert.equal(quotes.length, 20);
+  for (const quote of quotes) {
+    assert.equal(quote.attribution, "今日句笺");
+    assert.match(quote.text, /[，；]/);
+    assert.doesNotMatch(quote.text, /[《》]/);
+  }
+});
+
 test("local quote rotation is deterministic by day and rejects invalid time", () => {
   const date = new Date(2026, 7, 11, 12, 0);
   assert.deepEqual(quoteForTime(date), quoteForTime(date.getTime()));

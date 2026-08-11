@@ -188,6 +188,7 @@ try {
     !tab5Ui.includes('"/themes/tidal-smile.jpg"') ||
     !tab5Ui.includes('canvas_.drawString("天气"') ||
     !tab5Ui.includes('canvas_.drawString("今日一句"') ||
+    !tab5Ui.includes("formatQuoteForDisplay(quote.text)") ||
     tab5Ui.includes('drawActionButton(kHomeFocusButton') ||
     tab5Ui.includes('drawActionButton(kHomeRecordButton')
   ) {
