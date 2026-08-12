@@ -19,9 +19,11 @@ import { SceneExecutionRepository } from "./scene-execution-repository.js";
 import { SceneService } from "./scene-service.js";
 import { DailySummaryService } from "./daily-summary-service.js";
 import { DesktopInformationService } from "./desktop-information-service.js";
+import { DesktopDisplayService } from "./desktop-display-service.js";
 import { HomeInformationService } from "./home-information-service.js";
 import { MacosLocationProvider } from "./macos-location-provider.js";
 import { MacosCalendarReader } from "./macos-calendar-reader.js";
+import { MacosScreenCapture } from "./macos-screen-capture.js";
 import { PetCatalog } from "./pet-catalog.js";
 import { PetAgent } from "./pet-agent.js";
 import { SettingsRepository } from "./settings-repository.js";
@@ -322,6 +324,13 @@ deviceHub.on("diagnostic", (message) => {
   if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[device] ${message}`);
 });
 await deviceHub.start();
+const desktopDisplayService = new DesktopDisplayService({
+  hub: deviceHub,
+  captureProvider: new MacosScreenCapture(),
+});
+desktopDisplayService.on("diagnostic", (message) => {
+  if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[display] ${message}`);
+});
 refreshObservationAvailability();
 void transcriberStart.then(async () => {
   transcriberReady = await transcriber.available().catch(() => false);
@@ -379,6 +388,7 @@ const server = new DeskHttpServer({
   dailySummaryService,
   homeInformationService,
   sceneService,
+  desktopDisplayService,
 });
 server.onError = (error) => console.error(error);
 const address = await server.listen({ port: Number(process.env.PORT ?? 4317) });
@@ -398,6 +408,7 @@ async function shutdown() {
   petAgent.close();
   conversation.close();
   await server.close();
+  await desktopDisplayService.close();
   await deviceServer.close();
   await bleManager.close();
   await usbManager.close();

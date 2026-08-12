@@ -387,6 +387,67 @@ test("Wi-Fi provisioning is sent only through an authenticated USB session", asy
   }), /Wi-Fi 配置无效/);
 });
 
+test("desktop display uses only a capable Wi-Fi session and correlates stream commands", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-display-"));
+  const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));
+  const secret = "7".repeat(64);
+  await credentials.pair({ deviceId: "tab5-display-1", secret });
+  const hub = new DeviceHub({
+    store: new DeskStore(),
+    bridge: { decideApproval: async () => null },
+    catalog: new PetCatalog(path.join(root, "pets"), { deviceAssetConverter: passthroughDeviceConverter }),
+    settings: new SettingsRepository(path.join(root, "settings.json")),
+    credentials,
+  });
+  await hub.start();
+  t.after(() => hub.close());
+
+  const transports = createMemoryTransportPair({ kind: "wifi" });
+  const binaryFrames = [];
+  transports.left.sendBinary = (frame) => {
+    binaryFrames.push(frame);
+    return true;
+  };
+  const bridgeSession = hub.attachTransport(transports.left);
+  const commands = [];
+  const device = new DeviceSession({
+    role: "device",
+    transport: transports.right,
+    deviceId: "tab5-display-1",
+    secret,
+    commandHandler: async (command) => {
+      commands.push(command);
+      return { streamId: command.streamId };
+    },
+  });
+  t.after(() => device.close());
+  device.start();
+  await waitFor(() => bridgeSession.ready && device.ready);
+
+  const streamId = "0123456789abcdef";
+  assert.deepEqual(await hub.startDesktopStream("tab5-display-1", { streamId, fps: 15 }), {
+    deviceId: "tab5-display-1",
+    streamId,
+    transport: "wifi",
+    width: 1280,
+    height: 720,
+    fps: 15,
+  });
+  const frameResult = hub.sendDesktopFrame(
+    "tab5-display-1",
+    streamId,
+    Buffer.from([0xff, 0xd8, 0x01, 0xff, 0xd9]),
+  );
+  assert.equal(frameResult.sent, true);
+  assert.equal(frameResult.frameId, 1);
+  assert.equal(binaryFrames.length, 1);
+  assert.equal((await hub.stopDesktopStream("tab5-display-1", streamId)).stopped, true);
+  assert.deepEqual(commands.map(({ command }) => command), [
+    "display.stream.start",
+    "display.stream.stop",
+  ]);
+});
+
 test("care device controls are correlated, bounded, and return previous values", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-care-"));
   const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));

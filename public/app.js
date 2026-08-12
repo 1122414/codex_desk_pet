@@ -9,6 +9,8 @@ const elements = Object.fromEntries([
   "quota-remaining", "today-tokens", "start-pairing", "pairing-code", "device-list",
   "wifi-device-id", "wifi-ssid", "wifi-password", "bridge-host", "bridge-port",
   "provision-wifi", "care-save", "care-minimum-minutes", "care-maximum-minutes",
+  "display-status", "display-device-id", "display-mac-id", "display-fps",
+  "display-refresh", "display-start", "display-stop",
   "care-auto-listen-seconds", "care-persona", "care-action-list", "care-app-presets",
   "care-media-presets", "care-observe-now", "care-stop", "toast", "home-info-save",
   "weather-enabled", "weather-auto-location", "weather-location", "weather-latitude", "weather-longitude",
@@ -46,6 +48,8 @@ let pets = [];
 let reminders = [];
 let scenes = [];
 let devices = [];
+let macDisplays = [];
+let displayStatus = { available: false, state: "idle", framesSent: 0, framesDropped: 0, error: null };
 let assistantSettings = null;
 let careSettings = null;
 let toastTimer = null;
@@ -575,6 +579,7 @@ function renderDevices() {
       })]));
   elements["wifi-device-id"].disabled = usbDevices.length === 0;
   elements["provision-wifi"].disabled = usbDevices.length === 0;
+  renderDesktopDisplay();
   if (!devices.length) {
     const empty = document.createElement("span");
     empty.textContent = "暂无已配对设备";
@@ -604,6 +609,117 @@ function renderDevices() {
     row.append(info, revoke);
     return row;
   }));
+}
+
+function renderDesktopDisplay() {
+  const selectedDeviceId = displayStatus.deviceId || elements["display-device-id"].value;
+  const selectedDisplayId = displayStatus.displayId || elements["display-mac-id"].value;
+  const eligibleDevices = devices.filter((device) =>
+    device.connected &&
+    device.transports.includes("wifi") &&
+    device.deviceInfo?.capabilities?.desktopDisplay === true &&
+    device.compatibility?.compatible !== false,
+  );
+  elements["display-device-id"].replaceChildren(...(eligibleDevices.length
+    ? eligibleDevices.map((device) => Object.assign(document.createElement("option"), {
+        value: device.deviceId,
+        textContent: `${device.displayName} · Wi-Fi`,
+      }))
+    : [Object.assign(document.createElement("option"), {
+        value: "",
+        textContent: "需要支持副屏的 Wi-Fi 连接",
+      })]));
+  if (eligibleDevices.some((device) => device.deviceId === selectedDeviceId)) {
+    elements["display-device-id"].value = selectedDeviceId;
+  }
+  elements["display-mac-id"].replaceChildren(...(macDisplays.length
+    ? macDisplays.map((display) => Object.assign(document.createElement("option"), {
+        value: display.id,
+        textContent: `${display.name} · ${display.width}×${display.height}`,
+      }))
+    : [Object.assign(document.createElement("option"), {
+        value: "",
+        textContent: "请先刷新显示器",
+      })]));
+  if (macDisplays.some((display) => display.id === selectedDisplayId)) {
+    elements["display-mac-id"].value = selectedDisplayId;
+  }
+
+  const busy = ["starting", "stopping"].includes(displayStatus.state);
+  const running = displayStatus.state === "running";
+  elements["display-device-id"].disabled = running || busy || eligibleDevices.length === 0;
+  elements["display-mac-id"].disabled = running || busy || macDisplays.length === 0;
+  elements["display-fps"].disabled = running || busy;
+  elements["display-refresh"].disabled = !displayStatus.available || busy || running;
+  elements["display-start"].disabled = !displayStatus.available || busy || running ||
+    !elements["display-device-id"].value || !elements["display-mac-id"].value;
+  elements["display-stop"].disabled = !running;
+  elements["display-status"].classList.toggle("failed", displayStatus.state === "failed");
+  elements["display-status"].textContent = {
+    idle: displayStatus.available ? "副屏待命：刷新并选择虚拟显示器" : "当前系统不支持 Mac 副屏捕获",
+    starting: "正在连接 Tab5，并等待 macOS 屏幕录制授权…",
+    running: `${displayStatus.displayName || "Mac 显示器"} → ${displayStatus.deviceId || "Tab5"} · ${displayStatus.fps} FPS · 已发送 ${displayStatus.framesSent || 0} 帧${displayStatus.framesDropped ? `，丢弃 ${displayStatus.framesDropped} 帧` : ""}`,
+    stopping: "正在停止副屏并恢复 Tab5 桌面伙伴…",
+    failed: `副屏已停止：${displayStatus.error || "连接异常"}`,
+  }[displayStatus.state] || "副屏状态未知";
+}
+
+async function loadDesktopDisplay() {
+  try {
+    displayStatus = (await fetchJson("/api/display")).display;
+    renderDesktopDisplay();
+  } catch (error) {
+    displayStatus = { ...displayStatus, available: false, state: "failed", error: error.message };
+    renderDesktopDisplay();
+  }
+}
+
+async function refreshMacDisplays() {
+  try {
+    elements["display-refresh"].disabled = true;
+    const result = await mutate("/api/display/displays");
+    macDisplays = result.displays;
+    displayStatus = result.display;
+    renderDesktopDisplay();
+    showToast(macDisplays.length ? `找到 ${macDisplays.length} 块 Mac 显示器` : "没有找到 Mac 显示器");
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    renderDesktopDisplay();
+  }
+}
+
+async function startDesktopDisplay() {
+  const deviceId = elements["display-device-id"].value;
+  const displayId = elements["display-mac-id"].value;
+  const fps = Number(elements["display-fps"].value);
+  if (!deviceId || !displayId || !Number.isInteger(fps)) {
+    showToast("请选择 Wi-Fi Tab5、Mac 虚拟屏和帧率");
+    return;
+  }
+  displayStatus = { ...displayStatus, state: "starting", error: null };
+  renderDesktopDisplay();
+  try {
+    displayStatus = (await mutate("/api/display/start", { deviceId, displayId, fps })).display;
+    renderDesktopDisplay();
+    showToast("Tab5 副屏已启动，鼠标可以移过去了");
+  } catch (error) {
+    await loadDesktopDisplay();
+    showToast(error.message);
+  }
+}
+
+async function stopDesktopDisplay() {
+  displayStatus = { ...displayStatus, state: "stopping" };
+  renderDesktopDisplay();
+  try {
+    displayStatus = (await mutate("/api/display/stop")).display;
+    renderDesktopDisplay();
+    showToast("副屏已停止，Tab5 已恢复桌面伙伴");
+  } catch (error) {
+    await loadDesktopDisplay();
+    showToast(error.message);
+  }
 }
 
 async function loadDevices() {
@@ -690,6 +806,9 @@ function bindInteractions() {
   elements["weather-auto-location"].addEventListener("change", syncWeatherLocationInputs);
   elements["start-pairing"].addEventListener("click", startPairing);
   elements["provision-wifi"].addEventListener("click", provisionWifi);
+  elements["display-refresh"].addEventListener("click", refreshMacDisplays);
+  elements["display-start"].addEventListener("click", startDesktopDisplay);
+  elements["display-stop"].addEventListener("click", stopDesktopDisplay);
 }
 
 function connectEvents() {
@@ -715,12 +834,13 @@ async function init() {
   elements["bridge-host"].value = location.hostname === "localhost" ? "" : location.hostname;
   try {
     csrfToken = (await fetchJson("/api/session")).csrfToken;
-    await Promise.all([loadPets(), loadSettings(), loadReminders(), loadScenes(), loadDevices()]);
+    await Promise.all([loadPets(), loadSettings(), loadReminders(), loadScenes(), loadDevices(), loadDesktopDisplay()]);
     renderSnapshot(await fetchJson("/api/snapshot"));
     await loadSummary();
     connectEvents();
     setInterval(() => renderFocus(snapshot?.assistant?.focus), 1_000);
     setInterval(loadDevices, 10_000);
+    setInterval(loadDesktopDisplay, 3_000);
     setInterval(loadSummary, 60_000);
   } catch (error) {
     showToast(`初始化失败：${error.message}`);

@@ -6,6 +6,7 @@
 
 - USB：ESP32-P4 USB CDC，使用换行分隔的 UTF-8 JSON 消息。
 - Wi‑Fi：独立设备 WebSocket 服务，默认 `ws://127.0.0.1:4318/device/ws`；每个文本消息包含一条完整 JSON 消息。真机接入时显式设置 `CODEX_DESK_DEVICE_HOST=0.0.0.0`，不能暴露电脑控制面板的 `4317` 端口。
+- Wi‑Fi 副屏画面使用同一 WebSocket 的二进制消息，独立于可靠 JSON 队列；控制命令仍走经过 ACK 的加密 JSON。
 - BLE：板载 ESP32-C6 提供低带宽 GATT 链路，用于拔线后的状态快照、Pet 选择和审批；资源、PCM 语音和 JPEG 图片因吞吐限制必须使用 USB 或 Wi‑Fi。
 - Tab5 的 ESP32-P4 不带原生无线电，板载 ESP32-C6 同时负责 BLE 与 ESP-Hosted/SDIO Wi‑Fi。
 - USB、Wi‑Fi 和 BLE 使用完全相同的认证、加密消息结构和轻量命令语义。
@@ -66,6 +67,7 @@
 - `camera.capture`
 - `device.brightness.set`
 - `device.volume.set`
+- `display.stream.start`、`display.stream.stop`：只允许 Bridge 经声明 `desktopDisplay` 能力的已认证 Wi‑Fi 会话发送。
 - `state.preview`
 - `wifi.provision`：只允许 Bridge 经已认证的 USB 会话发送，保存网络和 Bridge 地址后设备重启。
 
@@ -91,6 +93,23 @@
 - `version`、消息 ID、序号、类型、发送时间和 `sessionId` 作为 GCM 附加认证数据。修改任一元数据或密文字节都会导致认证失败。
 - 认证后的明文消息会触发 `ENCRYPTION_REQUIRED` 并关闭或重新认证链路；密文认证失败会触发 `DECRYPTION_FAILED`。
 - 外层消息类型、长度和时序仍可见；应用层加密保护 payload 的机密性和完整性，不等同于隐藏流量特征。
+
+## 副屏视频帧
+
+设备信息 v3 增加 `desktopDisplay` 能力。Bridge 只会对能力为 `true`、具备二进制 WebSocket 的 Wi‑Fi 会话启动副屏；USB 与 BLE 不承载画面。`display.stream.start` 固定声明 `codec=jpeg`、`width=1280`、`height=720`、5～30 FPS 和 64 位随机 `streamId`，设备确认成功后才开始发送画面。停止命令使用同一个 `streamId`，断线时双方都直接丢弃当前会话并恢复普通界面。
+
+每个画面是一个独立认证的二进制消息，不进入可靠重试队列：
+
+```text
+CDSF | v1 | JPEG | flags | streamId | frameId | 1280 | 720 | 密文长度 | GCM tag | JPEG 密文
+ 4B    1B    1B     2B       8B        4B      2B     2B       4B        16B
+```
+
+- 整数使用大端；固定头共 44 字节，JPEG 明文最大 512 KiB，必须包含合法 SOI/EOI 标记。
+- 每帧使用 Bridge→设备方向会话密钥。nonce 是该密钥对固定域、`streamId` 和 `frameId` 做 HMAC-SHA256 后的前 12 字节；前 28 字节头与 32 字符 `sessionId` 一起作为 GCM 附加认证数据。
+- `frameId` 从 1 单调递增且同一流内不复用。认证、会话、尺寸、流 ID 或帧序号不匹配时固件拒绝该帧。
+- WebSocket 发送缓冲区拥塞时 Bridge 直接丢帧，不重试旧画面；状态命令、心跳和其他可靠消息不会被视频帧占用序号。
+- Tab5 先把完整 JPEG 放入 PSRAM，使用 ESP32-P4 JPEG 硬件解码为 1280×720 RGB565，再一次性推到屏幕；副屏运行时拒绝摄像头、语音和资源安装等会争用大块内存或媒体硬件的操作。
 
 ## 可靠性规则
 

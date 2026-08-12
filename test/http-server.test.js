@@ -184,6 +184,49 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     }),
     refreshSettings: async () => { homeInformationRefreshes += 1; },
   };
+  let displayStatus = {
+    available: true,
+    state: "idle",
+    deviceId: null,
+    displayId: null,
+    displayName: null,
+    width: null,
+    height: null,
+    fps: null,
+    framesSent: 0,
+    framesDropped: 0,
+    startedAt: null,
+    error: null,
+  };
+  const desktopDisplayService = {
+    status: () => displayStatus,
+    listDisplays: async () => [{
+      id: "7",
+      name: "Tab5 Virtual",
+      width: 1280,
+      height: 720,
+      x: 1280,
+      y: 0,
+    }],
+    start: async ({ deviceId, displayId, fps }) => {
+      displayStatus = {
+        ...displayStatus,
+        state: "running",
+        deviceId,
+        displayId,
+        displayName: "Tab5 Virtual",
+        width: 1280,
+        height: 720,
+        fps,
+        startedAt: 1_800_000_000_000,
+      };
+      return displayStatus;
+    },
+    stop: async () => {
+      displayStatus = { ...displayStatus, state: "idle", deviceId: null, displayId: null };
+      return { ...displayStatus, stopped: true };
+    },
+  };
   const server = new DeskHttpServer({
     store,
     bridge,
@@ -202,6 +245,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     dailySummaryService,
     homeInformationService,
     sceneService,
+    desktopDisplayService,
   });
   const address = await server.listen({ port: 0 });
   t.after(async () => server.close());
@@ -226,6 +270,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   assert.match(pageText, /id="quote-enabled"/);
   assert.doesNotMatch(pageText, /id="news-feeds"/);
   assert.match(pageText, /id="start-pairing"/);
+  assert.match(pageText, /id="display-start"/);
   assert.match(pageText, /href="\/debug"/);
   assert.doesNotMatch(pageText, /ANIMATION LAB/);
   assert.doesNotMatch(pageText, /id="screen-task"/);
@@ -235,6 +280,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   assert.match(appModuleText, /\/api\/focus/);
   assert.match(appModuleText, /\/api\/reminders/);
   assert.match(appModuleText, /\/api\/scenes/);
+  assert.match(appModuleText, /\/api\/display\/start/);
 
   const debugPage = await fetch(`${base}/debug`);
   assert.equal(debugPage.status, 200);
@@ -273,6 +319,8 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
 
   const devices = await fetch(`${base}/api/devices`);
   assert.equal((await devices.json()).devices[0].deviceId, "core-s3-1");
+  const displayResponse = await fetch(`${base}/api/display`);
+  assert.equal((await displayResponse.json()).display.state, "idle");
   const diagnostics = await fetch(`${base}/api/diagnostics`);
   const diagnosticBody = await diagnostics.json();
   assert.equal(diagnosticBody.bridgeVersion, "0.5.0");
@@ -431,6 +479,29 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
     "X-Codex-Desk-CSRF": csrfToken,
     Origin: base,
   };
+  const displayListResponse = await fetch(`${base}/api/display/displays`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({ commandId: "display-list-0001" }),
+  });
+  assert.equal((await displayListResponse.json()).displays[0].name, "Tab5 Virtual");
+  const displayStartResponse = await fetch(`${base}/api/display/start`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({
+      commandId: "display-start-0001",
+      deviceId: "core-s3-1",
+      displayId: "7",
+      fps: 15,
+    }),
+  });
+  assert.equal((await displayStartResponse.json()).display.state, "running");
+  const displayStopResponse = await fetch(`${base}/api/display/stop`, {
+    method: "POST",
+    headers: focusHeaders,
+    body: JSON.stringify({ commandId: "display-stop-0001" }),
+  });
+  assert.equal((await displayStopResponse.json()).display.state, "idle");
   const missingFocusPreset = await fetch(`${base}/api/focus/start`, {
     method: "POST",
     headers: focusHeaders,

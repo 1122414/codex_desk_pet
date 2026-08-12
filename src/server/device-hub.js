@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import {
   CommandDeduplicator,
+  DESKTOP_FRAME,
   DEVICE_PROTOCOL_VERSION,
   compareVersions,
   evaluateDeviceCompatibility,
@@ -207,6 +208,8 @@ export class DeviceHub extends EventEmitter {
   #globalCommands = new CommandDeduplicator(2_048);
   #pendingCameraCommands = new Map();
   #pendingCareCommands = new Map();
+  #pendingDesktopCommands = new Map();
+  #desktopStreams = new Map();
   #started = false;
 
   constructor({
@@ -289,6 +292,95 @@ export class DeviceHub extends EventEmitter {
 
   primaryCameraDeviceId() {
     return this.#cameraSessions()[0]?.deviceId ?? null;
+  }
+
+  async startDesktopStream(deviceId, {
+    streamId,
+    fps = 15,
+    width = DESKTOP_FRAME.width,
+    height = DESKTOP_FRAME.height,
+  } = {}) {
+    if (
+      typeof deviceId !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(deviceId) ||
+      typeof streamId !== "string" || !/^[a-f0-9]{16}$/.test(streamId) ||
+      !Number.isInteger(fps) || fps < 5 || fps > 30 ||
+      width !== DESKTOP_FRAME.width || height !== DESKTOP_FRAME.height
+    ) {
+      throw new TypeError("副屏参数无效");
+    }
+    if (this.#desktopStreams.has(deviceId) || [...this.#pendingDesktopCommands.values()]
+      .some((pending) => pending.deviceId === deviceId)) {
+      throw new Error("目标 Tab5 已在启动或运行副屏");
+    }
+    const session = [...this.#sessions].find((candidate) =>
+      candidate.ready &&
+      candidate.deviceId === deviceId &&
+      candidate.transport.kind === "wifi" &&
+      candidate.deviceInfo?.capabilities?.desktopDisplay === true &&
+      typeof candidate.transport.sendBinary === "function",
+    );
+    if (!session) throw new Error("目标 Tab5 需要通过支持副屏的 Wi-Fi 固件连接");
+    await this.#requestDesktopCommand(session, deviceId, "display.stream.start", {
+      streamId,
+      codec: "jpeg",
+      width,
+      height,
+      fps,
+    });
+    if (!session.ready) throw new Error("副屏启动时设备连接已断开");
+    this.#desktopStreams.set(deviceId, {
+      session,
+      streamId,
+      frameId: 0,
+      framesSent: 0,
+      framesDropped: 0,
+      startedAt: Date.now(),
+    });
+    return { deviceId, streamId, transport: "wifi", width, height, fps };
+  }
+
+  sendDesktopFrame(deviceId, streamId, jpeg) {
+    const active = this.#desktopStreams.get(deviceId);
+    if (!active || active.streamId !== streamId || !active.session.ready) {
+      throw new Error("副屏设备链路已断开");
+    }
+    if (active.frameId >= 0xffff_ffff) throw new Error("副屏帧序号已耗尽，请重新启动");
+    active.frameId += 1;
+    const sent = active.session.sendDesktopFrame({
+      jpeg,
+      streamId,
+      frameId: active.frameId,
+      width: DESKTOP_FRAME.width,
+      height: DESKTOP_FRAME.height,
+    });
+    if (sent) active.framesSent += 1;
+    else active.framesDropped += 1;
+    return {
+      sent,
+      frameId: active.frameId,
+      framesSent: active.framesSent,
+      framesDropped: active.framesDropped,
+    };
+  }
+
+  async stopDesktopStream(deviceId, streamId) {
+    const active = this.#desktopStreams.get(deviceId);
+    if (!active || active.streamId !== streamId) return { stopped: false };
+    this.#desktopStreams.delete(deviceId);
+    if (active.session.ready) {
+      await this.#requestDesktopCommand(
+        active.session,
+        deviceId,
+        "display.stream.stop",
+        { streamId },
+      );
+    }
+    return {
+      stopped: true,
+      deviceId,
+      framesSent: active.framesSent,
+      framesDropped: active.framesDropped,
+    };
   }
 
   requestCameraCapture(deviceId, { reason = "scheduled" } = {}) {
@@ -438,7 +530,7 @@ export class DeviceHub extends EventEmitter {
     session.on("event", (event) => {
       try {
         if (event?.event === "command.result") {
-          if (!this.#handleCameraCommandResult(session, event)) {
+          if (!this.#handleDesktopCommandResult(session, event) && !this.#handleCameraCommandResult(session, event)) {
             this.#handleCareCommandResult(session, event);
           }
         } else if (event?.event === "voice.audio" && this.voiceAgent) {
@@ -467,6 +559,21 @@ export class DeviceHub extends EventEmitter {
         this.#pendingCareCommands.delete(commandId);
         clearTimeout(pending.timer);
         pending.reject(new Error("设备控制链路已断开"));
+      }
+      for (const [commandId, pending] of this.#pendingDesktopCommands) {
+        if (pending.session !== session) continue;
+        this.#pendingDesktopCommands.delete(commandId);
+        clearTimeout(pending.timer);
+        pending.reject(new Error("副屏设备链路已断开"));
+      }
+      const activeDesktop = this.#desktopStreams.get(session.deviceId);
+      if (activeDesktop?.session === session) {
+        this.#desktopStreams.delete(session.deviceId);
+        this.emit("desktopStreamLost", {
+          deviceId: session.deviceId,
+          streamId: activeDesktop.streamId,
+          error: "副屏设备链路已断开",
+        });
       }
       this.voiceAgent?.disconnect(session).catch((error) => {
         this.emit("diagnostic", `Device voice cleanup failed: ${error.message}`);
@@ -519,6 +626,12 @@ export class DeviceHub extends EventEmitter {
       pending.reject(new Error("设备服务已关闭"));
     }
     this.#pendingCareCommands.clear();
+    for (const pending of this.#pendingDesktopCommands.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("设备服务已关闭"));
+    }
+    this.#pendingDesktopCommands.clear();
+    this.#desktopStreams.clear();
   }
 
   async #claimPairing(request) {
@@ -641,6 +754,53 @@ export class DeviceHub extends EventEmitter {
       value: result.value,
       previousValue: result.previousValue,
     });
+    return true;
+  }
+
+  #requestDesktopCommand(session, deviceId, command, args) {
+    const commandId = randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#pendingDesktopCommands.delete(commandId);
+        reject(new Error("等待 Tab5 副屏响应超时"));
+      }, 10_000);
+      timer.unref?.();
+      this.#pendingDesktopCommands.set(commandId, {
+        session,
+        deviceId,
+        command,
+        streamId: args.streamId,
+        resolve,
+        reject,
+        timer,
+      });
+      try {
+        session.sendCommand(command, args, commandId);
+      } catch (error) {
+        clearTimeout(timer);
+        this.#pendingDesktopCommands.delete(commandId);
+        reject(error);
+      }
+    });
+  }
+
+  #handleDesktopCommandResult(session, event) {
+    const pending = this.#pendingDesktopCommands.get(event.commandId);
+    if (!pending || pending.session !== session) return false;
+    this.#pendingDesktopCommands.delete(event.commandId);
+    clearTimeout(pending.timer);
+    if (event.ok !== true) {
+      pending.reject(new Error(String(event.error || "Tab5 拒绝副屏操作").slice(0, 500)));
+      return true;
+    }
+    const result = event.result && typeof event.result === "object" && !Array.isArray(event.result)
+      ? event.result
+      : {};
+    if (result.streamId !== pending.streamId) {
+      pending.reject(new Error("Tab5 返回了无效的副屏操作结果"));
+      return true;
+    }
+    pending.resolve(result);
     return true;
   }
 

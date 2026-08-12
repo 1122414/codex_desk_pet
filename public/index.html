@@ -232,6 +232,23 @@
               <button id="provision-wifi" class="primary-button" type="button">写入并重启</button>
             </div>
           </details>
+          <details class="provision-panel display-panel">
+            <summary>把 Tab5 作为第三块屏幕</summary>
+            <div class="display-settings">
+              <p class="display-help">先用 BetterDisplay 创建一块 1280 × 720 虚拟屏，并在 macOS“显示器”里把它拖到现有屏幕旁边；鼠标就能自然移过去。首次启动时请允许“屏幕与系统录制”。</p>
+              <p id="display-status" class="display-status">副屏待命</p>
+              <div class="display-grid">
+                <label>目标 Tab5<select id="display-device-id" disabled><option value="">需要支持副屏的 Wi‑Fi 连接</option></select></label>
+                <label>Mac 虚拟屏<select id="display-mac-id" disabled><option value="">请先刷新显示器</option></select></label>
+                <label>帧率<select id="display-fps"><option value="10">10 FPS · 更稳</option><option value="15" selected>15 FPS · 推荐</option><option value="20">20 FPS · 更流畅</option></select></label>
+              </div>
+              <div class="display-actions">
+                <button id="display-refresh" class="secondary-button" type="button" disabled>刷新显示器</button>
+                <button id="display-start" class="primary-button" type="button" disabled>开始副屏</button>
+                <button id="display-stop" class="danger-button" type="button" disabled>停止副屏</button>
+              </div>
+            </div>
+          </details>
           <details class="provision-panel recovery-panel">
             <summary>首次安装与恢复步骤</summary>
             <ol>

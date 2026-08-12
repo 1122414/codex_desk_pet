@@ -118,6 +118,7 @@ export class DeskHttpServer {
     dailySummaryService = null,
     homeInformationService = null,
     sceneService = null,
+    desktopDisplayService = null,
     publicDirectory = path.join(PROJECT_ROOT, "public"),
   }) {
     this.store = store;
@@ -137,6 +138,7 @@ export class DeskHttpServer {
     this.dailySummaryService = dailySummaryService;
     this.homeInformationService = homeInformationService;
     this.sceneService = sceneService;
+    this.desktopDisplayService = desktopDisplayService;
     this.publicDirectory = path.resolve(publicDirectory);
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((error) => {
@@ -221,6 +223,11 @@ export class DeskHttpServer {
       json(res, 200, { devices: this.deviceHub.listDevices() });
       return;
     }
+    if (req.method === "GET" && route === "/api/display") {
+      if (!this.desktopDisplayService) throw new HttpError(503, "副屏服务不可用");
+      json(res, 200, { display: this.desktopDisplayService.status() });
+      return;
+    }
     if (req.method === "GET" && route === "/api/care/settings") {
       json(res, 200, { care: (await this.settings.load()).care });
       return;
@@ -301,6 +308,7 @@ export class DeskHttpServer {
           available: Boolean(this.petAgent),
           pendingCommand: this.petAgent?.pendingCommand ?? null,
         },
+        desktopDisplay: this.desktopDisplayService?.status() ?? null,
         runtime: {
           pid: process.pid,
           uptimeSeconds: Math.floor(process.uptime()),
@@ -491,6 +499,56 @@ export class DeskHttpServer {
       }
       if (!this.#deduplicator.accept(body.commandId)) {
         json(res, 202, { ok: true, duplicate: true });
+        return;
+      }
+
+      if (route === "/api/display/displays") {
+        if (!this.desktopDisplayService) throw new HttpError(503, "副屏服务不可用");
+        if (Object.keys(body).some((key) => key !== "commandId")) {
+          throw new HttpError(400, "显示器刷新参数无效");
+        }
+        try {
+          json(res, 200, {
+            displays: await this.desktopDisplayService.listDisplays(),
+            display: this.desktopDisplayService.status(),
+          });
+        } catch (error) {
+          throw new HttpError(503, error.message);
+        }
+        return;
+      }
+      if (route === "/api/display/start") {
+        if (!this.desktopDisplayService) throw new HttpError(503, "副屏服务不可用");
+        if (Object.keys(body).some((key) => !["commandId", "deviceId", "displayId", "fps"].includes(key))) {
+          throw new HttpError(400, "副屏启动参数无效");
+        }
+        try {
+          const display = await this.desktopDisplayService.start({
+            deviceId: body.deviceId,
+            displayId: body.displayId,
+            fps: body.fps,
+          });
+          json(res, 200, { ok: true, display });
+        } catch (error) {
+          throw new HttpError(
+            error?.code === "DISPLAY_STATE_CONFLICT"
+              ? 409
+              : error instanceof TypeError || error instanceof RangeError ? 400 : 503,
+            error.message,
+          );
+        }
+        return;
+      }
+      if (route === "/api/display/stop") {
+        if (!this.desktopDisplayService) throw new HttpError(503, "副屏服务不可用");
+        if (Object.keys(body).some((key) => key !== "commandId")) {
+          throw new HttpError(400, "副屏停止参数无效");
+        }
+        try {
+          json(res, 200, { ok: true, display: await this.desktopDisplayService.stop() });
+        } catch (error) {
+          throw new HttpError(503, error.message);
+        }
         return;
       }
 
