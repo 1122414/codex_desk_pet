@@ -25,6 +25,20 @@ function compactDeviceText(value, maximumLength) {
     : "";
 }
 
+function compactDeviceMediaText(value, maximumLength) {
+  if (typeof value !== "string") return "";
+  const normalized = value.normalize("NFKC")
+    .replace(/[\u200b-\u200d\u2060\ufeff\ufffd]/gu, "")
+    .replace(/[“”]/gu, "\"")
+    .replace(/[‘’]/gu, "'")
+    .replace(/…/gu, "...")
+    .replace(/[—–]/gu, "-")
+    .replace(/\p{Extended_Pictographic}/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return Array.from(normalized).slice(0, maximumLength).join("");
+}
+
 export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}) {
   if (!assistant || typeof assistant !== "object") return assistant;
   const activeEventId = assistant.event?.id ?? null;
@@ -107,20 +121,20 @@ export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}
     },
     media: {
       status: assistant.media?.status,
-      title: compactDeviceText(assistant.media?.title, 32),
-      artist: compactDeviceText(assistant.media?.artist, 24),
-      album: compactDeviceText(assistant.media?.album, 24),
+      title: compactDeviceMediaText(assistant.media?.title, 32),
+      artist: compactDeviceMediaText(assistant.media?.artist, 24),
+      album: compactDeviceMediaText(assistant.media?.album, 24),
       durationMs: assistant.media?.durationMs,
       positionMs: assistant.media?.positionMs,
       playbackRate: assistant.media?.playbackRate,
       lyricsStatus: assistant.media?.lyricsStatus,
       lyricLines: (assistant.media?.lyricLines ?? []).slice(0, 5).map((line) => ({
         startMs: line.startMs,
-        text: compactDeviceText(line.text, 24),
+        text: compactDeviceMediaText(line.text, 24),
         active: line.active === true,
       })),
       updatedAt: assistant.media?.updatedAt,
-      error: compactDeviceText(assistant.media?.error, 80) || null,
+      error: compactDeviceMediaText(assistant.media?.error, 80) || null,
     },
     clipboard: {
       status: assistant.clipboard?.status,
@@ -759,8 +773,17 @@ export class DeviceHub extends EventEmitter {
   }
 
   #broadcastSnapshot(snapshot) {
+    const preferredTransports = new Map();
     for (const session of this.#sessions) {
-      if (session.ready) {
+      if (!session.ready || !session.deviceId) continue;
+      const priority = TRANSPORT_PRIORITY[session.transport.kind] ?? -1;
+      const current = preferredTransports.get(session.deviceId);
+      if (!current || priority > current.priority) {
+        preferredTransports.set(session.deviceId, { priority, session });
+      }
+    }
+    for (const session of this.#sessions) {
+      if (session.ready && preferredTransports.get(session.deviceId)?.session === session) {
         session.sendSnapshot(this.#deviceSnapshot(snapshot, session));
       }
     }

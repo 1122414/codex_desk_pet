@@ -176,7 +176,9 @@ function normalizeNeteaseTrack(json, playback, previous, now) {
   const album = compactText(json.album?.name ?? json.album?.albumName, 120);
   const durationMs = Math.round(finiteNumber(json.duration, 1, MAX_TRACK_DURATION_SECONDS * 1_000));
   if (!title || !artist || !album || durationMs <= 0) return null;
-  const calculatedPosition = Math.round(playback.offsetBytes * 8 / playback.bitrateKbps);
+  const calculatedPosition = Math.round(
+    playback.offsetBytes / playback.sizeBytes * durationMs,
+  );
   const positionMs = Math.max(0, Math.min(durationMs, calculatedPosition));
   const sameSample = previous?.songId === playback.songId;
   const offsetChanged = sameSample && previous.offsetBytes !== playback.offsetBytes;
@@ -577,6 +579,35 @@ export class LrcLibLyricsClient {
     if (!title || !artist || !album || durationSeconds <= 0) {
       return { status: "not-found", lines: [] };
     }
+    const sourceTrackId = compactText(track?.sourceTrackId, 40);
+    const neteaseTrack = track?.bundleId === NETEASE_BUNDLE_ID &&
+      /^\d{1,40}$/u.test(sourceTrackId);
+    if (neteaseTrack) {
+      const netease = await this.#findNetease(sourceTrackId).catch(() => null);
+      if (netease && netease.status !== "not-found") return netease;
+    }
+    const lrcLib = await this.#findLrcLib({ title, artist, album, durationSeconds });
+    return lrcLib ?? { status: "not-found", lines: [] };
+  }
+
+  async #findNetease(sourceTrackId) {
+    const url = new URL("https://music.163.com/api/song/lyric");
+    url.searchParams.set("id", sourceTrackId);
+    url.searchParams.set("lv", "1");
+    url.searchParams.set("kv", "1");
+    url.searchParams.set("tv", "-1");
+    const result = await this.fetchJson(url, {
+      timeoutMs: 8_000,
+      maximumBytes: 256 * 1024,
+    });
+    if (result?.nolyric === true) return { status: "instrumental", lines: [] };
+    const synced = parseSyncedLyrics(result?.lrc?.lyric);
+    return synced.length
+      ? { status: "synced", lines: synced }
+      : { status: "not-found", lines: [] };
+  }
+
+  async #findLrcLib({ title, artist, album, durationSeconds }) {
     const url = new URL("https://lrclib.net/api/get");
     url.searchParams.set("track_name", title);
     url.searchParams.set("artist_name", artist);
@@ -596,28 +627,7 @@ export class LrcLibLyricsClient {
         .slice(0, 100)
         .map((text, index) => ({ startMs: index, text }));
       if (plain.length) return { status: "plain", lines: plain };
-    } catch (error) {
-      if (!/HTTP 404/u.test(error.message) && track?.bundleId !== NETEASE_BUNDLE_ID) throw error;
-    }
-    const sourceTrackId = compactText(track?.sourceTrackId, 40);
-    if (track?.bundleId !== NETEASE_BUNDLE_ID || !/^\d{1,40}$/u.test(sourceTrackId)) {
       return { status: "not-found", lines: [] };
-    }
-    const neteaseUrl = new URL("https://music.163.com/api/song/lyric");
-    neteaseUrl.searchParams.set("id", sourceTrackId);
-    neteaseUrl.searchParams.set("lv", "1");
-    neteaseUrl.searchParams.set("kv", "1");
-    neteaseUrl.searchParams.set("tv", "-1");
-    try {
-      const result = await this.fetchJson(neteaseUrl, {
-        timeoutMs: 8_000,
-        maximumBytes: 256 * 1024,
-      });
-      if (result?.nolyric === true) return { status: "instrumental", lines: [] };
-      const synced = parseSyncedLyrics(result?.lrc?.lyric);
-      return synced.length
-        ? { status: "synced", lines: synced }
-        : { status: "not-found", lines: [] };
     } catch (error) {
       if (/HTTP 404/u.test(error.message)) return { status: "not-found", lines: [] };
       throw error;

@@ -225,6 +225,22 @@ test("USB pairing provisions a secret and authenticated device commands update t
     ({ id }) => id === lastDeviceSnapshot.assistant.event.id,
   ), false);
 
+  store.setAssistant({
+    media: {
+      status: "playing",
+      title: "测试（现场版）",
+      artist: "歌手",
+      album: "专辑",
+      durationMs: 180_000,
+      positionMs: 31_000,
+      lyricsStatus: "synced",
+      lyricLines: [{ startMs: 30_000, text: "别怕黑夜（我在）…", active: true }],
+    },
+  });
+  await waitFor(() => lastDeviceSnapshot?.assistant?.media?.positionMs === 31_000);
+  assert.equal(lastDeviceSnapshot.assistant.media.title, "测试(现场版)");
+  assert.equal(lastDeviceSnapshot.assistant.media.lyricLines[0].text, "别怕黑夜(我在)...");
+
   store.addApproval({
     id: "approval-compact-1",
     rpcId: 99,

@@ -9,6 +9,7 @@ import {
 } from "./macos-desktop-information.js";
 
 const REFRESH_INTERVAL_MS = 3_000;
+const MEDIA_REFRESH_INTERVAL_MS = 750;
 const MAX_CLIPBOARD_ITEMS = 4;
 const MAX_LYRICS_CACHE = 32;
 
@@ -51,6 +52,7 @@ export class DesktopInformationService extends EventEmitter {
     systemStatusProvider = new MacosSystemStatusProvider(),
     lyricsClient = new LrcLibLyricsClient(),
     refreshIntervalMs = REFRESH_INTERVAL_MS,
+    mediaRefreshIntervalMs = MEDIA_REFRESH_INTERVAL_MS,
     now = Date.now,
   } = {}) {
     super();
@@ -63,23 +65,31 @@ export class DesktopInformationService extends EventEmitter {
     this.systemStatusProvider = systemStatusProvider;
     this.lyricsClient = lyricsClient;
     this.refreshIntervalMs = refreshIntervalMs;
+    this.mediaRefreshIntervalMs = mediaRefreshIntervalMs;
     this.now = now;
     this.timer = null;
+    this.mediaTimer = null;
     this.refreshPromise = null;
+    this.desktopRefreshPromise = null;
+    this.mediaRefreshPromise = null;
     this.clipboardItems = [];
     this.lyricsCache = new Map();
   }
 
   get available() {
-    return this.timer !== null;
+    return this.timer !== null && this.mediaTimer !== null;
   }
 
   async start() {
     await this.refresh();
     this.timer = setInterval(() => {
-      void this.refresh().catch((error) => this.emit("diagnostic", boundedError(error)));
+      void this.#refreshDesktop().catch((error) => this.emit("diagnostic", boundedError(error)));
     }, this.refreshIntervalMs);
     this.timer.unref?.();
+    this.mediaTimer = setInterval(() => {
+      void this.refreshMedia().catch((error) => this.emit("diagnostic", boundedError(error)));
+    }, this.mediaRefreshIntervalMs);
+    this.mediaTimer.unref?.();
   }
 
   async refresh() {
@@ -105,6 +115,46 @@ export class DesktopInformationService extends EventEmitter {
       : this.#failedMacStatus(macStatusResult.reason);
     this.store.setAssistant({ media, clipboard, macStatus });
     return { media, clipboard, macStatus };
+  }
+
+  async refreshMedia() {
+    if (this.mediaRefreshPromise) return this.mediaRefreshPromise;
+    this.mediaRefreshPromise = this.#readMedia()
+      .finally(() => { this.mediaRefreshPromise = null; });
+    return this.mediaRefreshPromise;
+  }
+
+  async #readMedia() {
+    let media;
+    try {
+      media = await this.#withLyrics(await this.mediaProvider.current());
+    } catch (error) {
+      media = this.#failedMedia(error);
+    }
+    this.store.setAssistant({ media });
+    return media;
+  }
+
+  async #refreshDesktop() {
+    if (this.desktopRefreshPromise) return this.desktopRefreshPromise;
+    this.desktopRefreshPromise = this.#readDesktop()
+      .finally(() => { this.desktopRefreshPromise = null; });
+    return this.desktopRefreshPromise;
+  }
+
+  async #readDesktop() {
+    const [clipboardResult, macStatusResult] = await Promise.allSettled([
+      this.clipboardProvider.current(),
+      this.systemStatusProvider.current(),
+    ]);
+    const clipboard = clipboardResult.status === "fulfilled"
+      ? this.#rememberClipboard(clipboardResult.value)
+      : this.#failedClipboard(clipboardResult.reason);
+    const macStatus = macStatusResult.status === "fulfilled"
+      ? macStatusResult.value
+      : this.#failedMacStatus(macStatusResult.reason);
+    this.store.setAssistant({ clipboard, macStatus });
+    return { clipboard, macStatus };
   }
 
   async #withLyrics(media) {
@@ -166,7 +216,7 @@ export class DesktopInformationService extends EventEmitter {
 
   async mediaControl(action) {
     const result = await this.mediaProvider.control(action);
-    setTimeout(() => void this.refresh().catch(() => {}), 250).unref?.();
+    setTimeout(() => void this.refreshMedia().catch(() => {}), 250).unref?.();
     return result;
   }
 
@@ -199,6 +249,8 @@ export class DesktopInformationService extends EventEmitter {
 
   close() {
     if (this.timer) clearInterval(this.timer);
+    if (this.mediaTimer) clearInterval(this.mediaTimer);
     this.timer = null;
+    this.mediaTimer = null;
   }
 }

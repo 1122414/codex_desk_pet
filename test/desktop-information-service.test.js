@@ -112,7 +112,7 @@ test("NetEase media provider resolves the open cache song without MediaRemote", 
     bundleId: "com.netease.163music",
     sourceTrackId: "2124385868",
     durationMs: 245_394,
-    positionMs: 100_000,
+    positionMs: 122_697,
     playbackRate: 1,
     updatedAt: NOW,
     error: null,
@@ -293,12 +293,11 @@ test("LRCLIB client parses synchronized and plain lyric responses", async () => 
   assert.equal(requestedUrl.searchParams.get("duration"), "233");
 });
 
-test("lyrics client falls back to NetEase timed lyrics by bounded song id", async () => {
+test("lyrics client prefers NetEase timed lyrics by bounded song id", async () => {
   const urls = [];
   const client = new LrcLibLyricsClient({
     fetchJson: async (url) => {
       urls.push(url);
-      if (url.hostname === "lrclib.net") throw new Error("HTTP 404");
       return { lrc: { lyric: "[00:01.00]第一句\n[00:04.00]第二句" } };
     },
   });
@@ -312,8 +311,9 @@ test("lyrics client falls back to NetEase timed lyrics by bounded song id", asyn
       { startMs: 4_000, text: "第二句" },
     ],
   });
-  assert.equal(urls[1].hostname, "music.163.com");
-  assert.equal(urls[1].searchParams.get("id"), "2155373481");
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0].hostname, "music.163.com");
+  assert.equal(urls[0].searchParams.get("id"), "2155373481");
 });
 
 test("desktop information service keeps an in-memory clipboard shelf and lyric window", async (t) => {
