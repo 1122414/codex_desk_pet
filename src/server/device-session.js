@@ -320,7 +320,11 @@ export class DeviceSession extends EventEmitter {
         }
       }
       if (this.#reliableQueue.length >= this.maxQueuedReliable) {
-        throw new Error("Reliable send queue exceeded its limit");
+        const error = new Error("Reliable send queue exceeded its limit");
+        delivery?.reject(error);
+        this.emit("sessionError", error);
+        this.close();
+        return null;
       }
       const entry = { type, payload, delivery };
       if (type.startsWith("resource.")) {

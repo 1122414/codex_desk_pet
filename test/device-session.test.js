@@ -327,6 +327,29 @@ test("pet transfer streams beyond the reliable queue limit without buffering eve
   assert.equal(bridge.queuedMessages, 0);
 });
 
+test("an overflowing reliable queue closes only the unhealthy link", async (t) => {
+  const { bridge, device, transports } = createSessions({
+    transportKind: "usb",
+    sessionOptions: { maxReliableInFlight: 1, maxQueuedReliable: 1 },
+  });
+  t.after(() => {
+    bridge.close();
+    device.close();
+  });
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.ready && device.ready && bridge.pendingAcknowledgements === 0);
+
+  let sessionError = null;
+  bridge.on("sessionError", (error) => { sessionError = error; });
+  transports.right.holdNext();
+  bridge.sendEvent({ event: "queue.first" });
+  bridge.sendEvent({ event: "queue.second" });
+  assert.doesNotThrow(() => bridge.sendEvent({ event: "queue.overflow" }));
+  assert.equal(bridge.state, "closed");
+  assert.match(sessionError.message, /queue exceeded/);
+});
+
 test("snapshots remain responsive while a large resource waits in the reliable queue", async (t) => {
   const { bridge, device, transports } = createSessions({
     transportKind: "usb",
