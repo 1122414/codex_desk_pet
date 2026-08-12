@@ -10,9 +10,9 @@ const PROCESS_TIMEOUT_MS = 5_000;
 const MAX_PROCESS_OUTPUT_BYTES = 64 * 1024;
 const MAX_TRACK_DURATION_SECONDS = 24 * 60 * 60;
 const NETEASE_PAUSE_DEBOUNCE_MS = 3_000;
-// NetEase reads roughly ten seconds of AAC data ahead of the audible playhead.
+// NetEase reads several seconds of AAC data ahead of the audible playhead.
 // lsof exposes that decoder cursor, so using it directly advances lyrics early.
-const NETEASE_READ_AHEAD_MS = 10_000;
+const NETEASE_READ_AHEAD_MS = 6_000;
 const NETEASE_CONTROL_OVERRIDE_MS = 3_500;
 const MEDIA_ACTIONS = new Set(["play-pause", "next", "previous"]);
 const NETEASE_BUNDLE_ID = "com.netease.163music";
