@@ -181,7 +181,9 @@ function normalizeNeteaseTrack(json, playback, previous, now) {
   const artist = compactText(artists.join(" / "), 120);
   const album = compactText(json.album?.name ?? json.album?.albumName, 120);
   const durationMs = Math.round(finiteNumber(json.duration, 1, MAX_TRACK_DURATION_SECONDS * 1_000));
-  if (!title || !artist || !album || durationMs <= 0) return null;
+  // Cloud and locally imported songs can legitimately omit artist and album
+  // metadata while still exposing a stable song id, title, and duration.
+  if (!title || durationMs <= 0) return null;
   const calculatedPosition = Math.round(
     playback.offsetBytes / playback.sizeBytes * durationMs,
   );
@@ -350,12 +352,12 @@ export class MacosNeteaseMediaProvider {
       this.previousPlayback,
       this.now(),
     );
+    if (!media) throw new Error("网易云当前曲目信息不完整");
     const lastProgressAt = this.previousPlayback?.songId !== playback.songId ||
         this.previousPlayback.offsetBytes !== playback.offsetBytes
       ? media.updatedAt
       : this.previousPlayback.lastProgressAt ?? media.updatedAt;
     this.previousPlayback = { ...playback, lastProgressAt };
-    if (!media) throw new Error("网易云当前曲目信息不完整");
     if (
       this.controlOverride?.songId === media.sourceTrackId &&
       media.updatedAt < this.controlOverride.expiresAt

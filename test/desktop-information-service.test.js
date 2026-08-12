@@ -175,6 +175,46 @@ test("NetEase media provider accepts valid lsof records emitted with status one"
   assert.equal((await provider.current()).title, "歌曲");
 });
 
+test("NetEase media provider accepts cloud songs without artist or album metadata", async () => {
+  const lsofOutput = [
+    "p123", "f9", "ar", "s84461870", "o0t66631244",
+    "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/1971148241-_-_1999-_-_a732e5f6b3a5b061e2ecfc4d18d268c0.uc!",
+  ].join("\n");
+  const provider = new MacosNeteaseMediaProvider({
+    platform: "darwin",
+    homeDirectory: "/Users/tester",
+    now: () => NOW,
+    runProcess: async (executable) => {
+      if (executable === "/usr/sbin/lsof") return { stdout: lsofOutput };
+      return { stdout: JSON.stringify([{ jsonStr: JSON.stringify({
+        name: "无双", duration: 231_640,
+        artists: [{ name: "" }], album: { name: "" },
+      }) }]) };
+    },
+  });
+  const media = await provider.current();
+  assert.equal(media.title, "无双");
+  assert.equal(media.artist, "");
+  assert.equal(media.album, "");
+  assert.equal(media.status, "playing");
+});
+
+test("NetEase media provider reports malformed metadata without dereferencing null", async () => {
+  const lsofOutput = [
+    "p123", "f9", "ar", "s1000000", "o0t500000",
+    "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/42-_-_320-_-_0123456789abcdef.uc!",
+  ].join("\n");
+  const provider = new MacosNeteaseMediaProvider({
+    platform: "darwin",
+    homeDirectory: "/Users/tester",
+    now: () => NOW,
+    runProcess: async (executable) => executable === "/usr/sbin/lsof"
+      ? { stdout: lsofOutput }
+      : { stdout: JSON.stringify([{ jsonStr: "{}" }]) },
+  });
+  await assert.rejects(() => provider.current(), /当前曲目信息不完整/);
+});
+
 test("NetEase media provider keeps an idle app away from denied MediaRemote", async () => {
   const provider = new MacosNeteaseMediaProvider({
     platform: "darwin",
