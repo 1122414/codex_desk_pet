@@ -28,7 +28,7 @@ function compactDeviceText(value, maximumLength) {
 function compactDeviceMediaText(value, maximumLength) {
   if (typeof value !== "string") return "";
   const normalized = value.normalize("NFKC")
-    .replace(/[\u200b-\u200d\u2060\ufeff\ufffd]/gu, "")
+    .replace(/[\u200b-\u200d\u2060\ufe0e\ufe0f\ufeff\ufffd]/gu, "")
     .replace(/[“”]/gu, "\"")
     .replace(/[‘’]/gu, "'")
     .replace(/…/gu, "...")
@@ -773,19 +773,21 @@ export class DeviceHub extends EventEmitter {
   }
 
   #broadcastSnapshot(snapshot) {
-    const preferredTransports = new Map();
+    const highestPriorities = new Map();
     for (const session of this.#sessions) {
       if (!session.ready || !session.deviceId) continue;
       const priority = TRANSPORT_PRIORITY[session.transport.kind] ?? -1;
-      const current = preferredTransports.get(session.deviceId);
-      if (!current || priority > current.priority) {
-        preferredTransports.set(session.deviceId, { priority, session });
-      }
+      highestPriorities.set(
+        session.deviceId,
+        Math.max(priority, highestPriorities.get(session.deviceId) ?? -1),
+      );
     }
     for (const session of this.#sessions) {
-      if (session.ready && preferredTransports.get(session.deviceId)?.session === session) {
-        session.sendSnapshot(this.#deviceSnapshot(snapshot, session));
-      }
+      if (!session.ready) continue;
+      const priority = TRANSPORT_PRIORITY[session.transport.kind] ?? -1;
+      const hasFasterLink = (highestPriorities.get(session.deviceId) ?? -1) > priority;
+      if (session.transport.kind === "ble" && hasFasterLink) continue;
+      session.sendSnapshot(this.#deviceSnapshot(snapshot, session));
     }
   }
 

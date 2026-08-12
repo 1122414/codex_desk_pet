@@ -390,7 +390,7 @@ std::uint64_t renderFingerprint(
       hashString(hash, snapshot.assistant.media.artist);
       hashString(hash, snapshot.assistant.media.album);
       hashValue(hash, snapshot.assistant.media.duration_ms);
-      hashValue(hash, snapshot.assistant.media.position_ms);
+      hashValue(hash, snapshot.assistant.media.position_ms / 5'000);
       hashValue(hash, snapshot.assistant.media.playback_rate);
       hashString(hash, snapshot.assistant.media.lyrics_status);
       hashString(hash, snapshot.assistant.media.error);
@@ -574,7 +574,8 @@ void Tab5Ui::render(
           }
         }
         const auto theme_motion_frame = static_cast<std::uint8_t>((now_ms / 700) % 8);
-        if (page_ == UiPage::Home && !phone_call_active_ &&
+        if ((page_ == UiPage::Home || page_ == UiPage::Music) &&
+            !phone_call_active_ &&
             theme_motion_frame != rendered_theme_motion_frame_) {
           const auto scene_rebuilt = drawThemeScene(snapshot, now_ms);
           if (scene_rebuilt) {
@@ -601,7 +602,8 @@ void Tab5Ui::render(
     rendered_fingerprint_ = fingerprint;
   }
   canvas_.fillScreen(
-      paired && page_ == UiPage::Home && !phone_call_active_
+      paired && (page_ == UiPage::Home || page_ == UiPage::Music) &&
+              !phone_call_active_
           ? themeBackground(active_theme_)
           : kBackground);
   if (paired) {
@@ -1078,7 +1080,7 @@ void Tab5Ui::drawNormal(
     case UiPage::Record: drawRecordPage(snapshot, now_ms); break;
     case UiPage::Scenes: drawScenesPage(snapshot); break;
     case UiPage::More: drawMorePage(snapshot); break;
-    case UiPage::Music: drawMusicPage(snapshot); break;
+    case UiPage::Music: drawMusicPage(snapshot, now_ms); break;
     case UiPage::Clipboard: drawClipboardPage(snapshot); break;
     case UiPage::MacStatus: drawMacStatusPage(snapshot); break;
     case UiPage::Notifications: drawNotificationsPage(snapshot); break;
@@ -1866,84 +1868,164 @@ void Tab5Ui::drawMorePage(const Snapshot& snapshot) {
       camera_busy_ ? kOrange : kGreen);
 }
 
-void Tab5Ui::drawMusicPage(const Snapshot& snapshot) {
-  drawPageHeader("音乐与歌词", "当前播放来自 Mac · 歌词由 LRCLIB 匹配");
+void Tab5Ui::drawMusicPage(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms) {
+  drawThemeScene(snapshot, now_ms);
+  const auto background = themeBackground(active_theme_);
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
+  canvas_.fillRect(420, 72, 860, 648, background);
+
+  drawActionButton(kBackButton, "返回", panel_light);
   const auto& media = snapshot.assistant.media;
-  canvas_.fillRoundRect(170, 176, 940, 142, 18, kPanel);
+  const Rect track_card{444, 92, 812, 174};
+  const Rect lyric_card{444, 282, 812, 280};
+  drawThemeCardFrame(track_card);
+  drawThemeCardFrame(lyric_card);
+
   canvas_.setTextDatum(top_left);
-  canvas_.setTextColor(kText, kPanel);
+  canvas_.setFont(&fonts::efontCN_16);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(border, panel);
+  canvas_.drawString("正在播放", 476, 112);
+  canvas_.drawFastHLine(556, 124, 480, border);
+
+  canvas_.setFont(&fonts::efontCN_24);
+  canvas_.setTextColor(kText, panel);
   canvas_.setTextSize(2);
   drawTruncated(
       media.title.empty() ? "Mac 暂无播放" : String(media.title.c_str()),
-      204,
-      198,
-      660);
+      476,
+      142,
+      610);
+  canvas_.setFont(&fonts::efontCN_16);
   canvas_.setTextSize(1);
-  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.setTextColor(kMuted, panel);
   String byline;
   if (!media.artist.empty()) byline = String(media.artist.c_str());
   if (!media.album.empty()) {
     if (!byline.isEmpty()) byline += " · ";
     byline += String(media.album.c_str());
   }
-  drawTruncated(byline.isEmpty() ? "打开 Mac 上的音乐应用即可同步" : byline, 206, 244, 650);
+  drawTruncated(
+      byline.isEmpty() ? "打开 Mac 上的音乐应用即可同步" : byline,
+      478,
+      194,
+      610);
   String state = "未播放";
   if (media.status == "playing") state = "播放中";
   else if (media.status == "paused") state = "已暂停";
   else if (media.status == "failed") state = "读取失败";
-  canvas_.setTextDatum(top_right);
-  canvas_.setTextColor(media.status == "playing" ? kGreen : kOrange, kPanel);
-  canvas_.drawString(state, 1074, 206);
+  const auto state_color = media.status == "playing" ? accent : kOrange;
+  canvas_.fillRoundRect(1110, 112, 112, 36, 18, panel_light);
+  canvas_.fillCircle(1128, 130, 4, state_color);
+  canvas_.setTextDatum(middle_center);
+  canvas_.setTextColor(state_color, panel_light);
+  canvas_.drawString(state, 1170, 130);
   canvas_.setTextDatum(top_left);
   const auto progress = media.duration_ms == 0
       ? 0
       : static_cast<std::uint16_t>(
             std::min<std::uint64_t>(1'000, media.position_ms * 1'000ULL / media.duration_ms));
-  canvas_.drawRoundRect(204, 284, 738, 10, 5, kPanelLight);
-  canvas_.fillRoundRect(206, 286, 734 * progress / 1'000, 6, 3, kBlue);
+  canvas_.fillRoundRect(476, 236, 628, 6, 3, panel_light);
+  canvas_.fillRoundRect(476, 236, 628 * progress / 1'000, 6, 3, accent);
+  canvas_.fillCircle(476 + 628 * progress / 1'000, 239, 6, accent);
   canvas_.setTextDatum(top_right);
-  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.setTextColor(kMuted, panel);
   canvas_.drawString(
       formatMediaTime(media.position_ms) + " / " + formatMediaTime(media.duration_ms),
-      1074,
-      276);
+      1222,
+      228);
   canvas_.setTextDatum(top_left);
 
-  canvas_.fillRoundRect(170, 336, 940, 244, 18, kPanel);
-  canvas_.setTextColor(kMuted, kPanel);
-  canvas_.drawString("歌词", 204, 354);
+  canvas_.setFont(&fonts::efontCN_16);
+  canvas_.setTextColor(border, panel);
+  canvas_.drawString("同步歌词", 476, 302);
+  canvas_.drawFastHLine(566, 314, 656, border);
   if (media.lyric_lines.empty()) {
     String message = "等待播放后匹配歌词";
     if (media.lyrics_status == "instrumental") message = "这是一首纯音乐";
     else if (media.lyrics_status == "not-found") message = "暂未匹配到歌词";
     else if (media.lyrics_status == "failed") message = "歌词服务暂时不可用";
     canvas_.setTextDatum(middle_center);
-    canvas_.setTextColor(kMuted, kPanel);
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.setFont(&fonts::efontCN_24);
     canvas_.setTextSize(2);
-    canvas_.drawString(message, 640, 466);
+    canvas_.drawString(message, 850, 430);
   } else {
     const auto count = std::min<std::size_t>(media.lyric_lines.size(), 5);
+    std::size_t active = 0;
     for (std::size_t index = 0; index < count; ++index) {
-      const auto& line = media.lyric_lines[index];
-      const auto y = static_cast<std::int16_t>(388 + index * 36);
-      if (line.active) {
-        canvas_.fillRoundRect(194, y - 4, 892, 34, 10, kPanelLight);
-        canvas_.fillCircle(214, y + 12, 4, kBlue);
-      }
-      canvas_.setTextDatum(top_left);
-      canvas_.setTextColor(line.active ? kText : kMuted, line.active ? kPanelLight : kPanel);
-      canvas_.setTextSize(line.active ? 2 : 1);
-      drawTruncated(String(line.text.c_str()), 232, y, 826);
+      if (media.lyric_lines[index].active) active = index;
+    }
+    if (active > 0) {
+      canvas_.setFont(&fonts::efontCN_16);
+      canvas_.setTextSize(1);
+      canvas_.setTextDatum(top_center);
+      canvas_.setTextColor(kMuted, panel);
+      drawTruncated(
+          String(media.lyric_lines[active - 1].text.c_str()),
+          850,
+          342,
+          668);
+    }
+    canvas_.fillRoundRect(472, 378, 756, 92, 20, panel_light);
+    canvas_.drawRoundRect(472, 378, 756, 92, 20, border);
+    canvas_.fillCircle(494, 424, 5, accent);
+    canvas_.setFont(&fonts::efontCN_24);
+    canvas_.setTextSize(2);
+    canvas_.setTextDatum(top_center);
+    canvas_.setTextColor(kText, panel_light);
+    drawWrapped(
+        String(media.lyric_lines[active].text.c_str()),
+        850,
+        393,
+        670,
+        2,
+        38);
+    if (active + 1 < count) {
+      canvas_.setFont(&fonts::efontCN_16);
+      canvas_.setTextSize(1);
+      canvas_.setTextDatum(top_center);
+      canvas_.setTextColor(kMuted, panel);
+      drawTruncated(
+          String(media.lyric_lines[active + 1].text.c_str()),
+          850,
+          500,
+          668);
     }
   }
+  canvas_.setFont(&fonts::efontCN_16);
   canvas_.setTextSize(1);
   canvas_.setTextDatum(top_left);
-  drawActionButton(kMediaPreviousButton, "上一首");
-  drawActionButton(
+  const auto draw_control = [this, panel, panel_light, border, accent](
+      const Rect& bounds,
+      const String& label,
+      const bool primary = false) {
+    const auto fill = primary ? accent : panel_light;
+    canvas_.fillRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, 20, fill);
+    canvas_.drawRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, 20, border);
+    canvas_.setFont(&fonts::efontCN_24);
+    canvas_.setTextSize(1);
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(primary ? panel : kText, fill);
+    canvas_.drawString(
+        label,
+        bounds.x + bounds.width / 2,
+        bounds.y + bounds.height / 2);
+  };
+  draw_control(kMediaPreviousButton, "上一首");
+  draw_control(
       kMediaPlayButton,
       media.status == "playing" ? "暂停" : "播放",
-      media.status == "playing" ? kOrange : kGreen);
-  drawActionButton(kMediaNextButton, "下一首");
+      true);
+  draw_control(kMediaNextButton, "下一首");
+  canvas_.setFont(&fonts::efontCN_16);
+  canvas_.setTextSize(1);
+  canvas_.setTextDatum(top_left);
 }
 
 void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {

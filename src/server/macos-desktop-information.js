@@ -9,6 +9,7 @@ const execFileAsync = promisify(execFile);
 const PROCESS_TIMEOUT_MS = 5_000;
 const MAX_PROCESS_OUTPUT_BYTES = 64 * 1024;
 const MAX_TRACK_DURATION_SECONDS = 24 * 60 * 60;
+const NETEASE_PAUSE_DEBOUNCE_MS = 3_000;
 const MEDIA_ACTIONS = new Set(["play-pause", "next", "previous"]);
 const NETEASE_BUNDLE_ID = "com.netease.163music";
 const NETEASE_PROCESS_NAME = "NeteaseMusic";
@@ -182,7 +183,10 @@ function normalizeNeteaseTrack(json, playback, previous, now) {
   const positionMs = Math.max(0, Math.min(durationMs, calculatedPosition));
   const sameSample = previous?.songId === playback.songId;
   const offsetChanged = sameSample && previous.offsetBytes !== playback.offsetBytes;
-  const status = !sameSample || offsetChanged ? "playing" : "paused";
+  const lastProgressAt = !sameSample || offsetChanged
+    ? now
+    : previous.lastProgressAt ?? now;
+  const status = now - lastProgressAt < NETEASE_PAUSE_DEBOUNCE_MS ? "playing" : "paused";
   return {
     status,
     title,
@@ -273,7 +277,11 @@ export class MacosNeteaseMediaProvider {
       this.previousPlayback,
       this.now(),
     );
-    this.previousPlayback = playback;
+    const lastProgressAt = this.previousPlayback?.songId !== playback.songId ||
+        this.previousPlayback.offsetBytes !== playback.offsetBytes
+      ? media.updatedAt
+      : this.previousPlayback.lastProgressAt ?? media.updatedAt;
+    this.previousPlayback = { ...playback, lastProgressAt };
     if (!media) throw new Error("网易云当前曲目信息不完整");
     return media;
   }

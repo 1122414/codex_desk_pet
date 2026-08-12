@@ -94,10 +94,11 @@ test("NetEase media provider resolves the open cache song without MediaRemote", 
     album: { name: "声生不息·家年华 第12期" },
   });
   const calls = [];
+  let now = NOW;
   const provider = new MacosNeteaseMediaProvider({
     platform: "darwin",
     homeDirectory: "/Users/tester",
-    now: () => NOW,
+    now: () => now,
     runProcess: async (executable, args) => {
       calls.push({ executable, args });
       if (executable === "/usr/sbin/lsof") return { stdout: openFiles };
@@ -117,6 +118,8 @@ test("NetEase media provider resolves the open cache song without MediaRemote", 
     updatedAt: NOW,
     error: null,
   });
+  assert.equal((await provider.current()).status, "playing");
+  now += 5_001;
   assert.equal((await provider.current()).status, "paused");
   assert.equal(calls.filter((call) => call.executable === "/usr/bin/sqlite3").length, 1);
 });

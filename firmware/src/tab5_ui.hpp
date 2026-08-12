@@ -116,7 +116,7 @@ class Tab5Ui {
   void drawRecordPage(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawScenesPage(const Snapshot& snapshot);
   void drawMorePage(const Snapshot& snapshot);
-  void drawMusicPage(const Snapshot& snapshot);
+  void drawMusicPage(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawClipboardPage(const Snapshot& snapshot);
   void drawMacStatusPage(const Snapshot& snapshot);
   void drawNotificationsPage(const Snapshot& snapshot);
@@ -189,9 +189,9 @@ class Tab5Ui {
   static constexpr Rect kMoreNotificationsButton{650, 332, 470, 132};
   static constexpr Rect kMoreWorkButton{160, 488, 470, 132};
   static constexpr Rect kMoreCameraButton{650, 488, 470, 132};
-  static constexpr Rect kMediaPreviousButton{310, 600, 180, 72};
-  static constexpr Rect kMediaPlayButton{510, 600, 260, 72};
-  static constexpr Rect kMediaNextButton{790, 600, 180, 72};
+  static constexpr Rect kMediaPreviousButton{470, 590, 190, 68};
+  static constexpr Rect kMediaPlayButton{678, 590, 310, 68};
+  static constexpr Rect kMediaNextButton{1006, 590, 190, 68};
   static constexpr Rect kEventCard{48, 100, 1184, 584};
   static constexpr Rect kTaskListArea{464, 288, 758, 390};
   static constexpr Rect kDeclineButton{540, 554, 292, 104};

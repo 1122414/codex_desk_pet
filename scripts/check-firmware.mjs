@@ -109,11 +109,12 @@ try {
     throw new Error("Tab5 v0.5 必须提供专注、速记、场景、更多和高优先级事件界面");
   }
   if (
-    !tab5Ui.includes("drawMusicPage(snapshot)") ||
+    !tab5Ui.includes("drawMusicPage(snapshot, now_ms)") ||
     !tab5Ui.includes("drawClipboardPage(snapshot)") ||
     !tab5Ui.includes("drawMacStatusPage(snapshot)") ||
     !tab5Ui.includes("drawNotificationsPage(snapshot)") ||
-    !tab5Ui.includes('drawPageHeader("音乐与歌词"') ||
+    !tab5Ui.includes("drawThemeCardFrame(track_card)") ||
+    !tab5Ui.includes("drawThemeCardFrame(lyric_card)") ||
     !tab5Ui.includes('drawPageHeader("剪贴板中转站"') ||
     !tab5Ui.includes('drawPageHeader("Mac 状态面板"') ||
     !tab5Ui.includes('drawPageHeader("通知摘要"')
