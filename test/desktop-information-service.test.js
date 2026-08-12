@@ -173,7 +173,7 @@ test("NetEase media provider follows the cache stream that is still advancing af
   assert.equal(changed.title, "歌曲 1002");
 });
 
-test("NetEase media provider anchors an attached song to its decoded audio timestamp", async () => {
+test("NetEase media provider compensates decoder buffering from its audio timestamp", async () => {
   const lsofOutput = [
     "p123", "f9", "ar", "s8000000", "o0t3000000",
     "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/42-_-_320-_-_0123456789abcdef.uc!",
@@ -194,8 +194,8 @@ test("NetEase media provider anchors an attached song to its decoded audio times
         artists: [{ name: "歌手" }], album: { name: "专辑" },
       }) }]) },
   });
-  assert.equal((await provider.current()).positionMs, 84_250);
-  assert.equal((await provider.current()).positionMs, 84_250);
+  assert.equal((await provider.current()).positionMs, 81_250);
+  assert.equal((await provider.current()).positionMs, 81_250);
   assert.equal(probeCalls, 1);
 });
 

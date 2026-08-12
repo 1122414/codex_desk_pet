@@ -1979,13 +1979,37 @@ void Tab5Ui::drawMusicPage(
     canvas_.setTextSize(1);
     canvas_.setTextDatum(top_center);
     canvas_.setTextColor(kText, panel_light);
+    const String active_text(media.lyric_lines[active].text.c_str());
+    constexpr std::int16_t active_width = 670;
+    constexpr std::int16_t active_line_height = 36;
+    constexpr std::int16_t active_glyph_height = 24;
+    std::uint8_t active_line_count = 1;
+    String measured_line;
+    for (std::size_t index = 0; index < active_text.length() && active_line_count < 2;) {
+      const auto bytes = std::min(
+          utf8CharacterLength(active_text[index]),
+          active_text.length() - index);
+      const auto character = active_text.substring(index, index + bytes);
+      index += bytes;
+      const auto candidate = measured_line + character;
+      if (character == "\n" ||
+          (!measured_line.isEmpty() && canvas_.textWidth(candidate) > active_width)) {
+        ++active_line_count;
+        measured_line = character == "\n" ? "" : character;
+      } else {
+        measured_line = candidate;
+      }
+    }
+    const auto active_text_height = active_glyph_height +
+        (active_line_count - 1) * active_line_height;
+    const auto active_y = 378 + (92 - active_text_height) / 2;
     drawWrapped(
-        String(media.lyric_lines[active].text.c_str()),
+        active_text,
         850,
-        392,
-        670,
+        active_y,
+        active_width,
         2,
-        36);
+        active_line_height);
     if (active + 1 < count) {
       canvas_.setFont(&fonts::efontCN_16);
       canvas_.setTextSize(1);

@@ -16,6 +16,7 @@ const NETEASE_PAUSE_DEBOUNCE_MS = 3_000;
 // Only used once when the Bridge attaches to a song that is already in progress.
 // After that, lyrics follow a monotonic 1x clock instead of the bursty decoder cursor.
 const NETEASE_INITIAL_READ_AHEAD_MS = 2_000;
+const NETEASE_DECODER_BUFFER_MS = 3_000;
 const NETEASE_CURSOR_SEEK_THRESHOLD_MS = 12_000;
 const NETEASE_CONTROL_OVERRIDE_MS = 3_500;
 const MEDIA_ACTIONS = new Set(["play-pause", "next", "previous"]);
@@ -396,7 +397,7 @@ export class MacosNeteaseMediaProvider {
     let positionMs;
     if (previous === null || trackChanged) {
       positionMs = accurateInitialPosition
-        ? cursorPositionMs
+        ? Math.max(0, cursorPositionMs - NETEASE_DECODER_BUFFER_MS)
         : this.expectTrackStart || trackChanged
           ? 0
           : Math.max(0, cursorPositionMs - NETEASE_INITIAL_READ_AHEAD_MS);
