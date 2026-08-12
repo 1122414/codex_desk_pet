@@ -281,6 +281,8 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   assert.match(appModuleText, /\/api\/reminders/);
   assert.match(appModuleText, /\/api\/scenes/);
   assert.match(appModuleText, /\/api\/display\/start/);
+  assert.match(appModuleText, /macStatus\?\.ipAddress/);
+  assert.match(appModuleText, /"127\.0\.0\.1"/);
 
   const debugPage = await fetch(`${base}/debug`);
   assert.equal(debugPage.status, 200);

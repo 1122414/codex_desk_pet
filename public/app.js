@@ -115,6 +115,14 @@ function currentPet() {
 
 function renderSnapshot(nextSnapshot) {
   snapshot = nextSnapshot;
+  const bridgeHost = snapshot.assistant?.macStatus?.ipAddress;
+  if (
+    !elements["bridge-host"].value &&
+    typeof bridgeHost === "string" &&
+    /^(?!127\.)(?:\d{1,3}\.){3}\d{1,3}$/.test(bridgeHost)
+  ) {
+    elements["bridge-host"].value = bridgeHost;
+  }
   const connected = snapshot.connection.status === "connected";
   elements["bridge-status"].classList.toggle("connected", connected);
   elements["bridge-status"].querySelector("span").textContent = connected
@@ -831,7 +839,9 @@ async function init() {
   }));
   bindInteractions();
   defaultReminderTime();
-  elements["bridge-host"].value = location.hostname === "localhost" ? "" : location.hostname;
+  elements["bridge-host"].value = ["localhost", "127.0.0.1", "::1"].includes(location.hostname)
+    ? ""
+    : location.hostname;
   try {
     csrfToken = (await fetchJson("/api/session")).csrfToken;
     await Promise.all([loadPets(), loadSettings(), loadReminders(), loadScenes(), loadDevices(), loadDesktopDisplay()]);
