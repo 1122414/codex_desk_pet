@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
+import { PassThrough } from "node:stream";
+import test from "node:test";
+import {
+  MacosScreenCapture,
+  parseMacDisplayList,
+} from "../src/server/macos-screen-capture.js";
+
+class FakeCaptureChild extends EventEmitter {
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  killed = false;
+
+  kill(signal) {
+    this.killed = true;
+    queueMicrotask(() => this.emit("exit", null, signal));
+    return true;
+  }
+}
+
+function packet(payload) {
+  const data = Buffer.from(payload ?? []);
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(data.length);
+  return Buffer.concat([header, data]);
+}
+
+test("macOS screen capture normalizes a bounded display list", () => {
+  assert.deepEqual(parseMacDisplayList(JSON.stringify({
+    type: "displays",
+    displays: [{ id: "42", name: "Tab5 Virtual", width: 1280, height: 720, x: 1512.4, y: 0 }],
+  })), [{
+    id: "42",
+    name: "Tab5 Virtual",
+    width: 1280,
+    height: 720,
+    x: 1512,
+    y: 0,
+  }]);
+  assert.throws(() => parseMacDisplayList('{"type":"displays","displays":[{"id":"0"}]}'), /无效/);
+});
+
+test("macOS screen capture lists displays through the signed helper", async () => {
+  const capture = new MacosScreenCapture({
+    enabled: true,
+    buildHelper: async () => "/tmp/CodexDeskScreenCapture",
+    runList: async (binary) => {
+      assert.equal(binary, "/tmp/CodexDeskScreenCapture");
+      return { stdout: '{"type":"displays","displays":[{"id":"7","name":"虚拟屏","width":1280,"height":720,"x":1280,"y":0}]}' };
+    },
+  });
+  assert.equal((await capture.listDisplays())[0].name, "虚拟屏");
+});
+
+test("macOS screen capture parses framed JPEG output and stops the helper", async () => {
+  const child = new FakeCaptureChild();
+  let actualArgs = null;
+  const captureProvider = new MacosScreenCapture({
+    enabled: true,
+    buildHelper: async () => "/tmp/CodexDeskScreenCapture",
+    spawnCapture: (_binary, args) => {
+      actualArgs = args;
+      queueMicrotask(() => child.stdout.write(packet()));
+      return child;
+    },
+  });
+  const capture = await captureProvider.startCapture({ displayId: "7", fps: 15, quality: 0.65 });
+  assert.deepEqual(actualArgs, ["--capture", "7", "1280", "720", "15", "0.65"]);
+  const jpeg = Buffer.from([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
+  const framePromise = once(capture, "frame");
+  const framed = packet(jpeg);
+  child.stdout.write(framed.subarray(0, 5));
+  child.stdout.write(framed.subarray(5));
+  const [received] = await framePromise;
+  assert.deepEqual(received, jpeg);
+  const closePromise = once(capture, "close");
+  capture.stop();
+  await closePromise;
+  assert.equal(child.killed, true);
+});
+
+test("macOS screen capture rejects unsafe parameters before spawning", async () => {
+  const capture = new MacosScreenCapture({ enabled: true });
+  await assert.rejects(
+    capture.startCapture({ displayId: "7", width: 1920 }),
+    /参数无效/,
+  );
+  await assert.rejects(
+    new MacosScreenCapture({ enabled: false }).listDisplays(),
+    /仅支持 macOS/,
+  );
+});

@@ -4,6 +4,7 @@ import { TextDecoder } from "node:util";
 import { parseEnvelope, serializeEnvelope, TRANSPORT_PROFILES } from "../../shared/device-protocol.js";
 
 const MAX_WEBSOCKET_PAYLOAD_BYTES = TRANSPORT_PROFILES.wifi.maxEnvelopeBytes;
+const MAX_DESKTOP_FRAME_BYTES = 512 * 1024 + 44;
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 export function encodeWebSocketFrame(payload, { opcode = 0x1, masked = false, maskKey = randomBytes(4) } = {}) {
@@ -110,6 +111,17 @@ export class WebSocketServerTransport extends EventEmitter {
   send(envelope) {
     if (!this.open) throw new Error("Wi-Fi WebSocket transport is closed");
     this.socket.write(encodeWebSocketFrame(serializeEnvelope(envelope, "wifi")));
+  }
+
+  sendBinary(payload) {
+    if (!this.open) throw new Error("Wi-Fi WebSocket transport is closed");
+    const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? []);
+    if (!data.length || data.length > MAX_DESKTOP_FRAME_BYTES) {
+      throw new Error("Wi-Fi binary frame exceeds the payload limit");
+    }
+    if (this.socket.writableLength > MAX_DESKTOP_FRAME_BYTES) return false;
+    this.socket.write(encodeWebSocketFrame(data, { opcode: 0x2 }));
+    return true;
   }
 
   acceptData(chunk) {

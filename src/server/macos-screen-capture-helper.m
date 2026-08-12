@@ -1,0 +1,261 @@
+#import <AppKit/AppKit.h>
+#import <CoreImage/CoreImage.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
+#import <ImageIO/ImageIO.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <signal.h>
+#include <unistd.h>
+
+static const size_t kMaximumFrameBytes = 512U * 1024U;
+
+static BOOL WriteAll(const void *bytes, size_t length) {
+  const uint8_t *cursor = bytes;
+  while (length > 0) {
+    const ssize_t written = write(STDOUT_FILENO, cursor, length);
+    if (written > 0) {
+      cursor += written;
+      length -= (size_t)written;
+      continue;
+    }
+    if (written < 0 && errno == EINTR) continue;
+    return NO;
+  }
+  return YES;
+}
+
+static BOOL WritePacket(NSData *data) {
+  const uint32_t length = data == nil ? 0 : (uint32_t)data.length;
+  const uint32_t encodedLength = htonl(length);
+  return WriteAll(&encodedLength, sizeof(encodedLength)) &&
+      (data == nil || WriteAll(data.bytes, data.length));
+}
+
+static void WriteError(NSString *message) {
+  NSData *data = [[NSString stringWithFormat:@"%@\n", message ?: @"屏幕捕获失败"]
+      dataUsingEncoding:NSUTF8StringEncoding];
+  if (data != nil) write(STDERR_FILENO, data.bytes, data.length);
+}
+
+static NSString *DisplayName(CGDirectDisplayID displayID) {
+  for (NSScreen *screen in NSScreen.screens) {
+    NSNumber *screenNumber = screen.deviceDescription[@"NSScreenNumber"];
+    if (screenNumber.unsignedIntValue == displayID) {
+      return screen.localizedName ?: [NSString stringWithFormat:@"显示器 %u", displayID];
+    }
+  }
+  return [NSString stringWithFormat:@"显示器 %u", displayID];
+}
+
+@interface CaptureOutput : NSObject <SCStreamOutput, SCStreamDelegate>
+@property(nonatomic, strong) CIContext *context;
+@property(nonatomic, assign) CGColorSpaceRef colorSpace;
+@property(nonatomic, assign) double quality;
+@end
+
+static SCStream *activeStream = nil;
+static CaptureOutput *activeOutput = nil;
+static dispatch_queue_t activeFrameQueue = nil;
+
+@implementation CaptureOutput
+
+- (instancetype)initWithQuality:(double)quality {
+  self = [super init];
+  if (self) {
+    _context = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @NO}];
+    _colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    _quality = quality;
+  }
+  return self;
+}
+
+- (void)dealloc {
+  if (_colorSpace != NULL) CGColorSpaceRelease(_colorSpace);
+}
+
+- (NSData *)encodeImage:(CIImage *)image quality:(double)quality {
+  return [self.context JPEGRepresentationOfImage:image
+      colorSpace:self.colorSpace
+      options:@{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(quality)}];
+}
+
+- (void)stream:(SCStream *)stream
+    didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
+    ofType:(SCStreamOutputType)type {
+  if (type != SCStreamOutputTypeScreen || !CMSampleBufferIsValid(sampleBuffer)) return;
+  @autoreleasepool {
+    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, false);
+    if (attachments != NULL && CFArrayGetCount(attachments) > 0) {
+      NSDictionary *metadata = (__bridge NSDictionary *)CFArrayGetValueAtIndex(attachments, 0);
+      NSNumber *status = metadata[SCStreamFrameInfoStatus];
+      if (status != nil && status.integerValue != SCFrameStatusComplete &&
+          status.integerValue != SCFrameStatusStarted) {
+        return;
+      }
+    }
+    CVImageBufferRef imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
+    if (imageBuffer == NULL) return;
+    CIImage *image = [CIImage imageWithCVImageBuffer:imageBuffer];
+    NSData *jpeg = [self encodeImage:image quality:self.quality];
+    if (jpeg.length > kMaximumFrameBytes) jpeg = [self encodeImage:image quality:0.45];
+    if (jpeg.length > kMaximumFrameBytes) jpeg = [self encodeImage:image quality:0.30];
+    if (jpeg.length < 4 || jpeg.length > kMaximumFrameBytes || !WritePacket(jpeg)) {
+      if (errno == EPIPE) exit(0);
+    }
+  }
+}
+
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
+  WriteError([NSString stringWithFormat:@"屏幕捕获已停止：%@", error.localizedDescription]);
+  exit(1);
+}
+
+@end
+
+static void ListDisplays(void) {
+  [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+      onScreenWindowsOnly:NO
+      completionHandler:^(SCShareableContent *content, NSError *error) {
+        if (error != nil || content == nil) {
+          WriteError([NSString stringWithFormat:@"无法读取可捕获显示器：%@",
+              error.localizedDescription ?: @"未知错误"]);
+          exit(1);
+        }
+        NSMutableArray *displays = [NSMutableArray array];
+        for (SCDisplay *display in content.displays) {
+          [displays addObject:@{
+            @"id": [NSString stringWithFormat:@"%u", display.displayID],
+            @"name": DisplayName(display.displayID),
+            @"width": @(display.width),
+            @"height": @(display.height),
+            @"x": @(display.frame.origin.x),
+            @"y": @(display.frame.origin.y),
+          }];
+        }
+        NSError *jsonError = nil;
+        NSData *json = [NSJSONSerialization dataWithJSONObject:@{
+          @"type": @"displays",
+          @"displays": displays,
+        } options:0 error:&jsonError];
+        if (json == nil || jsonError != nil || !WriteAll(json.bytes, json.length) ||
+            !WriteAll("\n", 1)) {
+          WriteError(@"无法输出显示器列表");
+          exit(1);
+        }
+        exit(0);
+      }];
+}
+
+static void CaptureDisplay(
+    CGDirectDisplayID displayID,
+    size_t width,
+    size_t height,
+    NSInteger fps,
+    double quality) {
+  [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+      onScreenWindowsOnly:NO
+      completionHandler:^(SCShareableContent *content, NSError *error) {
+        if (error != nil || content == nil) {
+          WriteError([NSString stringWithFormat:@"无法读取屏幕捕获权限：%@",
+              error.localizedDescription ?: @"未知错误"]);
+          exit(1);
+        }
+        SCDisplay *selected = nil;
+        for (SCDisplay *display in content.displays) {
+          if (display.displayID == displayID) {
+            selected = display;
+            break;
+          }
+        }
+        if (selected == nil) {
+          WriteError(@"所选虚拟显示器已不存在");
+          exit(1);
+        }
+
+        SCContentFilter *filter = [[SCContentFilter alloc]
+            initWithDisplay:selected excludingWindows:@[]];
+        SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
+        configuration.width = width;
+        configuration.height = height;
+        configuration.minimumFrameInterval = CMTimeMake(1, (int32_t)fps);
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA;
+        configuration.queueDepth = 2;
+        configuration.scalesToFit = YES;
+        if (@available(macOS 14.0, *)) configuration.preservesAspectRatio = YES;
+        configuration.showsCursor = YES;
+        configuration.capturesAudio = NO;
+        configuration.colorSpaceName = kCGColorSpaceSRGB;
+        configuration.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+
+        CaptureOutput *output = [[CaptureOutput alloc] initWithQuality:quality];
+        SCStream *stream = [[SCStream alloc]
+            initWithFilter:filter configuration:configuration delegate:output];
+        NSError *addError = nil;
+        dispatch_queue_t frameQueue = dispatch_queue_create(
+            "com.codex-desk.screen-capture.frames", DISPATCH_QUEUE_SERIAL);
+        if (![stream addStreamOutput:output
+                type:SCStreamOutputTypeScreen
+                sampleHandlerQueue:frameQueue
+                error:&addError]) {
+          WriteError([NSString stringWithFormat:@"无法启动屏幕帧输出：%@",
+              addError.localizedDescription ?: @"未知错误"]);
+          exit(1);
+        }
+        [stream startCaptureWithCompletionHandler:^(NSError *startError) {
+          if (startError != nil) {
+            WriteError([NSString stringWithFormat:@"屏幕录制未授权或启动失败：%@",
+                startError.localizedDescription]);
+            exit(1);
+          }
+          if (!WritePacket(nil)) exit(0);
+        }];
+        activeStream = stream;
+        activeOutput = output;
+        activeFrameQueue = frameQueue;
+      }];
+}
+
+static BOOL ParseUnsigned(const char *text, unsigned long long minimum,
+                          unsigned long long maximum, unsigned long long *result) {
+  if (text == NULL || *text == '\0') return NO;
+  char *end = NULL;
+  errno = 0;
+  unsigned long long value = strtoull(text, &end, 10);
+  if (errno != 0 || end == text || *end != '\0' || value < minimum || value > maximum) return NO;
+  *result = value;
+  return YES;
+}
+
+int main(int argc, const char *argv[]) {
+  @autoreleasepool {
+    signal(SIGPIPE, SIG_IGN);
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    if (argc == 2 && strcmp(argv[1], "--list") == 0) {
+      ListDisplays();
+    } else if (argc == 7 && strcmp(argv[1], "--capture") == 0) {
+      unsigned long long displayID = 0, width = 0, height = 0, fps = 0;
+      char *qualityEnd = NULL;
+      errno = 0;
+      double quality = strtod(argv[6], &qualityEnd);
+      if (!ParseUnsigned(argv[2], 1, UINT32_MAX, &displayID) ||
+          !ParseUnsigned(argv[3], 1280, 1280, &width) ||
+          !ParseUnsigned(argv[4], 720, 720, &height) ||
+          !ParseUnsigned(argv[5], 5, 30, &fps) || errno != 0 ||
+          qualityEnd == argv[6] || *qualityEnd != '\0' || quality < 0.30 || quality > 0.85) {
+        WriteError(@"屏幕捕获参数无效");
+        return 2;
+      }
+      CaptureDisplay((CGDirectDisplayID)displayID, (size_t)width, (size_t)height,
+          (NSInteger)fps, quality);
+    } else {
+      WriteError(@"用法：--list 或 --capture DISPLAY_ID 1280 720 FPS QUALITY");
+      return 2;
+    }
+    [NSApp run];
+  }
+  return 0;
+}

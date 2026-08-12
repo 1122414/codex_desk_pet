@@ -17,9 +17,11 @@ import {
   createHandshakeProof,
   createPetResourceManifest,
   createResourceChunks,
+  decryptDesktopFrame,
   decryptEnvelopePayload,
   deriveSessionId,
   encryptEnvelopePayload,
+  encryptDesktopFrame,
   evaluateDeviceCompatibility,
   isEncryptedEnvelope,
   normalizeWifiProvisioning,
@@ -494,6 +496,60 @@ test("authenticated encryption rejects metadata and ciphertext tampering", () =>
     () => decryptEnvelopePayload(tamperedMetadata, context),
     (error) => error instanceof ProtocolError && error.code === "DECRYPTION_FAILED",
   );
+});
+
+test("desktop JPEG frames are independently authenticated and bound to the device session", () => {
+  const context = {
+    secret: "7".repeat(64),
+    deviceId: "desk-unit-display",
+    deviceNonce: "device_nonce_display_01",
+    bridgeNonce: "bridge_nonce_display_01",
+    direction: "bridge-to-device",
+  };
+  const sessionId = "a".repeat(32);
+  const jpeg = Buffer.from([0xff, 0xd8, 0x01, 0x02, 0x03, 0xff, 0xd9]);
+  const encrypted = encryptDesktopFrame({
+    jpeg,
+    streamId: "0123456789abcdef",
+    frameId: 42,
+    sessionId,
+  }, context);
+  const decoded = decryptDesktopFrame(encrypted, context, sessionId);
+  assert.equal(decoded.streamId, "0123456789abcdef");
+  assert.equal(decoded.frameId, 42);
+  assert.equal(decoded.width, 1280);
+  assert.equal(decoded.height, 720);
+  assert.deepEqual(decoded.jpeg, jpeg);
+
+  const tampered = Buffer.from(encrypted);
+  tampered[tampered.length - 1] ^= 0x01;
+  assert.throws(
+    () => decryptDesktopFrame(tampered, context, sessionId),
+    (error) => error instanceof ProtocolError && error.code === "DECRYPTION_FAILED",
+  );
+  assert.throws(
+    () => decryptDesktopFrame(encrypted, context, "b".repeat(32)),
+    (error) => error instanceof ProtocolError && error.code === "DECRYPTION_FAILED",
+  );
+});
+
+test("desktop frame encryption rejects invalid geometry, ids, and non-JPEG payloads", () => {
+  const context = {
+    secret: "8".repeat(64),
+    deviceId: "desk-unit-display-invalid",
+    deviceNonce: "device_nonce_display_02",
+    bridgeNonce: "bridge_nonce_display_02",
+    direction: "bridge-to-device",
+  };
+  const base = {
+    jpeg: Buffer.from([0xff, 0xd8, 0x00, 0xff, 0xd9]),
+    streamId: "fedcba9876543210",
+    frameId: 1,
+    sessionId: "c".repeat(32),
+  };
+  assert.throws(() => encryptDesktopFrame({ ...base, streamId: "bad" }, context), /stream id/);
+  assert.throws(() => encryptDesktopFrame({ ...base, width: 640 }, context), /geometry/);
+  assert.throws(() => encryptDesktopFrame({ ...base, jpeg: Buffer.from("not-jpeg") }, context), /JPEG/);
 });
 
 test("encrypted control frames keep unique nonces when they share a reliable sequence", () => {

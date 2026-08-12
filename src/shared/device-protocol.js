@@ -19,6 +19,16 @@ export const HEARTBEAT_INTERVAL_MS = 5_000;
 export const CONNECTION_TIMEOUT_MS = 15_000;
 export const MAX_RESOURCE_BYTES = 32 * 1024 * 1024;
 export const DEVICE_ENCRYPTION_ALGORITHM = "A256GCM";
+export const DESKTOP_FRAME = Object.freeze({
+  magic: "CDSF",
+  version: 1,
+  codecJpeg: 1,
+  headerBytes: 44,
+  authenticatedHeaderBytes: 28,
+  maximumPayloadBytes: 512 * 1024,
+  width: 1280,
+  height: 720,
+});
 export const DEVICE_PET_RESOURCE = Object.freeze({
   format: "rgb565-key-v1",
   frameWidth: 384,
@@ -702,6 +712,134 @@ function deriveEncryptionKey({ secret, ...context }) {
   return createHmac("sha256", normalizeSecret(secret))
     .update(encryptionContextMaterial(context))
     .digest();
+}
+
+function normalizeDesktopStreamId(streamId) {
+  if (typeof streamId !== "string" || !/^[a-f0-9]{16}$/.test(streamId)) {
+    throw new ProtocolError("Desktop stream id must contain 16 lowercase hexadecimal characters", "INVALID_DESKTOP_FRAME");
+  }
+  return streamId;
+}
+
+function deriveDesktopFrameNonce(key, streamId, frameId) {
+  return createHmac("sha256", key)
+    .update(`codex-desk-desktop-frame-v1\n${streamId}\n${frameId}`)
+    .digest()
+    .subarray(0, 12);
+}
+
+function desktopFrameAdditionalData(header, sessionId) {
+  if (typeof sessionId !== "string" || !/^[a-f0-9]{32}$/.test(sessionId)) {
+    throw new ProtocolError("Desktop frame session id is invalid", "INVALID_DESKTOP_FRAME");
+  }
+  return Buffer.concat([
+    header.subarray(0, DESKTOP_FRAME.authenticatedHeaderBytes),
+    Buffer.from(sessionId, "ascii"),
+  ]);
+}
+
+export function encryptDesktopFrame({
+  jpeg,
+  streamId,
+  frameId,
+  width = DESKTOP_FRAME.width,
+  height = DESKTOP_FRAME.height,
+  flags = 0,
+  sessionId,
+}, context) {
+  const payload = Buffer.isBuffer(jpeg) ? jpeg : Buffer.from(jpeg ?? []);
+  normalizeDesktopStreamId(streamId);
+  if (!Number.isInteger(frameId) || frameId < 1 || frameId > 0xffff_ffff) {
+    throw new ProtocolError("Desktop frame id is invalid", "INVALID_DESKTOP_FRAME");
+  }
+  if (
+    width !== DESKTOP_FRAME.width ||
+    height !== DESKTOP_FRAME.height ||
+    !Number.isInteger(flags) ||
+    flags < 0 ||
+    flags > 0xffff
+  ) {
+    throw new ProtocolError("Desktop frame geometry or flags are invalid", "INVALID_DESKTOP_FRAME");
+  }
+  if (
+    payload.length < 4 ||
+    payload.length > DESKTOP_FRAME.maximumPayloadBytes ||
+    payload[0] !== 0xff ||
+    payload[1] !== 0xd8 ||
+    payload[payload.length - 2] !== 0xff ||
+    payload[payload.length - 1] !== 0xd9
+  ) {
+    throw new ProtocolError("Desktop frame must be a bounded JPEG image", "INVALID_DESKTOP_FRAME");
+  }
+  const header = Buffer.alloc(DESKTOP_FRAME.headerBytes);
+  header.write(DESKTOP_FRAME.magic, 0, "ascii");
+  header[4] = DESKTOP_FRAME.version;
+  header[5] = DESKTOP_FRAME.codecJpeg;
+  header.writeUInt16BE(flags, 6);
+  header.writeBigUInt64BE(BigInt(`0x${streamId}`), 8);
+  header.writeUInt32BE(frameId, 16);
+  header.writeUInt16BE(width, 20);
+  header.writeUInt16BE(height, 22);
+  header.writeUInt32BE(payload.length, 24);
+
+  const key = deriveEncryptionKey(context);
+  const nonce = deriveDesktopFrameNonce(key, streamId, frameId);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
+  cipher.setAAD(desktopFrameAdditionalData(header, sessionId));
+  const ciphertext = Buffer.concat([cipher.update(payload), cipher.final()]);
+  cipher.getAuthTag().copy(header, DESKTOP_FRAME.authenticatedHeaderBytes);
+  return Buffer.concat([header, ciphertext]);
+}
+
+export function decryptDesktopFrame(frame, context, sessionId) {
+  const data = Buffer.isBuffer(frame) ? frame : Buffer.from(frame ?? []);
+  if (
+    data.length < DESKTOP_FRAME.headerBytes + 4 ||
+    data.subarray(0, 4).toString("ascii") !== DESKTOP_FRAME.magic ||
+    data[4] !== DESKTOP_FRAME.version ||
+    data[5] !== DESKTOP_FRAME.codecJpeg
+  ) {
+    throw new ProtocolError("Desktop frame header is invalid", "INVALID_DESKTOP_FRAME");
+  }
+  const flags = data.readUInt16BE(6);
+  const streamId = data.readBigUInt64BE(8).toString(16).padStart(16, "0");
+  const frameId = data.readUInt32BE(16);
+  const width = data.readUInt16BE(20);
+  const height = data.readUInt16BE(22);
+  const payloadBytes = data.readUInt32BE(24);
+  if (
+    frameId < 1 ||
+    width !== DESKTOP_FRAME.width ||
+    height !== DESKTOP_FRAME.height ||
+    payloadBytes < 4 ||
+    payloadBytes > DESKTOP_FRAME.maximumPayloadBytes ||
+    data.length !== DESKTOP_FRAME.headerBytes + payloadBytes
+  ) {
+    throw new ProtocolError("Desktop frame metadata is invalid", "INVALID_DESKTOP_FRAME");
+  }
+  const key = deriveEncryptionKey(context);
+  const nonce = deriveDesktopFrameNonce(key, streamId, frameId);
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
+    decipher.setAAD(desktopFrameAdditionalData(data, sessionId));
+    decipher.setAuthTag(data.subarray(
+      DESKTOP_FRAME.authenticatedHeaderBytes,
+      DESKTOP_FRAME.headerBytes,
+    ));
+    const jpeg = Buffer.concat([
+      decipher.update(data.subarray(DESKTOP_FRAME.headerBytes)),
+      decipher.final(),
+    ]);
+    if (
+      jpeg[0] !== 0xff || jpeg[1] !== 0xd8 ||
+      jpeg[jpeg.length - 2] !== 0xff || jpeg[jpeg.length - 1] !== 0xd9
+    ) {
+      throw new Error("not a JPEG image");
+    }
+    return { streamId, frameId, width, height, flags, jpeg };
+  } catch {
+    throw new ProtocolError("Desktop frame authentication failed", "DECRYPTION_FAILED");
+  }
 }
 
 function deriveEnvelopeNonce(key, id, sequence) {
