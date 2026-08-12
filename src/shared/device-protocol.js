@@ -10,7 +10,7 @@ import {
 import { PET_ATLAS, STANDARD_ANIMATIONS } from "./pet-spec.js";
 
 export const DEVICE_PROTOCOL_VERSION = 5;
-export const DEVICE_INFO_VERSION = 2;
+export const DEVICE_INFO_VERSION = 3;
 export const DEVICE_BOARD_ID = "m5stack-tab5-k145";
 export const DESK_BUDDY_VERSION = "0.5.0";
 export const DEVICE_FIRMWARE_VERSION = DESK_BUDDY_VERSION;
@@ -84,6 +84,8 @@ export const DEVICE_COMMANDS = Object.freeze([
   "event.dismiss",
   "state.preview",
   "wifi.provision",
+  "display.stream.start",
+  "display.stream.stop",
 ]);
 
 export const TRANSPORT_PROFILES = Object.freeze({
@@ -119,7 +121,7 @@ function isPlainObject(value) {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
-const DEVICE_CAPABILITY_KEYS = Object.freeze([
+const DEVICE_CAPABILITY_KEYS_V2 = Object.freeze([
   "touch",
   "speaker",
   "offlineChineseVoice",
@@ -129,6 +131,10 @@ const DEVICE_CAPABILITY_KEYS = Object.freeze([
   "microSd",
   "rtc",
   "camera",
+]);
+const DEVICE_CAPABILITY_KEYS = Object.freeze([
+  ...DEVICE_CAPABILITY_KEYS_V2,
+  "desktopDisplay",
 ]);
 const DEVICE_HEALTH_KEYS = Object.freeze([
   "voiceDataReady",
@@ -148,11 +154,12 @@ function exactBooleanRecord(value, keys) {
 }
 
 export function normalizeDeviceInfo(value) {
+  const version = value?.version;
   if (
     !isPlainObject(value) ||
     Object.keys(value).some((key) =>
       !["version", "firmwareVersion", "boardId", "capabilities", "health"].includes(key)) ||
-    value.version !== DEVICE_INFO_VERSION ||
+    ![2, DEVICE_INFO_VERSION].includes(version) ||
     typeof value.firmwareVersion !== "string" ||
     !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(value.firmwareVersion) ||
     typeof value.boardId !== "string" ||
@@ -160,14 +167,21 @@ export function normalizeDeviceInfo(value) {
   ) {
     return null;
   }
-  const capabilities = exactBooleanRecord(value.capabilities, DEVICE_CAPABILITY_KEYS);
+  const capabilityKeys = version === 2 ? DEVICE_CAPABILITY_KEYS_V2 : DEVICE_CAPABILITY_KEYS;
+  const capabilityInput = version === 2 && value.capabilities?.desktopDisplay === false
+    ? Object.fromEntries(Object.entries(value.capabilities).filter(([key]) => key !== "desktopDisplay"))
+    : value.capabilities;
+  const capabilities = exactBooleanRecord(capabilityInput, capabilityKeys);
   const health = exactBooleanRecord(value.health, DEVICE_HEALTH_KEYS);
   if (!capabilities || !health) return null;
   return {
-    version: DEVICE_INFO_VERSION,
+    version,
     firmwareVersion: value.firmwareVersion,
     boardId: value.boardId,
-    capabilities,
+    capabilities: {
+      ...capabilities,
+      desktopDisplay: version >= 3 && capabilities.desktopDisplay === true,
+    },
     health,
   };
 }
@@ -190,11 +204,14 @@ export function createDeviceInfo({
 function deviceInfoMaterial(deviceInfo) {
   const normalized = normalizeDeviceInfo(deviceInfo);
   if (!normalized) throw new ProtocolError("Device info is invalid");
+  const capabilityKeys = normalized.version === 2
+    ? DEVICE_CAPABILITY_KEYS_V2
+    : DEVICE_CAPABILITY_KEYS;
   return JSON.stringify([
     normalized.version,
     normalized.firmwareVersion,
     normalized.boardId,
-    ...DEVICE_CAPABILITY_KEYS.map((key) => normalized.capabilities[key]),
+    ...capabilityKeys.map((key) => normalized.capabilities[key]),
     ...DEVICE_HEALTH_KEYS.map((key) => normalized.health[key]),
   ]);
 }
@@ -444,6 +461,28 @@ function validatePayload(type, payload) {
     }
     if (payload.command === "wifi.provision" && !normalizeWifiProvisioning(payload)) {
       throw new ProtocolError("Wi-Fi provisioning data is invalid");
+    }
+    if (payload.command === "display.stream.start") {
+      requireString(payload.streamId, "display streamId", /^[a-f0-9]{16}$/);
+      if (
+        payload.codec !== "jpeg" ||
+        payload.width !== DESKTOP_FRAME.width ||
+        payload.height !== DESKTOP_FRAME.height ||
+        !Number.isInteger(payload.fps) ||
+        payload.fps < 5 ||
+        payload.fps > 30 ||
+        Object.keys(payload).some((key) => ![
+          "command", "commandId", "streamId", "codec", "width", "height", "fps",
+        ].includes(key))
+      ) {
+        throw new ProtocolError("display stream settings are invalid");
+      }
+    }
+    if (payload.command === "display.stream.stop") {
+      requireString(payload.streamId, "display streamId", /^[a-f0-9]{16}$/);
+      if (Object.keys(payload).some((key) => !["command", "commandId", "streamId"].includes(key))) {
+        throw new ProtocolError("display stream stop fields are invalid");
+      }
     }
   }
   if (type === "ack") {

@@ -19,7 +19,7 @@ constexpr std::uint64_t kResourceRetryMs = 30'000;
 constexpr std::uint64_t kPetRequestSettlingMs = 500;
 constexpr std::uint64_t kWifiProvisioningRestartDelayMs = 750;
 constexpr DeviceCapabilities kTab5Capabilities{
-    true, true, true, true, true, false, true, true, true};
+    true, true, true, true, true, false, true, true, true, true};
 
 int discardEspLog(const char*, va_list) {
   return 0;
@@ -82,6 +82,26 @@ bool decodeRemoteSpeechChunk(
   return audio_id != 0;
 }
 
+bool parseDesktopStreamId(
+    const String& value,
+    std::uint64_t& stream_id) {
+  if (value.length() != 16) return false;
+  std::uint64_t result = 0;
+  for (std::size_t index = 0; index < value.length(); ++index) {
+    const auto character = value[index];
+    const int digit = character >= '0' && character <= '9'
+        ? character - '0'
+        : character >= 'a' && character <= 'f'
+          ? character - 'a' + 10
+          : -1;
+    if (digit < 0) return false;
+    result = (result << 4U) | static_cast<std::uint64_t>(digit);
+  }
+  if (result == 0) return false;
+  stream_id = result;
+  return true;
+}
+
 }  // namespace
 
 void FirmwareApp::setup() {
@@ -123,6 +143,10 @@ void FirmwareApp::setup() {
     wifi_transport_.begin(
         stored.wifi_ssid, stored.wifi_password, stored.bridge_host, stored.bridge_port);
   }
+  wifi_transport_.setBinaryHandler(
+      [this](const std::uint8_t* frame, const std::size_t frame_bytes) {
+        handleDesktopFrame(frame, frame_bytes);
+      });
   usb_client_.begin(usb_transport_, stored.device_id, pairing_secret_);
   wifi_client_.begin(wifi_transport_, stored.device_id, pairing_secret_);
   ble_client_.begin(ble_transport_, stored.device_id, pairing_secret_);
@@ -219,10 +243,12 @@ void FirmwareApp::loop() {
       care_animation_ = Animation::Review;
     }
   }
-  startPendingCareListening();
-  startPendingPhoneListening();
-  ui_.setSpeechPlaybackActive(
-      phone_call_active_ && !voice_.recording() && audio_.busy());
+  if (!desktop_display_.active()) {
+    startPendingCareListening();
+    startPendingPhoneListening();
+    ui_.setSpeechPlaybackActive(
+        phone_call_active_ && !voice_.recording() && audio_.busy());
+  }
   if (
       care_animation_override_ &&
       care_animation_ == Animation::Waving &&
@@ -244,7 +270,17 @@ void FirmwareApp::loop() {
   updateConnectionState();
   syncClock(now_ms);
   updateTelemetry(now_ms);
-  requestSelectedPet(now_ms);
+  if (desktop_display_.active() && !wifi_client_.ready()) {
+    desktop_display_.stop();
+    ui_.invalidate();
+    connection_detail_ = "副屏 Wi-Fi 已断开";
+  }
+  if (!desktop_display_.active()) requestSelectedPet(now_ms);
+  if (desktop_display_.active()) {
+    if (wifi_reboot_at_ != 0 && now_ms >= wifi_reboot_at_) ESP.restart();
+    delay(2);
+    return;
+  }
   handleUiAction(ui_.poll(model_.snapshot(), now_ms, paired()));
 
   const auto& snapshot = model_.snapshot();
@@ -297,6 +333,68 @@ bool FirmwareApp::handleDeviceCommand(
     const JsonObjectConst payload,
     JsonObject result,
     String& error) {
+  if (command == "display.stream.start") {
+    const String stream_text = payload["streamId"] | "";
+    std::uint64_t stream_id = 0;
+    if (
+        strcmp(client.transportKind(), "wifi") != 0 ||
+        !parseDesktopStreamId(stream_text, stream_id) ||
+        String(payload["codec"] | "") != "jpeg" ||
+        !payload["width"].is<int>() ||
+        payload["width"].as<int>() != DeviceDesktopDisplay::kWidth ||
+        !payload["height"].is<int>() ||
+        payload["height"].as<int>() != DeviceDesktopDisplay::kHeight ||
+        !payload["fps"].is<int>() ||
+        payload["fps"].as<int>() < 5 ||
+        payload["fps"].as<int>() > 30) {
+      error = "INVALID_DISPLAY_STREAM";
+      return false;
+    }
+    if (desktop_display_.active()) {
+      if (desktop_display_.streamId() != stream_id) {
+        error = "DISPLAY_ALREADY_ACTIVE";
+        return false;
+      }
+    } else {
+      if (
+          voice_.recording() ||
+          audio_.busy() ||
+          camera_.uploading() ||
+          pet_store_.transferActive() ||
+          phone_call_active_ ||
+          pending_care_listen_ ||
+          pending_phone_listen_) {
+        error = "DEVICE_MEDIA_BUSY";
+        return false;
+      }
+      if (!desktop_display_.begin(stream_id, error)) return false;
+    }
+    result["streamId"] = stream_text;
+    result["width"] = DeviceDesktopDisplay::kWidth;
+    result["height"] = DeviceDesktopDisplay::kHeight;
+    result["fps"] = payload["fps"].as<int>();
+    connection_detail_ = "Mac 副屏已连接";
+    return true;
+  }
+  if (command == "display.stream.stop") {
+    const String stream_text = payload["streamId"] | "";
+    std::uint64_t stream_id = 0;
+    if (!parseDesktopStreamId(stream_text, stream_id)) {
+      error = "INVALID_DISPLAY_STREAM";
+      return false;
+    }
+    if (desktop_display_.active() && desktop_display_.streamId() != stream_id) {
+      error = "DISPLAY_STREAM_MISMATCH";
+      return false;
+    }
+    const auto was_active = desktop_display_.active();
+    desktop_display_.stop();
+    ui_.invalidate();
+    connection_detail_ = "已返回桌面伙伴";
+    result["streamId"] = stream_text;
+    result["stopped"] = was_active;
+    return true;
+  }
   if (
       command == "device.brightness.set" ||
       command == "device.volume.set") {
@@ -346,6 +444,10 @@ bool FirmwareApp::handleDeviceCommand(
     }
     if (voice_.recording()) {
       error = "VOICE_BUSY";
+      return false;
+    }
+    if (desktop_display_.active()) {
+      error = "DISPLAY_ACTIVE";
       return false;
     }
     if (camera_.uploading()) {
@@ -422,6 +524,17 @@ bool FirmwareApp::handleDeviceCommand(
   wifi_reboot_at_ = static_cast<std::uint64_t>(millis()) +
       kWifiProvisioningRestartDelayMs;
   return true;
+}
+
+void FirmwareApp::handleDesktopFrame(
+    const std::uint8_t* frame,
+    const std::size_t frame_bytes) {
+  if (!desktop_display_.active() || !wifi_client_.ready()) return;
+  String error;
+  if (!desktop_display_.acceptFrame(
+          wifi_client_, frame, frame_bytes, error)) {
+    log_e("desktop frame rejected: %s", error.c_str());
+  }
 }
 
 void FirmwareApp::handleSnapshot(const Snapshot& snapshot) {

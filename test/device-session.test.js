@@ -5,6 +5,7 @@ import { DeviceSession } from "../src/server/device-session.js";
 import { createMemoryTransportPair } from "../src/server/transports/memory-transport.js";
 import {
   createEnvelope,
+  decryptDesktopFrame,
   isEncryptedEnvelope,
 } from "../src/shared/device-protocol.js";
 
@@ -73,6 +74,40 @@ test("device and bridge mutually authenticate before the encrypted initial snaps
   assert.equal(isEncryptedEnvelope(wireSnapshots[0]), true);
   assert.equal(JSON.stringify(wireSnapshots[0]).includes("\"revision\":1"), false);
   await waitFor(() => bridge.pendingAcknowledgements === 0 && device.pendingAcknowledgements === 0);
+});
+
+test("authenticated Wi-Fi sessions send encrypted desktop frames outside the reliable JSON queue", async (t) => {
+  const { bridge, device, transports } = createSessions({ transportKind: "wifi" });
+  t.after(() => {
+    bridge.close();
+    device.close();
+  });
+  let binary = null;
+  transports.left.sendBinary = (frame) => {
+    binary = Buffer.from(frame);
+    return true;
+  };
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.ready && device.ready && bridge.pendingAcknowledgements === 0);
+  const jpeg = Buffer.from([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
+  assert.equal(bridge.sendDesktopFrame({
+    jpeg,
+    streamId: "1234567890abcdef",
+    frameId: 1,
+    width: 1280,
+    height: 720,
+  }), true);
+  assert.ok(binary);
+  const decoded = decryptDesktopFrame(binary, {
+    secret: SECRET,
+    deviceId: "core-s3-1",
+    deviceNonce: "device_nonce_1234567890",
+    bridgeNonce: "bridge_nonce_1234567890",
+    direction: "bridge-to-device",
+  }, bridge.sessionId);
+  assert.deepEqual(decoded.jpeg, jpeg);
+  assert.equal(bridge.pendingAcknowledgements, 0);
 });
 
 test("an authenticated session rejects a plaintext downgrade and closes the link", async (t) => {

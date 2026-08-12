@@ -656,6 +656,12 @@ void Tab5Ui::setCameraBusy(const bool busy) {
   normal_screen_rendered_ = false;
 }
 
+void Tab5Ui::invalidate() {
+  normal_screen_rendered_ = false;
+  pairing_screen_rendered_ = false;
+  rendered_fingerprint_ = 0;
+}
+
 UiAction Tab5Ui::pollTouch(
     const Snapshot& snapshot,
     const std::uint64_t now_ms,

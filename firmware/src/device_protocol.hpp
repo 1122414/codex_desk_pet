@@ -23,6 +23,15 @@ struct DeviceCapabilities {
   bool micro_sd = true;
   bool rtc = true;
   bool camera = true;
+  bool desktop_display = true;
+};
+
+struct DesktopFrameMetadata {
+  std::uint64_t stream_id = 0;
+  std::uint32_t frame_id = 0;
+  std::uint16_t width = 0;
+  std::uint16_t height = 0;
+  std::uint16_t flags = 0;
 };
 
 class DeviceProtocolClient {
@@ -101,6 +110,13 @@ class DeviceProtocolClient {
       const String& installed_sha256 = "",
       const String& resume_sha256 = "",
       const std::vector<ByteRange>& missing_ranges = {});
+  bool decryptDesktopFrame(
+      const std::uint8_t* frame,
+      std::size_t frame_bytes,
+      std::uint8_t* jpeg,
+      std::size_t jpeg_capacity,
+      DesktopFrameMetadata& metadata,
+      std::size_t& jpeg_bytes) const;
 
  private:
   struct Pending {

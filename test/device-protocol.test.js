@@ -24,6 +24,7 @@ import {
   encryptDesktopFrame,
   evaluateDeviceCompatibility,
   isEncryptedEnvelope,
+  normalizeDeviceInfo,
   normalizeWifiProvisioning,
   parseEnvelope,
   serializeEnvelope,
@@ -420,6 +421,32 @@ test("device diagnostics are canonical, authenticated, and compatibility checked
   const tampered = structuredClone(hello);
   tampered.payload.deviceInfo.health.voiceDataReady = false;
   assert.throws(() => validateEnvelope(tampered), /device info/i);
+});
+
+test("device info v3 advertises desktop display support while accepting legacy v2 reports", () => {
+  const current = createDeviceInfo();
+  assert.equal(current.version, 3);
+  assert.equal(current.capabilities.desktopDisplay, true);
+  const legacy = normalizeDeviceInfo({
+    version: 2,
+    firmwareVersion: "0.5.0",
+    boardId: "m5stack-tab5-k145",
+    capabilities: {
+      touch: true,
+      speaker: true,
+      offlineChineseVoice: true,
+      usb: true,
+      wifi: true,
+      ble: true,
+      microSd: true,
+      rtc: true,
+      camera: true,
+    },
+    health: { voiceDataReady: true, storageReady: true },
+  });
+  assert.equal(legacy.version, 2);
+  assert.equal(legacy.capabilities.desktopDisplay, false);
+  assert.match(createDeviceInfoHash(legacy), /^[a-f0-9]{64}$/);
 });
 
 test("Tab5 Pet resource profile fits a complete v2 animation within its transfer limit", () => {

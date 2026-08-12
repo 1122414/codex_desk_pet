@@ -9,6 +9,7 @@
 #include "device_audio.hpp"
 #include "device_camera.hpp"
 #include "device_config.hpp"
+#include "device_desktop_display.hpp"
 #include "device_protocol.hpp"
 #include "device_voice.hpp"
 #include "pet_store.hpp"
@@ -39,6 +40,7 @@ class FirmwareApp {
       DeviceProtocolClient& client,
       const String& type,
       JsonObjectConst payload);
+  void handleDesktopFrame(const std::uint8_t* frame, std::size_t frame_bytes);
   void startPendingCareListening();
   void startPendingPhoneListening();
   void endPhoneCall();
@@ -56,6 +58,7 @@ class FirmwareApp {
   bool paired() const;
 
   DeviceConfigStore config_store_;
+  DeviceDesktopDisplay desktop_display_;
   PetStore pet_store_;
   DeviceAudio audio_;
   DeviceCamera camera_;

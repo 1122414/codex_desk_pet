@@ -1,5 +1,7 @@
 #include "transports/wifi_transport.hpp"
 
+#include <utility>
+
 namespace codex::firmware {
 
 void WifiTransport::begin(
@@ -61,6 +63,10 @@ bool WifiTransport::sendText(const String& message) {
   return web_socket_.sendTXT(copy);
 }
 
+void WifiTransport::setBinaryHandler(BinaryHandler handler) {
+  binary_handler_ = std::move(handler);
+}
+
 void WifiTransport::close() {
   websocket_connected_ = false;
   websocket_started_ = false;
@@ -94,6 +100,12 @@ void WifiTransport::onWebSocketEvent(
   }
   if (type == WStype_DISCONNECTED || type == WStype_ERROR) {
     websocket_connected_ = false;
+    return;
+  }
+  if (type == WStype_BIN) {
+    if (binary_handler_ && length >= 48U && length <= 512U * 1024U + 44U) {
+      binary_handler_(payload, length);
+    }
     return;
   }
   if (type != WStype_TEXT || !handler_ || length > 15U * 1024U) {

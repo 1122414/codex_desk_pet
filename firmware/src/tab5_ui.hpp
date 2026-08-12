@@ -73,6 +73,7 @@ class Tab5Ui {
   void setPhoneCallActive(bool active);
   void setSpeechPlaybackActive(bool active);
   void setCameraBusy(bool busy);
+  void invalidate();
   void suspendBundledStorageForCamera();
   bool resumeBundledStorageAfterCamera();
 

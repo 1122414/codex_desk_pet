@@ -9,6 +9,8 @@ namespace codex::firmware {
 
 class WifiTransport final : public TextTransport {
  public:
+  using BinaryHandler = std::function<void(const std::uint8_t*, std::size_t)>;
+
   void begin(
       const String& ssid,
       const String& password,
@@ -18,6 +20,7 @@ class WifiTransport final : public TextTransport {
   bool connected() const override;
   void poll(const MessageHandler& handler) override;
   bool sendText(const String& message) override;
+  void setBinaryHandler(BinaryHandler handler);
   void close() override;
   std::int16_t rssi() const;
 
@@ -27,6 +30,7 @@ class WifiTransport final : public TextTransport {
 
   WebSocketsClient web_socket_;
   MessageHandler handler_;
+  BinaryHandler binary_handler_;
   String ssid_;
   String password_;
   String host_;

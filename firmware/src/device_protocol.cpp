@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -18,11 +19,35 @@ namespace codex::firmware {
 namespace {
 
 constexpr std::uint8_t kProtocolVersion = 5;
-constexpr std::uint8_t kDeviceInfoVersion = 2;
+constexpr std::uint8_t kDeviceInfoVersion = 3;
 constexpr std::size_t kAeadKeyBytes = 32;
 constexpr std::size_t kAeadNonceBytes = 12;
 constexpr std::size_t kAeadTagBytes = 16;
 constexpr const char* kAeadAlgorithm = "A256GCM";
+constexpr std::size_t kDesktopAuthenticatedHeaderBytes = 28;
+constexpr std::size_t kDesktopFrameHeaderBytes = 44;
+constexpr std::size_t kMaximumDesktopJpegBytes = 512U * 1024U;
+
+std::uint16_t readBigEndian16(const std::uint8_t* value) {
+  return static_cast<std::uint16_t>(
+      (static_cast<std::uint16_t>(value[0]) << 8U) | value[1]);
+}
+
+std::uint32_t readBigEndian32(const std::uint8_t* value) {
+  return
+      (static_cast<std::uint32_t>(value[0]) << 24U) |
+      (static_cast<std::uint32_t>(value[1]) << 16U) |
+      (static_cast<std::uint32_t>(value[2]) << 8U) |
+      static_cast<std::uint32_t>(value[3]);
+}
+
+std::uint64_t readBigEndian64(const std::uint8_t* value) {
+  std::uint64_t result = 0;
+  for (std::size_t index = 0; index < 8; ++index) {
+    result = (result << 8U) | value[index];
+  }
+  return result;
+}
 
 std::string boundedString(const char* value, const std::size_t maximum) {
   if (value == nullptr) {
@@ -1712,6 +1737,106 @@ bool DeviceProtocolClient::decryptPayload(
   return true;
 }
 
+bool DeviceProtocolClient::decryptDesktopFrame(
+    const std::uint8_t* frame,
+    const std::size_t frame_bytes,
+    std::uint8_t* jpeg,
+    const std::size_t jpeg_capacity,
+    DesktopFrameMetadata& metadata,
+    std::size_t& jpeg_bytes) const {
+  metadata = {};
+  jpeg_bytes = 0;
+  if (
+      state_ != State::Ready ||
+      frame == nullptr ||
+      jpeg == nullptr ||
+      frame_bytes < kDesktopFrameHeaderBytes + 4U ||
+      std::memcmp(frame, "CDSF", 4) != 0 ||
+      frame[4] != 1 ||
+      frame[5] != 1) {
+    return false;
+  }
+  DesktopFrameMetadata candidate{
+      readBigEndian64(frame + 8),
+      readBigEndian32(frame + 16),
+      readBigEndian16(frame + 20),
+      readBigEndian16(frame + 22),
+      readBigEndian16(frame + 6),
+  };
+  const auto payload_bytes = readBigEndian32(frame + 24);
+  if (
+      candidate.stream_id == 0 ||
+      candidate.frame_id == 0 ||
+      candidate.width != 1'280 ||
+      candidate.height != 720 ||
+      candidate.flags != 0 ||
+      payload_bytes < 4 ||
+      payload_bytes > kMaximumDesktopJpegBytes ||
+      payload_bytes > jpeg_capacity ||
+      frame_bytes != kDesktopFrameHeaderBytes + payload_bytes) {
+    return false;
+  }
+  std::array<std::uint8_t, kAeadKeyBytes> key{};
+  if (!hmacSha256Bytes(secret_, encryptionMaterial(false), key)) return false;
+  char stream_id_text[17]{};
+  std::snprintf(
+      stream_id_text,
+      sizeof(stream_id_text),
+      "%016llx",
+      static_cast<unsigned long long>(candidate.stream_id));
+  String nonce_material = "codex-desk-desktop-frame-v1\n";
+  nonce_material += stream_id_text;
+  nonce_material += '\n';
+  nonce_material += String(static_cast<unsigned long>(candidate.frame_id));
+  std::array<std::uint8_t, kAeadKeyBytes> nonce_digest{};
+  if (!hmacSha256Raw(
+          key.data(),
+          key.size(),
+          reinterpret_cast<const std::uint8_t*>(nonce_material.c_str()),
+          nonce_material.length(),
+          nonce_digest.data())) {
+    return false;
+  }
+  std::array<std::uint8_t, kAeadNonceBytes> nonce{};
+  std::copy_n(nonce_digest.begin(), nonce.size(), nonce.begin());
+  std::vector<std::uint8_t> aad(
+      kDesktopAuthenticatedHeaderBytes + session_id_.length());
+  std::memcpy(aad.data(), frame, kDesktopAuthenticatedHeaderBytes);
+  std::memcpy(
+      aad.data() + kDesktopAuthenticatedHeaderBytes,
+      session_id_.c_str(),
+      session_id_.length());
+  mbedtls_gcm_context context;
+  mbedtls_gcm_init(&context);
+  const auto key_result = mbedtls_gcm_setkey(
+      &context, MBEDTLS_CIPHER_ID_AES, key.data(), key.size() * 8U);
+  const auto decrypt_result = key_result == 0
+      ? mbedtls_gcm_auth_decrypt(
+            &context,
+            payload_bytes,
+            nonce.data(),
+            nonce.size(),
+            aad.data(),
+            aad.size(),
+            frame + kDesktopAuthenticatedHeaderBytes,
+            kAeadTagBytes,
+            frame + kDesktopFrameHeaderBytes,
+            jpeg)
+      : key_result;
+  mbedtls_gcm_free(&context);
+  if (
+      decrypt_result != 0 ||
+      jpeg[0] != 0xff ||
+      jpeg[1] != 0xd8 ||
+      jpeg[payload_bytes - 2] != 0xff ||
+      jpeg[payload_bytes - 1] != 0xd9) {
+    return false;
+  }
+  metadata = candidate;
+  jpeg_bytes = payload_bytes;
+  return true;
+}
+
 String DeviceProtocolClient::encryptionMaterial(const bool outgoing) const {
   String material;
   const auto direction =
@@ -1859,7 +1984,7 @@ String DeviceProtocolClient::deviceInfoMaterial() const {
   if (!material.reserve(firmware_version_.length() + board_id_.length() + 128U)) {
     return {};
   }
-  material = "[2,\"";
+  material = "[3,\"";
   material += firmware_version_;
   material += "\",\"";
   material += board_id_;
@@ -1873,6 +1998,7 @@ String DeviceProtocolClient::deviceInfoMaterial() const {
   material += capabilities_.micro_sd ? "true," : "false,";
   material += capabilities_.rtc ? "true," : "false,";
   material += capabilities_.camera ? "true," : "false,";
+  material += capabilities_.desktop_display ? "true," : "false,";
   material += voice_data_ready_ ? "true," : "false,";
   material += storage_ready_ ? "true]" : "false]";
   return material;
@@ -1897,6 +2023,7 @@ void DeviceProtocolClient::writeDeviceInfo(JsonObject payload) const {
   capabilities["microSd"] = capabilities_.micro_sd;
   capabilities["rtc"] = capabilities_.rtc;
   capabilities["camera"] = capabilities_.camera;
+  capabilities["desktopDisplay"] = capabilities_.desktop_display;
   auto health = payload["health"].to<JsonObject>();
   health["voiceDataReady"] = voice_data_ready_;
   health["storageReady"] = storage_ready_;

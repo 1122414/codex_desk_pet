@@ -20,6 +20,7 @@ import {
   decryptEnvelopePayload,
   deriveSessionId,
   encryptEnvelopePayload,
+  encryptDesktopFrame,
   isEncryptedEnvelope,
   iterateResourceChunks,
   normalizeDeviceInfo,
@@ -249,6 +250,27 @@ export class DeviceSession extends EventEmitter {
   sendCommand(command, args = {}, commandId) {
     if (!this.ready) throw new Error("Session is not authenticated");
     return this.#send("command", { command, commandId, ...args });
+  }
+
+  sendDesktopFrame({ jpeg, streamId, frameId, width, height, flags = 0 }) {
+    if (this.role !== "bridge" || !this.ready) {
+      throw new Error("Only an authenticated bridge can send desktop frames");
+    }
+    if (this.transport.kind !== "wifi" || typeof this.transport.sendBinary !== "function") {
+      throw new Error("Desktop frames require an authenticated Wi-Fi binary transport");
+    }
+    const frame = encryptDesktopFrame({
+      jpeg,
+      streamId,
+      frameId,
+      width,
+      height,
+      flags,
+      sessionId: this.sessionId,
+    }, this.#encryptionContext("outgoing"));
+    const sent = this.transport.sendBinary(frame);
+    if (sent) this.lastSentAt = this.now();
+    return sent;
   }
 
   requestResource(petId, sha256 = null) {
