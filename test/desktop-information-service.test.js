@@ -68,12 +68,13 @@ test("macOS media provider normalizes bounded Now Playing data and fixed control
 });
 
 test("NetEase media provider resolves the open cache song without MediaRemote", async () => {
-  const openFiles = [
+  let offsetBytes = 4_000_000;
+  const openFiles = () => [
     "p123",
     "f81",
     "ar",
     "s8000000",
-    "o0t4000000",
+    `o0t${offsetBytes}`,
     "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/2124385868-_-_320-_-_0123456789abcdef.uc!",
     "f82",
     "aw",
@@ -81,7 +82,7 @@ test("NetEase media provider resolves the open cache song without MediaRemote", 
     "o0t8000000",
     "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/2124385868-_-_320-_-_0123456789abcdef.uc!",
   ].join("\n");
-  assert.deepEqual(parseNeteaseOpenFiles(openFiles), {
+  assert.deepEqual(parseNeteaseOpenFiles(openFiles()), {
     songId: "2124385868",
     bitrateKbps: 320,
     offsetBytes: 4_000_000,
@@ -101,7 +102,7 @@ test("NetEase media provider resolves the open cache song without MediaRemote", 
     now: () => now,
     runProcess: async (executable, args) => {
       calls.push({ executable, args });
-      if (executable === "/usr/sbin/lsof") return { stdout: openFiles };
+      if (executable === "/usr/sbin/lsof") return { stdout: openFiles() };
       return { stdout: JSON.stringify([{ jsonStr: metadata }]) };
     },
   });
@@ -113,14 +114,21 @@ test("NetEase media provider resolves the open cache song without MediaRemote", 
     bundleId: "com.netease.163music",
     sourceTrackId: "2124385868",
     durationMs: 245_394,
-    positionMs: 116_697,
+    positionMs: 120_697,
     playbackRate: 1,
     updatedAt: NOW,
     error: null,
   });
+  now += 1_000;
+  offsetBytes += 400_000;
+  assert.equal((await provider.current()).positionMs, 121_697);
+  now += 1_000;
+  assert.equal((await provider.current()).positionMs, 122_697);
   assert.equal((await provider.current()).status, "playing");
   provider.noteControl("play-pause");
   assert.equal((await provider.current()).status, "paused");
+  now += 1_000;
+  assert.equal((await provider.current()).positionMs, 122_697);
   now += 5_001;
   assert.equal((await provider.current()).status, "paused");
   assert.equal(calls.filter((call) => call.executable === "/usr/bin/sqlite3").length, 1);

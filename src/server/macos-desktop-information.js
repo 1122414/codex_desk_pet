@@ -10,9 +10,10 @@ const PROCESS_TIMEOUT_MS = 5_000;
 const MAX_PROCESS_OUTPUT_BYTES = 64 * 1024;
 const MAX_TRACK_DURATION_SECONDS = 24 * 60 * 60;
 const NETEASE_PAUSE_DEBOUNCE_MS = 3_000;
-// NetEase reads several seconds of AAC data ahead of the audible playhead.
-// lsof exposes that decoder cursor, so using it directly advances lyrics early.
-const NETEASE_READ_AHEAD_MS = 6_000;
+// Only used once when the Bridge attaches to a song that is already in progress.
+// After that, lyrics follow a monotonic 1x clock instead of the bursty decoder cursor.
+const NETEASE_INITIAL_READ_AHEAD_MS = 2_000;
+const NETEASE_CURSOR_SEEK_THRESHOLD_MS = 12_000;
 const NETEASE_CONTROL_OVERRIDE_MS = 3_500;
 const MEDIA_ACTIONS = new Set(["play-pause", "next", "previous"]);
 const NETEASE_BUNDLE_ID = "com.netease.163music";
@@ -184,10 +185,7 @@ function normalizeNeteaseTrack(json, playback, previous, now) {
   const calculatedPosition = Math.round(
     playback.offsetBytes / playback.sizeBytes * durationMs,
   );
-  const positionMs = Math.max(
-    0,
-    Math.min(durationMs, calculatedPosition - NETEASE_READ_AHEAD_MS),
-  );
+  const positionMs = Math.max(0, Math.min(durationMs, calculatedPosition));
   const sameSample = previous?.songId === playback.songId;
   const offsetChanged = sameSample && previous.offsetBytes !== playback.offsetBytes;
   const lastProgressAt = !sameSample || offsetChanged
@@ -224,11 +222,23 @@ export class MacosNeteaseMediaProvider {
     this.cachedTrack = null;
     this.lastMedia = null;
     this.controlOverride = null;
+    this.playbackClock = null;
+    this.expectTrackStart = false;
   }
 
   noteControl(action) {
     const now = this.now();
     if (action === "play-pause" && this.lastMedia?.title) {
+      if (this.playbackClock?.status === "playing") {
+        this.playbackClock.positionMs = Math.min(
+          this.lastMedia.durationMs,
+          this.playbackClock.positionMs + Math.max(0, now - this.playbackClock.updatedAt),
+        );
+      }
+      if (this.playbackClock) {
+        this.playbackClock.updatedAt = now;
+        this.playbackClock.status = this.lastMedia.status === "playing" ? "paused" : "playing";
+      }
       this.controlOverride = {
         songId: this.lastMedia.sourceTrackId,
         status: this.lastMedia.status === "playing" ? "paused" : "playing",
@@ -241,7 +251,43 @@ export class MacosNeteaseMediaProvider {
       this.previousPlayback = null;
       this.cachedTrack = null;
       this.lastMedia = null;
+      this.playbackClock = null;
+      this.expectTrackStart = true;
     }
+  }
+
+  #stabilizePosition(media) {
+    const now = media.updatedAt;
+    const cursorPositionMs = media.positionMs;
+    const previous = this.playbackClock;
+    const trackChanged = previous !== null && previous.songId !== media.sourceTrackId;
+    let positionMs;
+    if (previous === null || trackChanged) {
+      positionMs = this.expectTrackStart || trackChanged
+        ? 0
+        : Math.max(0, cursorPositionMs - NETEASE_INITIAL_READ_AHEAD_MS);
+    } else {
+      const elapsedMs = Math.max(0, now - previous.updatedAt);
+      const expectedAdvanceMs = previous.status === "playing" ? elapsedMs : 0;
+      positionMs = previous.positionMs + expectedAdvanceMs;
+      const cursorDeltaMs = cursorPositionMs - previous.cursorPositionMs;
+      if (
+        Math.abs(cursorDeltaMs - expectedAdvanceMs) > NETEASE_CURSOR_SEEK_THRESHOLD_MS &&
+        Math.abs(cursorDeltaMs) > NETEASE_CURSOR_SEEK_THRESHOLD_MS
+      ) {
+        positionMs += cursorDeltaMs - expectedAdvanceMs;
+      }
+    }
+    positionMs = Math.max(0, Math.min(media.durationMs, Math.round(positionMs)));
+    this.playbackClock = {
+      songId: media.sourceTrackId,
+      cursorPositionMs,
+      positionMs,
+      status: media.status,
+      updatedAt: now,
+    };
+    this.expectTrackStart = false;
+    return { ...media, positionMs };
   }
 
   async current() {
@@ -319,8 +365,9 @@ export class MacosNeteaseMediaProvider {
     } else if (this.controlOverride) {
       this.controlOverride = null;
     }
-    this.lastMedia = media;
-    return media;
+    const stabilized = this.#stabilizePosition(media);
+    this.lastMedia = stabilized;
+    return stabilized;
   }
 
   async #isRunning() {
