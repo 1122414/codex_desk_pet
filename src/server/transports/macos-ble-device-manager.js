@@ -43,6 +43,8 @@ async function runCompiler(source, target) {
         "-O",
         "-mmacosx-version-min=12.0",
         "-framework",
+        "AppKit",
+        "-framework",
         "CoreBluetooth",
         "-framework",
         "CoreLocation",

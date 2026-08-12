@@ -1,5 +1,6 @@
 #import <CoreBluetooth/CoreBluetooth.h>
 #import <CoreLocation/CoreLocation.h>
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #include <errno.h>
 #include <dlfcn.h>
@@ -175,19 +176,35 @@ static int ReadNowPlaying(void) {
 
 static int SendMediaCommand(NSString *action) {
   NSDictionary<NSString *, NSNumber *> *commands = @{
-    @"play-pause" : @2,
-    @"next" : @4,
-    @"previous" : @5,
+    @"play-pause" : @16,
+    @"next" : @17,
+    @"previous" : @18,
   };
-  NSNumber *command = commands[action];
-  if (command == nil) return EXIT_FAILURE;
-  void *handle = dlopen(MediaRemotePath, RTLD_LAZY | RTLD_LOCAL);
-  if (handle == NULL) return EXIT_FAILURE;
-  MediaRemoteSendCommand sendCommand =
-      dlsym(handle, "MRMediaRemoteSendCommand");
-  const BOOL sent = sendCommand != NULL && sendCommand(command.integerValue, NULL);
-  dlclose(handle);
-  if (!sent) return EXIT_FAILURE;
+  NSNumber *key = commands[action];
+  if (key == nil) return EXIT_FAILURE;
+  const NSInteger keyCode = key.integerValue;
+  NSEvent *down = [NSEvent otherEventWithType:NSEventTypeSystemDefined
+      location:NSZeroPoint
+      modifierFlags:(NSEventModifierFlags)0xa00
+      timestamp:0
+      windowNumber:0
+      context:nil
+      subtype:8
+      data1:(keyCode << 16) | (0xa << 8)
+      data2:-1];
+  NSEvent *up = [NSEvent otherEventWithType:NSEventTypeSystemDefined
+      location:NSZeroPoint
+      modifierFlags:(NSEventModifierFlags)0xb00
+      timestamp:0
+      windowNumber:0
+      context:nil
+      subtype:8
+      data1:(keyCode << 16) | (0xb << 8)
+      data2:-1];
+  if (down.CGEvent == NULL || up.CGEvent == NULL) return EXIT_FAILURE;
+  CGEventPost(kCGHIDEventTap, down.CGEvent);
+  usleep(80 * 1000);
+  CGEventPost(kCGHIDEventTap, up.CGEvent);
   Emit(@{@"type" : @"media-command", @"action" : action, @"ok" : @YES});
   return EXIT_SUCCESS;
 }

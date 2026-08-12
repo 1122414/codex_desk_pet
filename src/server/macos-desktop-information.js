@@ -10,6 +10,10 @@ const PROCESS_TIMEOUT_MS = 5_000;
 const MAX_PROCESS_OUTPUT_BYTES = 64 * 1024;
 const MAX_TRACK_DURATION_SECONDS = 24 * 60 * 60;
 const NETEASE_PAUSE_DEBOUNCE_MS = 3_000;
+// NetEase reads roughly ten seconds of AAC data ahead of the audible playhead.
+// lsof exposes that decoder cursor, so using it directly advances lyrics early.
+const NETEASE_READ_AHEAD_MS = 10_000;
+const NETEASE_CONTROL_OVERRIDE_MS = 3_500;
 const MEDIA_ACTIONS = new Set(["play-pause", "next", "previous"]);
 const NETEASE_BUNDLE_ID = "com.netease.163music";
 const NETEASE_PROCESS_NAME = "NeteaseMusic";
@@ -180,7 +184,10 @@ function normalizeNeteaseTrack(json, playback, previous, now) {
   const calculatedPosition = Math.round(
     playback.offsetBytes / playback.sizeBytes * durationMs,
   );
-  const positionMs = Math.max(0, Math.min(durationMs, calculatedPosition));
+  const positionMs = Math.max(
+    0,
+    Math.min(durationMs, calculatedPosition - NETEASE_READ_AHEAD_MS),
+  );
   const sameSample = previous?.songId === playback.songId;
   const offsetChanged = sameSample && previous.offsetBytes !== playback.offsetBytes;
   const lastProgressAt = !sameSample || offsetChanged
@@ -215,6 +222,26 @@ export class MacosNeteaseMediaProvider {
     this.now = now;
     this.previousPlayback = null;
     this.cachedTrack = null;
+    this.lastMedia = null;
+    this.controlOverride = null;
+  }
+
+  noteControl(action) {
+    const now = this.now();
+    if (action === "play-pause" && this.lastMedia?.title) {
+      this.controlOverride = {
+        songId: this.lastMedia.sourceTrackId,
+        status: this.lastMedia.status === "playing" ? "paused" : "playing",
+        expiresAt: now + NETEASE_CONTROL_OVERRIDE_MS,
+      };
+      return;
+    }
+    if (action === "next" || action === "previous") {
+      this.controlOverride = null;
+      this.previousPlayback = null;
+      this.cachedTrack = null;
+      this.lastMedia = null;
+    }
   }
 
   async current() {
@@ -283,6 +310,16 @@ export class MacosNeteaseMediaProvider {
       : this.previousPlayback.lastProgressAt ?? media.updatedAt;
     this.previousPlayback = { ...playback, lastProgressAt };
     if (!media) throw new Error("网易云当前曲目信息不完整");
+    if (
+      this.controlOverride?.songId === media.sourceTrackId &&
+      media.updatedAt < this.controlOverride.expiresAt
+    ) {
+      media.status = this.controlOverride.status;
+      media.playbackRate = media.status === "playing" ? 1 : 0;
+    } else if (this.controlOverride) {
+      this.controlOverride = null;
+    }
+    this.lastMedia = media;
     return media;
   }
 
@@ -347,6 +384,7 @@ export class MacosMediaProvider {
     const result = await this.runProcess(helper, ["--media-command", action]);
     const value = parseHelperMessage(result?.stdout ?? result, "media-command");
     if (value.ok !== true || value.action !== action) throw new Error("Mac 没有确认媒体控制");
+    this.neteaseProvider.noteControl?.(action);
     return { action, message: "媒体控制已发送" };
   }
 }

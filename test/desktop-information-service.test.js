@@ -113,12 +113,14 @@ test("NetEase media provider resolves the open cache song without MediaRemote", 
     bundleId: "com.netease.163music",
     sourceTrackId: "2124385868",
     durationMs: 245_394,
-    positionMs: 122_697,
+    positionMs: 112_697,
     playbackRate: 1,
     updatedAt: NOW,
     error: null,
   });
   assert.equal((await provider.current()).status, "playing");
+  provider.noteControl("play-pause");
+  assert.equal((await provider.current()).status, "paused");
   now += 5_001;
   assert.equal((await provider.current()).status, "paused");
   assert.equal(calls.filter((call) => call.executable === "/usr/bin/sqlite3").length, 1);
