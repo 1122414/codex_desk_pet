@@ -5,6 +5,7 @@ import {
   LrcLibLyricsClient,
   MacosClipboardProvider,
   MacosMediaProvider,
+  MacosNeteaseMediaProvider,
   MacosSystemStatusProvider,
   clipboardKind,
   isSensitiveClipboardText,
@@ -12,6 +13,7 @@ import {
   parseBatteryStatus,
   parseDiskUsage,
   parseMemoryPressure,
+  parseNeteaseOpenFiles,
   parseSyncedLyrics,
 } from "../src/server/macos-desktop-information.js";
 
@@ -22,6 +24,7 @@ test("macOS media provider normalizes bounded Now Playing data and fixed control
   const provider = new MacosMediaProvider({
     platform: "darwin",
     buildHelper: async () => "/tmp/helper",
+    neteaseProvider: { current: async () => null },
     now: () => NOW,
     runProcess: async (executable, args) => {
       calls.push({ executable, args });
@@ -62,6 +65,117 @@ test("macOS media provider normalizes bounded Now Playing data and fixed control
   ]);
   await assert.rejects(() => provider.control("volume-up"), /动作无效/);
   assert.equal(normalizeMediaOutput('{"type":"media","status":"idle"}', NOW).status, "idle");
+});
+
+test("NetEase media provider resolves the open cache song without MediaRemote", async () => {
+  const openFiles = [
+    "p123",
+    "f81",
+    "ar",
+    "s8000000",
+    "o0t4000000",
+    "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/2124385868-_-_320-_-_0123456789abcdef.uc!",
+    "f82",
+    "aw",
+    "s8000000",
+    "o0t8000000",
+    "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/2124385868-_-_320-_-_0123456789abcdef.uc!",
+  ].join("\n");
+  assert.deepEqual(parseNeteaseOpenFiles(openFiles), {
+    songId: "2124385868",
+    bitrateKbps: 320,
+    offsetBytes: 4_000_000,
+    sizeBytes: 8_000_000,
+  });
+  const metadata = JSON.stringify({
+    name: "如果爱忘了 (live)",
+    duration: 245_394,
+    artists: [{ name: "汪苏泷" }, { name: "单依纯" }],
+    album: { name: "声生不息·家年华 第12期" },
+  });
+  const calls = [];
+  const provider = new MacosNeteaseMediaProvider({
+    platform: "darwin",
+    homeDirectory: "/Users/tester",
+    now: () => NOW,
+    runProcess: async (executable, args) => {
+      calls.push({ executable, args });
+      if (executable === "/usr/sbin/lsof") return { stdout: openFiles };
+      return { stdout: JSON.stringify([{ jsonStr: metadata }]) };
+    },
+  });
+  assert.deepEqual(await provider.current(), {
+    status: "playing",
+    title: "如果爱忘了 (live)",
+    artist: "汪苏泷 / 单依纯",
+    album: "声生不息·家年华 第12期",
+    bundleId: "com.netease.163music",
+    sourceTrackId: "2124385868",
+    durationMs: 245_394,
+    positionMs: 100_000,
+    playbackRate: 1,
+    updatedAt: NOW,
+    error: null,
+  });
+  assert.equal((await provider.current()).status, "paused");
+  assert.equal(calls.filter((call) => call.executable === "/usr/bin/sqlite3").length, 1);
+});
+
+test("media provider skips denied MediaRemote while NetEase is running", async () => {
+  let helperBuilds = 0;
+  const neteaseMedia = {
+    status: "idle", title: "", artist: "", album: "",
+    bundleId: "com.netease.163music", durationMs: 0, positionMs: 0,
+    playbackRate: 0, updatedAt: NOW, error: null,
+  };
+  const provider = new MacosMediaProvider({
+    platform: "darwin",
+    buildHelper: async () => { helperBuilds += 1; return "/tmp/helper"; },
+    neteaseProvider: { current: async () => neteaseMedia },
+  });
+  assert.deepEqual(await provider.current(), neteaseMedia);
+  assert.equal(helperBuilds, 0);
+});
+
+test("NetEase media provider accepts valid lsof records emitted with status one", async () => {
+  const lsofOutput = [
+    "p123", "f9", "ar", "s1000000", "o0t500000",
+    "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/42-_-_320-_-_0123456789abcdef.uc!",
+  ].join("\n");
+  const provider = new MacosNeteaseMediaProvider({
+    platform: "darwin",
+    homeDirectory: "/Users/tester",
+    now: () => NOW,
+    runProcess: async (executable) => {
+      if (executable === "/usr/sbin/lsof") {
+        const error = new Error("Command failed");
+        error.code = 1;
+        error.stdout = lsofOutput;
+        throw error;
+      }
+      return { stdout: JSON.stringify([{ jsonStr: JSON.stringify({
+        name: "歌曲", duration: 100_000,
+        artists: [{ name: "歌手" }], album: { name: "专辑" },
+      }) }]) };
+    },
+  });
+  assert.equal((await provider.current()).title, "歌曲");
+});
+
+test("NetEase media provider keeps an idle app away from denied MediaRemote", async () => {
+  const provider = new MacosNeteaseMediaProvider({
+    platform: "darwin",
+    homeDirectory: "/Users/tester",
+    now: () => NOW,
+    runProcess: async () => {
+      return { stdout: "p123\ncNeteaseMusic\nfcwd\n" };
+    },
+  });
+  assert.deepEqual(await provider.current(), {
+    status: "idle", title: "", artist: "", album: "",
+    bundleId: "com.netease.163music", durationMs: 0, positionMs: 0,
+    playbackRate: 0, updatedAt: NOW, error: null,
+  });
 });
 
 test("clipboard provider hides common secrets and only writes validated text", async () => {
@@ -177,6 +291,29 @@ test("LRCLIB client parses synchronized and plain lyric responses", async () => 
   });
   assert.equal(requestedUrl.hostname, "lrclib.net");
   assert.equal(requestedUrl.searchParams.get("duration"), "233");
+});
+
+test("lyrics client falls back to NetEase timed lyrics by bounded song id", async () => {
+  const urls = [];
+  const client = new LrcLibLyricsClient({
+    fetchJson: async (url) => {
+      urls.push(url);
+      if (url.hostname === "lrclib.net") throw new Error("HTTP 404");
+      return { lrc: { lyric: "[00:01.00]第一句\n[00:04.00]第二句" } };
+    },
+  });
+  assert.deepEqual(await client.find({
+    title: "歌曲 (live | 典藏)", artist: "歌手", album: "专辑",
+    bundleId: "com.netease.163music", sourceTrackId: "2155373481", durationMs: 233_000,
+  }), {
+    status: "synced",
+    lines: [
+      { startMs: 1_000, text: "第一句" },
+      { startMs: 4_000, text: "第二句" },
+    ],
+  });
+  assert.equal(urls[1].hostname, "music.163.com");
+  assert.equal(urls[1].searchParams.get("id"), "2155373481");
 });
 
 test("desktop information service keeps an in-memory clipboard shelf and lyric window", async (t) => {

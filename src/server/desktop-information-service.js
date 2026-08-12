@@ -23,7 +23,7 @@ function clipboardId(text) {
 }
 
 function mediaSignature(media) {
-  return [media.title, media.artist, media.album, media.durationMs].join("\u0000");
+  return [media.sourceTrackId, media.title, media.artist, media.album, media.durationMs].join("\u0000");
 }
 
 function lyricWindow(result, positionMs) {

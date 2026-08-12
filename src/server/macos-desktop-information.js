@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import os from "node:os";
 import { fetchBoundedJson } from "./bounded-https-client.js";
@@ -9,6 +10,8 @@ const PROCESS_TIMEOUT_MS = 5_000;
 const MAX_PROCESS_OUTPUT_BYTES = 64 * 1024;
 const MAX_TRACK_DURATION_SECONDS = 24 * 60 * 60;
 const MEDIA_ACTIONS = new Set(["play-pause", "next", "previous"]);
+const NETEASE_BUNDLE_ID = "com.netease.163music";
+const NETEASE_PROCESS_NAME = "NeteaseMusic";
 
 function compactText(value, maximumLength) {
   if (typeof value !== "string" || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) {
@@ -111,17 +114,198 @@ export function normalizeMediaOutput(output, now = Date.now()) {
   };
 }
 
+function processExitedWithoutMatch(error) {
+  return error?.code === 1 || error?.status === 1;
+}
+
+function lsofNumber(value) {
+  const text = String(value ?? "");
+  const number = text.startsWith("0t")
+    ? Number(text.slice(2))
+    : text.startsWith("0x")
+      ? Number.parseInt(text.slice(2), 16)
+      : Number(text);
+  return Number.isSafeInteger(number) && number >= 0 ? number : null;
+}
+
+function lsofFoundProcess(output) {
+  return /^p\d+$/mu.test(String(output ?? ""));
+}
+
+export function parseNeteaseOpenFiles(output) {
+  const candidates = [];
+  let record = null;
+  const finish = () => {
+    if (record?.access !== "r" || !record.path) return;
+    const match = basename(record.path).match(
+      /^(\d{1,40})-_-_(\d{2,4})-_-_[A-Fa-f0-9]{16,128}\.uc!$/u,
+    );
+    if (!match) return;
+    const offsetBytes = lsofNumber(record.offset);
+    const sizeBytes = lsofNumber(record.size);
+    const bitrateKbps = Number(match[2]);
+    if (offsetBytes === null || sizeBytes === null || sizeBytes <= 0 ||
+        !Number.isInteger(bitrateKbps) || bitrateKbps < 8 || bitrateKbps > 2_000) return;
+    candidates.push({ songId: match[1], bitrateKbps, offsetBytes, sizeBytes });
+  };
+  for (const line of String(output ?? "").split(/\r?\n/u)) {
+    if (line.startsWith("f")) {
+      finish();
+      record = {};
+    } else if (record && line.startsWith("a")) {
+      record.access = line.slice(1);
+    } else if (record && line.startsWith("o")) {
+      record.offset = line.slice(1);
+    } else if (record && line.startsWith("s")) {
+      record.size = line.slice(1);
+    } else if (record && line.startsWith("n")) {
+      record.path = line.slice(1);
+    }
+  }
+  finish();
+  return candidates.sort((left, right) => right.offsetBytes - left.offsetBytes)[0] ?? null;
+}
+
+function normalizeNeteaseTrack(json, playback, previous, now) {
+  if (!json || typeof json !== "object" || Array.isArray(json)) return null;
+  const title = compactText(json.name, 120);
+  const artists = Array.isArray(json.artists)
+    ? json.artists.map((artist) => compactText(artist?.name, 80)).filter(Boolean)
+    : [];
+  const artist = compactText(artists.join(" / "), 120);
+  const album = compactText(json.album?.name ?? json.album?.albumName, 120);
+  const durationMs = Math.round(finiteNumber(json.duration, 1, MAX_TRACK_DURATION_SECONDS * 1_000));
+  if (!title || !artist || !album || durationMs <= 0) return null;
+  const calculatedPosition = Math.round(playback.offsetBytes * 8 / playback.bitrateKbps);
+  const positionMs = Math.max(0, Math.min(durationMs, calculatedPosition));
+  const sameSample = previous?.songId === playback.songId;
+  const offsetChanged = sameSample && previous.offsetBytes !== playback.offsetBytes;
+  const status = !sameSample || offsetChanged ? "playing" : "paused";
+  return {
+    status,
+    title,
+    artist,
+    album,
+    bundleId: NETEASE_BUNDLE_ID,
+    sourceTrackId: playback.songId,
+    durationMs,
+    positionMs,
+    playbackRate: status === "playing" ? 1 : 0,
+    updatedAt: now,
+    error: null,
+  };
+}
+
+export class MacosNeteaseMediaProvider {
+  constructor({
+    platform = process.platform,
+    homeDirectory = os.homedir(),
+    runProcess = defaultRunProcess,
+    now = Date.now,
+  } = {}) {
+    this.platform = platform;
+    this.homeDirectory = homeDirectory;
+    this.runProcess = runProcess;
+    this.now = now;
+    this.previousPlayback = null;
+    this.cachedTrack = null;
+  }
+
+  async current() {
+    if (this.platform !== "darwin") return null;
+    const cacheDirectory = join(
+      this.homeDirectory,
+      "Library", "Application Support", NETEASE_BUNDLE_ID,
+      "Caches", "online_play_cache",
+    );
+    let playback;
+    try {
+      const result = await this.runProcess("/usr/sbin/lsof", [
+        "-Ffason", "-o", "-a", "-c", NETEASE_PROCESS_NAME, "+d", cacheDirectory,
+      ]);
+      playback = parseNeteaseOpenFiles(result?.stdout ?? result);
+    } catch (error) {
+      playback = parseNeteaseOpenFiles(error?.stdout);
+      if (!playback && !processExitedWithoutMatch(error)) throw error;
+    }
+    if (!playback) {
+      if (!await this.#isRunning()) return null;
+      this.previousPlayback = null;
+      this.cachedTrack = null;
+      return {
+        status: "idle", title: "", artist: "", album: "", bundleId: NETEASE_BUNDLE_ID,
+        durationMs: 0, positionMs: 0, playbackRate: 0,
+        updatedAt: this.now(), error: null,
+      };
+    }
+    let metadata;
+    if (this.cachedTrack?.songId === playback.songId) {
+      metadata = this.cachedTrack.metadata;
+    } else {
+      const databasePath = join(
+        this.homeDirectory,
+        "Library", "Application Support", NETEASE_BUNDLE_ID,
+        "Documents", "storage", "sqlite_storage.sqlite3",
+      );
+      const query = `SELECT COALESCE(` +
+        `(SELECT jsonStr FROM dbTrack WHERE id='${playback.songId}'),` +
+        `(SELECT jsonStr FROM historyTracks WHERE id='${playback.songId}')` +
+        `) AS jsonStr;`;
+      const result = await this.runProcess("/usr/bin/sqlite3", ["-json", databasePath, query]);
+      let rows;
+      try {
+        rows = JSON.parse(String(result?.stdout ?? result));
+      } catch {
+        throw new Error("网易云本地曲目信息格式无效");
+      }
+      try {
+        metadata = JSON.parse(rows?.[0]?.jsonStr ?? "null");
+      } catch {
+        throw new Error("网易云本地曲目元数据无效");
+      }
+      this.cachedTrack = { songId: playback.songId, metadata };
+    }
+    const media = normalizeNeteaseTrack(
+      metadata,
+      playback,
+      this.previousPlayback,
+      this.now(),
+    );
+    this.previousPlayback = playback;
+    if (!media) throw new Error("网易云当前曲目信息不完整");
+    return media;
+  }
+
+  async #isRunning() {
+    try {
+      const result = await this.runProcess("/usr/sbin/lsof", [
+        "-Fpc", "-a", "-c", NETEASE_PROCESS_NAME, "-d", "cwd",
+      ]);
+      return lsofFoundProcess(result?.stdout ?? result);
+    } catch (error) {
+      if (processExitedWithoutMatch(error)) return lsofFoundProcess(error?.stdout);
+      throw error;
+    }
+  }
+}
+
 export class MacosMediaProvider {
   constructor({
     platform = process.platform,
     buildHelper = buildMacBleHelper,
     runProcess = defaultRunProcess,
     now = Date.now,
+    neteaseProvider,
   } = {}) {
     this.platform = platform;
     this.buildHelper = buildHelper;
     this.runProcess = runProcess;
     this.now = now;
+    this.neteaseProvider = neteaseProvider ?? new MacosNeteaseMediaProvider({
+      platform,
+      runProcess,
+      now,
+    });
   }
 
   async current() {
@@ -139,6 +323,8 @@ export class MacosMediaProvider {
         error: "当前播放状态只支持 macOS",
       };
     }
+    const netease = await this.neteaseProvider.current();
+    if (netease) return netease;
     const helper = await this.buildHelper();
     const result = await this.runProcess(helper, ["--media"]);
     return normalizeMediaOutput(result?.stdout ?? result, this.now());
@@ -409,7 +595,29 @@ export class LrcLibLyricsClient {
         .filter(Boolean)
         .slice(0, 100)
         .map((text, index) => ({ startMs: index, text }));
-      return plain.length ? { status: "plain", lines: plain } : { status: "not-found", lines: [] };
+      if (plain.length) return { status: "plain", lines: plain };
+    } catch (error) {
+      if (!/HTTP 404/u.test(error.message) && track?.bundleId !== NETEASE_BUNDLE_ID) throw error;
+    }
+    const sourceTrackId = compactText(track?.sourceTrackId, 40);
+    if (track?.bundleId !== NETEASE_BUNDLE_ID || !/^\d{1,40}$/u.test(sourceTrackId)) {
+      return { status: "not-found", lines: [] };
+    }
+    const neteaseUrl = new URL("https://music.163.com/api/song/lyric");
+    neteaseUrl.searchParams.set("id", sourceTrackId);
+    neteaseUrl.searchParams.set("lv", "1");
+    neteaseUrl.searchParams.set("kv", "1");
+    neteaseUrl.searchParams.set("tv", "-1");
+    try {
+      const result = await this.fetchJson(neteaseUrl, {
+        timeoutMs: 8_000,
+        maximumBytes: 256 * 1024,
+      });
+      if (result?.nolyric === true) return { status: "instrumental", lines: [] };
+      const synced = parseSyncedLyrics(result?.lrc?.lyric);
+      return synced.length
+        ? { status: "synced", lines: synced }
+        : { status: "not-found", lines: [] };
     } catch (error) {
       if (/HTTP 404/u.test(error.message)) return { status: "not-found", lines: [] };
       throw error;
