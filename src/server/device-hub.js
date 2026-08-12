@@ -41,6 +41,7 @@ function compactDeviceMediaText(value, maximumLength) {
 
 export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}) {
   if (!assistant || typeof assistant !== "object") return assistant;
+  const maximumLyricLength = lowBandwidth ? 36 : 72;
   const activeEventId = assistant.event?.id ?? null;
   const compacted = {
     eventSpeechEnabled: assistant.eventSpeechEnabled === true,
@@ -130,7 +131,7 @@ export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}
       lyricsStatus: assistant.media?.lyricsStatus,
       lyricLines: (assistant.media?.lyricLines ?? []).slice(0, 5).map((line) => ({
         startMs: line.startMs,
-        text: compactDeviceMediaText(line.text, 24),
+        text: compactDeviceMediaText(line.text, maximumLyricLength),
         active: line.active === true,
       })),
       updatedAt: assistant.media?.updatedAt,

@@ -1,5 +1,8 @@
 import { execFile, spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { access } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { Transform } from "node:stream";
 import { promisify } from "node:util";
 import os from "node:os";
 import { fetchBoundedJson } from "./bounded-https-client.js";
@@ -18,6 +21,8 @@ const NETEASE_CONTROL_OVERRIDE_MS = 3_500;
 const MEDIA_ACTIONS = new Set(["play-pause", "next", "previous"]);
 const NETEASE_BUNDLE_ID = "com.netease.163music";
 const NETEASE_PROCESS_NAME = "NeteaseMusic";
+const NETEASE_CACHE_XOR_BYTE = 0xa3;
+const FFMPEG_PROBE_PATHS = ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"];
 
 function compactText(value, maximumLength) {
   if (typeof value !== "string" || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) {
@@ -138,7 +143,7 @@ function lsofFoundProcess(output) {
   return /^p\d+$/mu.test(String(output ?? ""));
 }
 
-export function parseNeteaseOpenFiles(output) {
+function parseNeteaseOpenFileCandidates(output) {
   const candidates = [];
   let record = null;
   const finish = () => {
@@ -152,7 +157,13 @@ export function parseNeteaseOpenFiles(output) {
     const bitrateKbps = Number(match[2]);
     if (offsetBytes === null || sizeBytes === null || sizeBytes <= 0 ||
         !Number.isInteger(bitrateKbps) || bitrateKbps < 8 || bitrateKbps > 2_000) return;
-    candidates.push({ songId: match[1], bitrateKbps, offsetBytes, sizeBytes });
+    candidates.push({
+      songId: match[1],
+      bitrateKbps,
+      offsetBytes,
+      sizeBytes,
+      cachePath: record.path,
+    });
   };
   for (const line of String(output ?? "").split(/\r?\n/u)) {
     if (line.startsWith("f")) {
@@ -169,10 +180,99 @@ export function parseNeteaseOpenFiles(output) {
     }
   }
   finish();
-  return candidates.sort((left, right) => right.offsetBytes - left.offsetBytes)[0] ?? null;
+  return candidates;
 }
 
-function normalizeNeteaseTrack(json, playback, previous, now) {
+export function parseNeteaseOpenFiles(output) {
+  const selected = parseNeteaseOpenFileCandidates(output)
+    .sort((left, right) => right.offsetBytes - left.offsetBytes)[0];
+  if (!selected) return null;
+  const { cachePath: _cachePath, ...playback } = selected;
+  return playback;
+}
+
+async function defaultProbeNeteasePosition(playback) {
+  try {
+    await access(playback.cachePath);
+  } catch {
+    return null;
+  }
+  let executable = null;
+  for (const candidate of FFMPEG_PROBE_PATHS) {
+    try {
+      await access(candidate);
+      executable = candidate;
+      break;
+    } catch {
+      // ffprobe is optional; byte-ratio positioning remains the fallback.
+    }
+  }
+  if (!executable) return null;
+  return new Promise((resolve) => {
+    let settled = false;
+    let input = null;
+    let remainder = "";
+    let nearest = null;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      input?.destroy();
+      resolve(value);
+    };
+    const child = spawn(executable, [
+      "-v", "error",
+      "-f", "mov",
+      "-select_streams", "a:0",
+      "-show_entries", "packet=pts_time,pos",
+      "-of", "csv=p=0",
+      "pipe:0",
+    ], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      finish(null);
+    }, PROCESS_TIMEOUT_MS);
+    const parseLines = (lines) => {
+      for (const line of lines) {
+        const [ptsText, positionText] = line.split(",");
+        const ptsMs = Math.round(Number(ptsText) * 1_000);
+        const position = Number(positionText);
+        if (!Number.isFinite(ptsMs) || !Number.isSafeInteger(position)) continue;
+        const distance = Math.abs(position - playback.offsetBytes);
+        if (!nearest || distance < nearest.distance) nearest = { ptsMs, distance };
+      }
+    };
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      remainder += chunk;
+      const lines = remainder.split("\n");
+      remainder = lines.pop() ?? "";
+      parseLines(lines);
+    });
+    child.once("error", () => finish(null));
+    child.stdin.on("error", () => {});
+    child.once("close", (code) => {
+      parseLines([remainder]);
+      finish(code === 0 && nearest ? nearest.ptsMs : null);
+    });
+    const decrypt = new Transform({
+      transform(chunk, _encoding, callback) {
+        for (let index = 0; index < chunk.length; index += 1) {
+          chunk[index] ^= NETEASE_CACHE_XOR_BYTE;
+        }
+        callback(null, chunk);
+      },
+    });
+    input = createReadStream(playback.cachePath);
+    input.once("error", () => {
+      child.kill("SIGTERM");
+      finish(null);
+    });
+    input.pipe(decrypt).pipe(child.stdin);
+  });
+}
+
+function normalizeNeteaseTrack(json, playback, previous, now, probedPositionMs = null) {
   if (!json || typeof json !== "object" || Array.isArray(json)) return null;
   const title = compactText(json.name, 120);
   const artists = Array.isArray(json.artists)
@@ -184,9 +284,9 @@ function normalizeNeteaseTrack(json, playback, previous, now) {
   // Cloud and locally imported songs can legitimately omit artist and album
   // metadata while still exposing a stable song id, title, and duration.
   if (!title || durationMs <= 0) return null;
-  const calculatedPosition = Math.round(
-    playback.offsetBytes / playback.sizeBytes * durationMs,
-  );
+  const calculatedPosition = Number.isFinite(probedPositionMs)
+    ? Math.round(probedPositionMs)
+    : Math.round(playback.offsetBytes / playback.sizeBytes * durationMs);
   const positionMs = Math.max(0, Math.min(durationMs, calculatedPosition));
   const sameSample = previous?.songId === playback.songId;
   const offsetChanged = sameSample && previous.offsetBytes !== playback.offsetBytes;
@@ -214,11 +314,13 @@ export class MacosNeteaseMediaProvider {
     platform = process.platform,
     homeDirectory = os.homedir(),
     runProcess = defaultRunProcess,
+    probePosition = defaultProbeNeteasePosition,
     now = Date.now,
   } = {}) {
     this.platform = platform;
     this.homeDirectory = homeDirectory;
     this.runProcess = runProcess;
+    this.probePosition = probePosition;
     this.now = now;
     this.previousPlayback = null;
     this.cachedTrack = null;
@@ -226,6 +328,34 @@ export class MacosNeteaseMediaProvider {
     this.controlOverride = null;
     this.playbackClock = null;
     this.expectTrackStart = false;
+    this.openFileOffsets = new Map();
+    this.activeCachePath = null;
+  }
+
+  #selectPlayback(candidates) {
+    if (candidates.length === 0) {
+      this.openFileOffsets.clear();
+      this.activeCachePath = null;
+      return null;
+    }
+    const active = candidates.find(({ cachePath }) => cachePath === this.activeCachePath);
+    const progressing = candidates.map((candidate) => ({
+      candidate,
+      delta: candidate.offsetBytes - (this.openFileOffsets.get(candidate.cachePath) ?? candidate.offsetBytes),
+    })).filter(({ delta }) => delta > 0);
+    let selected;
+    if (progressing.length > 0) {
+      selected = progressing.find(({ candidate }) => candidate.cachePath === this.activeCachePath)
+        ?.candidate ?? progressing.sort((left, right) => right.delta - left.delta)[0].candidate;
+    } else {
+      selected = active ?? candidates.sort((left, right) => right.offsetBytes - left.offsetBytes)[0];
+    }
+    this.openFileOffsets = new Map(candidates.map((candidate) => [
+      candidate.cachePath,
+      candidate.offsetBytes,
+    ]));
+    this.activeCachePath = selected.cachePath;
+    return selected;
   }
 
   noteControl(action) {
@@ -258,16 +388,18 @@ export class MacosNeteaseMediaProvider {
     }
   }
 
-  #stabilizePosition(media) {
+  #stabilizePosition(media, { accurateInitialPosition = false } = {}) {
     const now = media.updatedAt;
     const cursorPositionMs = media.positionMs;
     const previous = this.playbackClock;
     const trackChanged = previous !== null && previous.songId !== media.sourceTrackId;
     let positionMs;
     if (previous === null || trackChanged) {
-      positionMs = this.expectTrackStart || trackChanged
-        ? 0
-        : Math.max(0, cursorPositionMs - NETEASE_INITIAL_READ_AHEAD_MS);
+      positionMs = accurateInitialPosition
+        ? cursorPositionMs
+        : this.expectTrackStart || trackChanged
+          ? 0
+          : Math.max(0, cursorPositionMs - NETEASE_INITIAL_READ_AHEAD_MS);
     } else {
       const elapsedMs = Math.max(0, now - previous.updatedAt);
       const expectedAdvanceMs = previous.status === "playing" ? elapsedMs : 0;
@@ -304,9 +436,9 @@ export class MacosNeteaseMediaProvider {
       const result = await this.runProcess("/usr/sbin/lsof", [
         "-Ffason", "-o", "-a", "-c", NETEASE_PROCESS_NAME, "+d", cacheDirectory,
       ]);
-      playback = parseNeteaseOpenFiles(result?.stdout ?? result);
+      playback = this.#selectPlayback(parseNeteaseOpenFileCandidates(result?.stdout ?? result));
     } catch (error) {
-      playback = parseNeteaseOpenFiles(error?.stdout);
+      playback = this.#selectPlayback(parseNeteaseOpenFileCandidates(error?.stdout));
       if (!playback && !processExitedWithoutMatch(error)) throw error;
     }
     if (!playback) {
@@ -346,11 +478,21 @@ export class MacosNeteaseMediaProvider {
       }
       this.cachedTrack = { songId: playback.songId, metadata };
     }
+    const shouldProbePosition = this.playbackClock?.songId !== playback.songId;
+    let probedPositionMs = null;
+    if (shouldProbePosition) {
+      try {
+        probedPositionMs = await this.probePosition(playback);
+      } catch {
+        probedPositionMs = null;
+      }
+    }
     const media = normalizeNeteaseTrack(
       metadata,
       playback,
       this.previousPlayback,
       this.now(),
+      probedPositionMs,
     );
     if (!media) throw new Error("网易云当前曲目信息不完整");
     const lastProgressAt = this.previousPlayback?.songId !== playback.songId ||
@@ -367,7 +509,9 @@ export class MacosNeteaseMediaProvider {
     } else if (this.controlOverride) {
       this.controlOverride = null;
     }
-    const stabilized = this.#stabilizePosition(media);
+    const stabilized = this.#stabilizePosition(media, {
+      accurateInitialPosition: Number.isFinite(probedPositionMs),
+    });
     this.lastMedia = stabilized;
     return stabilized;
   }

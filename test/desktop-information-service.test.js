@@ -134,6 +134,71 @@ test("NetEase media provider resolves the open cache song without MediaRemote", 
   assert.equal(calls.filter((call) => call.executable === "/usr/bin/sqlite3").length, 1);
 });
 
+test("NetEase media provider follows the cache stream that is still advancing after a track change", async () => {
+  const cache = (songId, offsetBytes) => [
+    "f81", "ar", "s8000000", `o0t${offsetBytes}`,
+    `n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/${songId}-_-_320-_-_0123456789abcdef.uc!`,
+  ];
+  const frames = [
+    ["p123", ...cache("1001", 6_000_000)],
+    ["p123", ...cache("1001", 6_000_000), ...cache("1002", 100_000)],
+    ["p123", ...cache("1001", 6_000_000), ...cache("1002", 165_536)],
+  ];
+  let frame = 0;
+  let now = NOW;
+  const provider = new MacosNeteaseMediaProvider({
+    platform: "darwin",
+    homeDirectory: "/Users/tester",
+    now: () => now,
+    probePosition: async () => null,
+    runProcess: async (executable, args) => {
+      if (executable === "/usr/sbin/lsof") return { stdout: frames[frame].join("\n") };
+      const songId = args.at(-1).includes("1002") ? "1002" : "1001";
+      return { stdout: JSON.stringify([{ jsonStr: JSON.stringify({
+        name: `歌曲 ${songId}`,
+        duration: 200_000,
+        artists: [{ name: "歌手" }],
+        album: { name: "专辑" },
+      }) }]) };
+    },
+  });
+  assert.equal((await provider.current()).sourceTrackId, "1001");
+  frame += 1;
+  now += 750;
+  assert.equal((await provider.current()).sourceTrackId, "1001");
+  frame += 1;
+  now += 750;
+  const changed = await provider.current();
+  assert.equal(changed.sourceTrackId, "1002");
+  assert.equal(changed.title, "歌曲 1002");
+});
+
+test("NetEase media provider anchors an attached song to its decoded audio timestamp", async () => {
+  const lsofOutput = [
+    "p123", "f9", "ar", "s8000000", "o0t3000000",
+    "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/42-_-_320-_-_0123456789abcdef.uc!",
+  ].join("\n");
+  let probeCalls = 0;
+  const provider = new MacosNeteaseMediaProvider({
+    platform: "darwin",
+    homeDirectory: "/Users/tester",
+    now: () => NOW,
+    probePosition: async () => {
+      probeCalls += 1;
+      return 84_250;
+    },
+    runProcess: async (executable) => executable === "/usr/sbin/lsof"
+      ? { stdout: lsofOutput }
+      : { stdout: JSON.stringify([{ jsonStr: JSON.stringify({
+        name: "歌曲", duration: 200_000,
+        artists: [{ name: "歌手" }], album: { name: "专辑" },
+      }) }]) },
+  });
+  assert.equal((await provider.current()).positionMs, 84_250);
+  assert.equal((await provider.current()).positionMs, 84_250);
+  assert.equal(probeCalls, 1);
+});
+
 test("media provider skips denied MediaRemote while NetEase is running", async () => {
   let helperBuilds = 0;
   const neteaseMedia = {

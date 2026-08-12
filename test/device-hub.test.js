@@ -218,7 +218,7 @@ test("USB pairing provisions a secret and authenticated device commands update t
   }
   await waitFor(() => lastDeviceSnapshot?.assistant?.notifications?.length === 3, 2_000);
   assert.equal(Array.from(lastDeviceSnapshot.assistant.media.title).length, 32);
-  assert.equal(Array.from(lastDeviceSnapshot.assistant.media.lyricLines[0].text).length, 24);
+  assert.equal(Array.from(lastDeviceSnapshot.assistant.media.lyricLines[0].text).length, 72);
   assert.equal(Array.from(lastDeviceSnapshot.assistant.clipboard.items[0].preview).length, 32);
   assert.equal(Array.from(lastDeviceSnapshot.assistant.notifications[0].detail).length, 36);
   assert.equal(lastDeviceSnapshot.assistant.notifications.some(

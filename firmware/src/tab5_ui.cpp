@@ -1976,16 +1976,16 @@ void Tab5Ui::drawMusicPage(
     canvas_.drawRoundRect(472, 378, 756, 92, 20, border);
     canvas_.fillCircle(494, 424, 5, accent);
     canvas_.setFont(&fonts::efontCN_24);
-    canvas_.setTextSize(2);
+    canvas_.setTextSize(1);
     canvas_.setTextDatum(top_center);
     canvas_.setTextColor(kText, panel_light);
     drawWrapped(
         String(media.lyric_lines[active].text.c_str()),
         850,
-        393,
+        392,
         670,
         2,
-        38);
+        36);
     if (active + 1 < count) {
       canvas_.setFont(&fonts::efontCN_16);
       canvas_.setTextSize(1);
