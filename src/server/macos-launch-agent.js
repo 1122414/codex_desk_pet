@@ -98,6 +98,8 @@ export function buildMacosLaunchAgent({
     stringEntry("CODEX_DESK_BLE", bleEnabled),
     stringEntry("CODEX_DESK_DEVICE_HOST", "0.0.0.0"),
     stringEntry("HOME", homeDirectory),
+    stringEntry("LANG", "en_US.UTF-8"),
+    stringEntry("LC_CTYPE", "UTF-8"),
     stringEntry("NODE_ENV", "production"),
     stringEntry("PATH", path),
     "    </dict>",
