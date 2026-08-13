@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import test from "node:test";
 import { DesktopDisplayService } from "../src/server/desktop-display-service.js";
 
-class FakeCapture extends EventEmitter {
+class FakePointer extends EventEmitter {
   stopped = false;
 
   stop() {
@@ -14,32 +14,32 @@ class FakeCapture extends EventEmitter {
 class FakeHub extends EventEmitter {
   starts = [];
   stops = [];
-  frames = [];
+  pointers = [];
   sendResult = true;
 
-  async startDesktopStream(deviceId, options) {
+  async startPointerInput(deviceId, options) {
     this.starts.push({ deviceId, options });
     return { deviceId, streamId: options.streamId, transport: "usb" };
   }
 
-  sendDesktopFrame(deviceId, streamId, jpeg) {
-    this.frames.push({ deviceId, streamId, jpeg });
+  sendPointerInput(deviceId, streamId, pointer) {
+    this.pointers.push({ deviceId, streamId, pointer });
     return { sent: this.sendResult };
   }
 
-  async stopDesktopStream(deviceId, streamId) {
+  async stopPointerInput(deviceId, streamId) {
     this.stops.push({ deviceId, streamId });
     return { stopped: true };
   }
 }
 
-test("desktop display service starts a selected Mac display and reports sent and dropped frames", async () => {
+test("desktop display service routes Mac pointer events to the native Tab5 UI", async () => {
   const hub = new FakeHub();
-  const capture = new FakeCapture();
+  const pointer = new FakePointer();
   const captureProvider = {
     enabled: true,
     listDisplays: async () => [{ id: "7", name: "Tab5 Virtual", width: 1280, height: 720, x: 1280, y: 0 }],
-    startCapture: async () => capture,
+    startPointer: async () => pointer,
     close() {},
   };
   const service = new DesktopDisplayService({
@@ -49,42 +49,44 @@ test("desktop display service starts a selected Mac display and reports sent and
     now: () => 1_800_000_000_000,
   });
 
-  const started = await service.start({ deviceId: "tab5-desk-1", displayId: "7", fps: 15 });
+  const started = await service.start({ deviceId: "tab5-desk-1", displayId: "7", fps: 45 });
   assert.equal(started.state, "running");
   assert.equal(started.displayName, "Tab5 Virtual");
   assert.equal(started.transport, "usb");
   assert.equal(hub.starts[0].options.streamId, "1234567890abcdef");
 
-  capture.emit("frame", Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  assert.equal(started.mode, "pointer");
+  pointer.emit("pointer", { x: 120, y: 240, buttons: 0, inside: true });
   hub.sendResult = false;
-  capture.emit("frame", Buffer.from([0xff, 0xd8, 0x01, 0xff, 0xd9]));
-  assert.equal(service.status().framesSent, 1);
-  assert.equal(service.status().framesDropped, 1);
+  pointer.emit("pointer", { x: 120, y: 240, buttons: 1, inside: true });
+  assert.equal(service.status().eventsSent, 1);
+  assert.equal(service.status().eventsDropped, 1);
+  assert.equal(service.status().framesSent, 0);
 
   const stopped = await service.stop();
   assert.equal(stopped.state, "idle");
   assert.equal(stopped.stopped, true);
-  assert.equal(capture.stopped, true);
+  assert.equal(pointer.stopped, true);
   assert.deepEqual(hub.stops, [{ deviceId: "tab5-desk-1", streamId: "1234567890abcdef" }]);
   await service.close();
 });
 
-test("desktop display service restores capture when the USB device reconnects", async () => {
+test("desktop display service restores pointer routing when the USB device reconnects", async () => {
   const hub = new FakeHub();
-  const captures = [new FakeCapture(), new FakeCapture()];
-  let captureIndex = 0;
+  const pointers = [new FakePointer(), new FakePointer()];
+  let pointerIndex = 0;
   const service = new DesktopDisplayService({
     hub,
     captureProvider: {
       enabled: true,
       listDisplays: async () => [{ id: "9", name: "Virtual", width: 1280, height: 720, x: 0, y: 0 }],
-      startCapture: async () => captures[captureIndex++],
+      startPointer: async () => pointers[pointerIndex++],
       close() {},
     },
     streamIdFactory: () => "fedcba0987654321",
   });
   await service.start({ deviceId: "tab5-desk-2", displayId: "9" });
-  hub.emit("desktopStreamLost", {
+  hub.emit("pointerInputLost", {
     deviceId: "tab5-desk-2",
     streamId: "fedcba0987654321",
     error: "USB 已断开",
@@ -92,24 +94,24 @@ test("desktop display service restores capture when the USB device reconnects", 
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(service.status().state, "failed");
   assert.equal(service.status().error, "USB 已断开");
-  assert.equal(captures[0].stopped, true);
+  assert.equal(pointers[0].stopped, true);
   assert.equal(hub.stops.length, 0);
   hub.emit("deviceConnected", { deviceId: "tab5-desk-2", transport: "usb" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(service.status().state, "running");
   assert.equal(hub.starts.length, 2);
-  assert.equal(captures[1].stopped, false);
+  assert.equal(pointers[1].stopped, false);
   await service.close();
 });
 
-test("explicitly stopping a desktop display disables reconnect restoration", async () => {
+test("explicitly stopping pointer routing disables reconnect restoration", async () => {
   const hub = new FakeHub();
   const service = new DesktopDisplayService({
     hub,
     captureProvider: {
       enabled: true,
       listDisplays: async () => [{ id: "9", name: "Virtual", width: 1280, height: 720, x: 0, y: 0 }],
-      startCapture: async () => new FakeCapture(),
+      startPointer: async () => new FakePointer(),
       close() {},
     },
     streamIdFactory: () => "abcdef1234567890",
@@ -130,7 +132,7 @@ test("desktop display service rejects stale display selections before starting t
     captureProvider: {
       enabled: true,
       listDisplays: async () => [],
-      startCapture: async () => new FakeCapture(),
+      startPointer: async () => new FakePointer(),
       close() {},
     },
     streamIdFactory: () => "1111111111111111",
@@ -140,6 +142,26 @@ test("desktop display service rejects stale display selections before starting t
     /不存在/,
   );
   assert.equal(service.status().state, "failed");
+  assert.equal(hub.starts.length, 0);
+  await service.close();
+});
+
+test("desktop display service requires a 1280 by 720 virtual display", async () => {
+  const hub = new FakeHub();
+  const service = new DesktopDisplayService({
+    hub,
+    captureProvider: {
+      enabled: true,
+      listDisplays: async () => [{ id: "8", name: "Wrong", width: 1920, height: 1080, x: 0, y: 0 }],
+      startPointer: async () => new FakePointer(),
+      close() {},
+    },
+    streamIdFactory: () => "2222222222222222",
+  });
+  await assert.rejects(
+    service.start({ deviceId: "tab5-desk-4", displayId: "8" }),
+    /1280 × 720/,
+  );
   assert.equal(hub.starts.length, 0);
   await service.close();
 });

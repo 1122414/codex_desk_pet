@@ -101,6 +101,31 @@ test("macOS screen capture preserves a frame that races ahead of the ready marke
   capture.stop();
 });
 
+test("macOS mouse helper parses bounded pointer events without capturing frames", async () => {
+  const child = new FakeCaptureChild();
+  let actualArgs = null;
+  const captureProvider = new MacosScreenCapture({
+    enabled: true,
+    buildHelper: async () => "/tmp/CodexDeskScreenCapture",
+    spawnPointer: (_binary, args) => {
+      actualArgs = args;
+      queueMicrotask(() => child.stdout.write('{"type":"ready"}\n'));
+      return child;
+    },
+  });
+  const pointer = await captureProvider.startPointer({ displayId: "7", fps: 45 });
+  assert.deepEqual(actualArgs, ["--pointer", "7", "45"]);
+  const eventPromise = once(pointer, "pointer");
+  child.stdout.write('{"type":"pointer","x":63,"y":');
+  child.stdout.write('127,"buttons":1,"inside":true}\n');
+  const [event] = await eventPromise;
+  assert.deepEqual(event, { x: 63, y: 127, buttons: 1, inside: true });
+  const closePromise = once(pointer, "close");
+  pointer.stop();
+  await closePromise;
+  assert.equal(child.killed, true);
+});
+
 test("macOS screen capture rejects unsafe parameters before spawning", async () => {
   const capture = new MacosScreenCapture({ enabled: true });
   await assert.rejects(
@@ -110,5 +135,9 @@ test("macOS screen capture rejects unsafe parameters before spawning", async () 
   await assert.rejects(
     new MacosScreenCapture({ enabled: false }).listDisplays(),
     /仅支持 macOS/,
+  );
+  await assert.rejects(
+    capture.startPointer({ displayId: "7", fps: 120 }),
+    /参数无效/,
   );
 });

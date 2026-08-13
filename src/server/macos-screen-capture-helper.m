@@ -7,6 +7,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <math.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -59,6 +60,7 @@ static NSString *DisplayName(CGDirectDisplayID displayID) {
 static SCStream *activeStream = nil;
 static CaptureOutput *activeOutput = nil;
 static dispatch_queue_t activeFrameQueue = nil;
+static dispatch_source_t activePointerTimer = nil;
 
 @implementation CaptureOutput
 
@@ -116,37 +118,37 @@ static dispatch_queue_t activeFrameQueue = nil;
 @end
 
 static void ListDisplays(void) {
-  [SCShareableContent getShareableContentExcludingDesktopWindows:NO
-      onScreenWindowsOnly:NO
-      completionHandler:^(SCShareableContent *content, NSError *error) {
-        if (error != nil || content == nil) {
-          WriteError([NSString stringWithFormat:@"无法读取可捕获显示器：%@",
-              error.localizedDescription ?: @"未知错误"]);
-          exit(1);
-        }
-        NSMutableArray *displays = [NSMutableArray array];
-        for (SCDisplay *display in content.displays) {
-          [displays addObject:@{
-            @"id": [NSString stringWithFormat:@"%u", display.displayID],
-            @"name": DisplayName(display.displayID),
-            @"width": @(display.width),
-            @"height": @(display.height),
-            @"x": @(display.frame.origin.x),
-            @"y": @(display.frame.origin.y),
-          }];
-        }
-        NSError *jsonError = nil;
-        NSData *json = [NSJSONSerialization dataWithJSONObject:@{
-          @"type": @"displays",
-          @"displays": displays,
-        } options:0 error:&jsonError];
-        if (json == nil || jsonError != nil || !WriteAll(json.bytes, json.length) ||
-            !WriteAll("\n", 1)) {
-          WriteError(@"无法输出显示器列表");
-          exit(1);
-        }
-        exit(0);
-      }];
+  CGDirectDisplayID displayIDs[32];
+  uint32_t displayCount = 0;
+  const CGError listError = CGGetActiveDisplayList(32, displayIDs, &displayCount);
+  if (listError != kCGErrorSuccess) {
+    WriteError(@"无法读取 Mac 显示器列表");
+    exit(1);
+  }
+  NSMutableArray *displays = [NSMutableArray array];
+  for (uint32_t index = 0; index < displayCount; index += 1) {
+    const CGDirectDisplayID displayID = displayIDs[index];
+    const CGRect bounds = CGDisplayBounds(displayID);
+    [displays addObject:@{
+      @"id": [NSString stringWithFormat:@"%u", displayID],
+      @"name": DisplayName(displayID),
+      @"width": @((NSInteger)llround(bounds.size.width)),
+      @"height": @((NSInteger)llround(bounds.size.height)),
+      @"x": @((NSInteger)llround(bounds.origin.x)),
+      @"y": @((NSInteger)llround(bounds.origin.y)),
+    }];
+  }
+  NSError *jsonError = nil;
+  NSData *json = [NSJSONSerialization dataWithJSONObject:@{
+    @"type": @"displays",
+    @"displays": displays,
+  } options:0 error:&jsonError];
+  if (json == nil || jsonError != nil || !WriteAll(json.bytes, json.length) ||
+      !WriteAll("\n", 1)) {
+    WriteError(@"无法输出显示器列表");
+    exit(1);
+  }
+  exit(0);
 }
 
 static void CaptureDisplay(
@@ -218,6 +220,92 @@ static void CaptureDisplay(
       }];
 }
 
+static BOOL WritePointerMessage(
+    NSInteger x,
+    NSInteger y,
+    NSInteger buttons,
+    BOOL inside) {
+  char message[160];
+  const int length = snprintf(
+      message,
+      sizeof(message),
+      "{\"type\":\"pointer\",\"x\":%ld,\"y\":%ld,\"buttons\":%ld,\"inside\":%s}\n",
+      (long)x,
+      (long)y,
+      (long)buttons,
+      inside ? "true" : "false");
+  return length > 0 && (size_t)length < sizeof(message) &&
+      WriteAll(message, (size_t)length);
+}
+
+static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
+  if (!CGDisplayIsActive(displayID)) {
+    WriteError(@"所选虚拟显示器已不存在");
+    exit(1);
+  }
+  const CGRect bounds = CGDisplayBounds(displayID);
+  if (
+      !isfinite(bounds.origin.x) || !isfinite(bounds.origin.y) ||
+      llround(bounds.size.width) != 1280 || llround(bounds.size.height) != 720) {
+    WriteError(@"鼠标接入要求所选虚拟显示器为 1280 × 720");
+    exit(1);
+  }
+  if (!WriteAll("{\"type\":\"ready\"}\n", 17)) exit(0);
+
+  __block NSInteger lastX = 0;
+  __block NSInteger lastY = 0;
+  __block NSInteger lastButtons = 0;
+  __block BOOL lastInside = NO;
+  __block BOOL hasLast = NO;
+  __block CFAbsoluteTime lastSentAt = 0;
+  activePointerTimer = dispatch_source_create(
+      DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  const uint64_t interval = NSEC_PER_SEC / (uint64_t)fps;
+  dispatch_source_set_timer(
+      activePointerTimer,
+      dispatch_time(DISPATCH_TIME_NOW, 0),
+      interval,
+      1U * NSEC_PER_MSEC);
+  dispatch_source_set_event_handler(activePointerTimer, ^{
+    CGEventRef event = CGEventCreate(NULL);
+    if (event == NULL) return;
+    const CGPoint location = CGEventGetLocation(event);
+    CFRelease(event);
+    const BOOL inside = CGRectContainsPoint(bounds, location) &&
+        location.x < CGRectGetMaxX(bounds) &&
+        location.y < CGRectGetMaxY(bounds);
+    NSInteger x = lastX;
+    NSInteger y = lastY;
+    NSInteger buttons = 0;
+    if (inside) {
+      x = (NSInteger)floor(location.x - CGRectGetMinX(bounds));
+      y = (NSInteger)floor(location.y - CGRectGetMinY(bounds));
+      x = MAX(0, MIN(1279, x));
+      y = MAX(0, MIN(719, y));
+      buttons = CGEventSourceButtonState(
+          kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft) ? 1 : 0;
+    }
+    const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    const BOOL keepAlive = inside && now - lastSentAt >= 0.25;
+    if (
+        !hasLast || x != lastX || y != lastY || buttons != lastButtons ||
+        inside != lastInside || keepAlive) {
+      if (!WritePointerMessage(x, y, buttons, inside)) {
+        if (errno == EPIPE) exit(0);
+        WriteError(@"无法输出鼠标坐标");
+        exit(1);
+      }
+      lastX = x;
+      lastY = y;
+      lastButtons = buttons;
+      lastInside = inside;
+      hasLast = YES;
+      lastSentAt = now;
+    }
+  });
+  dispatch_resume(activePointerTimer);
+}
+
 static BOOL ParseUnsigned(const char *text, unsigned long long minimum,
                           unsigned long long maximum, unsigned long long *result) {
   if (text == NULL || *text == '\0') return NO;
@@ -236,6 +324,14 @@ int main(int argc, const char *argv[]) {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     if (argc == 2 && strcmp(argv[1], "--list") == 0) {
       ListDisplays();
+    } else if (argc == 4 && strcmp(argv[1], "--pointer") == 0) {
+      unsigned long long displayID = 0, fps = 0;
+      if (!ParseUnsigned(argv[2], 1, UINT32_MAX, &displayID) ||
+          !ParseUnsigned(argv[3], 15, 60, &fps)) {
+        WriteError(@"鼠标接入参数无效");
+        return 2;
+      }
+      MonitorPointer((CGDirectDisplayID)displayID, (NSInteger)fps);
     } else if (argc == 7 && strcmp(argv[1], "--capture") == 0) {
       unsigned long long displayID = 0, width = 0, height = 0, fps = 0;
       char *qualityEnd = NULL;
@@ -252,7 +348,7 @@ int main(int argc, const char *argv[]) {
       CaptureDisplay((CGDirectDisplayID)displayID, (size_t)width, (size_t)height,
           (NSInteger)fps, quality);
     } else {
-      WriteError(@"用法：--list 或 --capture DISPLAY_ID 1280 720 FPS QUALITY");
+      WriteError(@"用法：--list、--pointer DISPLAY_ID FPS 或 --capture DISPLAY_ID 1280 720 FPS QUALITY");
       return 2;
     }
     [NSApp run];

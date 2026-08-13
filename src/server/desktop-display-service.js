@@ -24,25 +24,26 @@ export class DesktopDisplayService extends EventEmitter {
     this.captureProvider = captureProvider;
     this.streamIdFactory = streamIdFactory;
     this.now = now;
-    this.onStreamLost = (details) => {
+    this.onPointerLost = (details) => {
       if (
         !this.#active ||
         details.deviceId !== this.#active.deviceId ||
         details.streamId !== this.#active.streamId
       ) return;
-      void this.#fail(new Error(details.error || "副屏设备链路已断开"), { stopDevice: false });
+      void this.#fail(new Error(details.error || "鼠标设备链路已断开"), { stopDevice: false });
     };
     this.onDeviceConnected = (details) => {
       if (!["usb", "wifi"].includes(details?.transport)) return;
       void this.#restartDesired(details?.deviceId);
     };
-    this.hub.on("desktopStreamLost", this.onStreamLost);
+    this.hub.on("pointerInputLost", this.onPointerLost);
     this.hub.on("deviceConnected", this.onDeviceConnected);
   }
 
   status() {
     return {
       available: this.captureProvider.enabled === true,
+      mode: "pointer",
       state: this.#state,
       deviceId: this.#active?.deviceId ?? null,
       displayId: this.#active?.display.id ?? null,
@@ -51,8 +52,10 @@ export class DesktopDisplayService extends EventEmitter {
       height: this.#active ? DESKTOP_FRAME.height : null,
       fps: this.#active?.fps ?? null,
       transport: this.#active?.transport ?? null,
-      framesSent: this.#active?.framesSent ?? 0,
-      framesDropped: this.#active?.framesDropped ?? 0,
+      eventsSent: this.#active?.eventsSent ?? 0,
+      eventsDropped: this.#active?.eventsDropped ?? 0,
+      framesSent: 0,
+      framesDropped: 0,
       startedAt: this.#active?.startedAt ?? null,
       error: this.#error,
     };
@@ -62,16 +65,16 @@ export class DesktopDisplayService extends EventEmitter {
     return this.captureProvider.listDisplays();
   }
 
-  async start({ deviceId, displayId, fps = 15 } = {}) {
+  async start({ deviceId, displayId, fps = 45 } = {}) {
     if (
       typeof deviceId !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(deviceId) ||
       typeof displayId !== "string" || !/^[1-9][0-9]{0,9}$/.test(displayId) ||
-      !Number.isInteger(fps) || fps < 5 || fps > 30
+      !Number.isInteger(fps) || fps < 15 || fps > 60
     ) {
-      throw new TypeError("副屏启动参数无效");
+      throw new TypeError("鼠标接入参数无效");
     }
     if (!["idle", "failed"].includes(this.#state) || this.#active) {
-      const error = new Error("副屏正在启动、运行或停止");
+      const error = new Error("鼠标接入正在启动、运行或停止");
       error.code = "DISPLAY_STATE_CONFLICT";
       throw error;
     }
@@ -81,7 +84,7 @@ export class DesktopDisplayService extends EventEmitter {
     const streamId = this.streamIdFactory();
     if (typeof streamId !== "string" || !/^[a-f0-9]{16}$/.test(streamId) || streamId === "0000000000000000") {
       this.#state = "failed";
-      this.#error = "无法创建安全的副屏会话";
+      this.#error = "无法创建安全的鼠标会话";
       throw new Error(this.#error);
     }
     let deviceStarted = false;
@@ -89,41 +92,41 @@ export class DesktopDisplayService extends EventEmitter {
       const displays = await this.listDisplays();
       const display = displays.find((candidate) => candidate.id === displayId);
       if (!display) throw new TypeError("选择的 Mac 显示器不存在，请刷新后重试");
-      const deviceStream = await this.hub.startDesktopStream(deviceId, {
+      if (display.width !== DESKTOP_FRAME.width || display.height !== DESKTOP_FRAME.height) {
+        throw new TypeError("鼠标接入要求选择 1280 × 720 的 Tab5 虚拟显示器");
+      }
+      const deviceStream = await this.hub.startPointerInput(deviceId, {
         streamId,
         fps,
         width: DESKTOP_FRAME.width,
         height: DESKTOP_FRAME.height,
       });
       deviceStarted = true;
-      const capture = await this.captureProvider.startCapture({
+      const pointer = await this.captureProvider.startPointer({
         displayId,
-        width: DESKTOP_FRAME.width,
-        height: DESKTOP_FRAME.height,
         fps,
-        quality: 0.45,
       });
       const active = {
-        capture,
+        pointer,
         deviceId,
         display,
         fps,
         streamId,
         transport: deviceStream?.transport ?? null,
-        framesSent: 0,
-        framesDropped: 0,
+        eventsSent: 0,
+        eventsDropped: 0,
         startedAt: this.now(),
       };
-      active.onFrame = (jpeg) => this.#sendFrame(active, jpeg);
-      active.onCaptureError = (error) => void this.#fail(error);
+      active.onPointer = (event) => this.#sendPointer(active, event);
+      active.onPointerError = (error) => void this.#fail(error);
       active.onClose = () => {
         if (this.#active === active && this.#state === "running") {
-          void this.#fail(new Error("Mac 屏幕捕获已停止"));
+          void this.#fail(new Error("Mac 鼠标监听已停止"));
         }
       };
-      capture.on("frame", active.onFrame);
-      capture.on("captureError", active.onCaptureError);
-      capture.once("close", active.onClose);
+      pointer.on("pointer", active.onPointer);
+      pointer.on("pointerError", active.onPointerError);
+      pointer.once("close", active.onClose);
       this.#active = active;
       this.#desired = { deviceId, displayId, fps };
       this.#state = "running";
@@ -131,7 +134,7 @@ export class DesktopDisplayService extends EventEmitter {
       return this.status();
     } catch (error) {
       if (deviceStarted) {
-        await this.hub.stopDesktopStream(deviceId, streamId).catch(() => {});
+        await this.hub.stopPointerInput(deviceId, streamId).catch(() => {});
       }
       this.#state = "failed";
       this.#error = String(error.message || error).slice(0, 500);
@@ -149,11 +152,11 @@ export class DesktopDisplayService extends EventEmitter {
       return { ...this.status(), stopped: false };
     }
     this.#state = "stopping";
-    this.#detachCapture(active);
-    active.capture.stop();
+    this.#detachPointer(active);
+    active.pointer.stop();
     this.#active = null;
     try {
-      const result = await this.hub.stopDesktopStream(active.deviceId, active.streamId);
+      const result = await this.hub.stopPointerInput(active.deviceId, active.streamId);
       this.#state = "idle";
       this.#error = null;
       this.emit("change", this.status());
@@ -168,17 +171,17 @@ export class DesktopDisplayService extends EventEmitter {
 
   async close() {
     await this.stop().catch(() => {});
-    this.hub.off("desktopStreamLost", this.onStreamLost);
+    this.hub.off("pointerInputLost", this.onPointerLost);
     this.hub.off("deviceConnected", this.onDeviceConnected);
     this.captureProvider.close();
   }
 
-  #sendFrame(active, jpeg) {
+  #sendPointer(active, pointer) {
     if (this.#active !== active || this.#state !== "running") return;
     try {
-      const result = this.hub.sendDesktopFrame(active.deviceId, active.streamId, jpeg);
-      if (result.sent) active.framesSent += 1;
-      else active.framesDropped += 1;
+      const result = this.hub.sendPointerInput(active.deviceId, active.streamId, pointer);
+      if (result.sent) active.eventsSent += 1;
+      else active.eventsDropped += 1;
     } catch (error) {
       void this.#fail(error);
     }
@@ -188,12 +191,12 @@ export class DesktopDisplayService extends EventEmitter {
     const active = this.#active;
     if (!active || ["failed", "stopping"].includes(this.#state)) return;
     this.#state = "failed";
-    this.#error = String(error?.message || error || "副屏已停止").slice(0, 500);
-    this.#detachCapture(active);
-    active.capture.stop();
+    this.#error = String(error?.message || error || "鼠标接入已停止").slice(0, 500);
+    this.#detachPointer(active);
+    active.pointer.stop();
     this.#active = null;
     if (stopDevice) {
-      await this.hub.stopDesktopStream(active.deviceId, active.streamId).catch(() => {});
+      await this.hub.stopPointerInput(active.deviceId, active.streamId).catch(() => {});
     }
     this.emit("change", this.status());
     this.emit("diagnostic", this.#error);
@@ -211,20 +214,20 @@ export class DesktopDisplayService extends EventEmitter {
     this.#restarting = true;
     try {
       await this.start(desired);
-      this.emit("diagnostic", "USB 副屏已在设备重连后自动恢复");
+      this.emit("diagnostic", "USB 鼠标接入已在设备重连后自动恢复");
     } catch (error) {
       this.emit(
         "diagnostic",
-        `副屏自动恢复失败：${String(error?.message || error).slice(0, 300)}`,
+        `鼠标接入自动恢复失败：${String(error?.message || error).slice(0, 300)}`,
       );
     } finally {
       this.#restarting = false;
     }
   }
 
-  #detachCapture(active) {
-    active.capture.off("frame", active.onFrame);
-    active.capture.off("captureError", active.onCaptureError);
-    active.capture.off("close", active.onClose);
+  #detachPointer(active) {
+    active.pointer.off("pointer", active.onPointer);
+    active.pointer.off("pointerError", active.onPointerError);
+    active.pointer.off("close", active.onClose);
   }
 }

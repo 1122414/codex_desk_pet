@@ -233,19 +233,19 @@
             </div>
           </details>
           <details class="provision-panel display-panel">
-            <summary>把 Tab5 作为第三块屏幕</summary>
+            <summary>把鼠标移进 Tab5 斯卡蒂界面</summary>
             <div class="display-settings">
-              <p class="display-help">先用 BetterDisplay 创建一块 1280 × 720 虚拟屏，并在 macOS“显示器”里把它拖到现有屏幕旁边；鼠标就能自然移过去。首次启动时请允许“屏幕与系统录制”。</p>
-              <p id="display-status" class="display-status">副屏待命</p>
+              <p class="display-help">先用 BetterDisplay 创建一块 1280 × 720 虚拟屏，并在 macOS“显示器”里把它拖到现有屏幕旁边。它只用来接收鼠标位置；Tab5 保留原生斯卡蒂界面，不传桌面画面，也不需要屏幕录制。</p>
+              <p id="display-status" class="display-status">鼠标接入待命</p>
               <div class="display-grid">
-                <label>目标 Tab5<select id="display-device-id" disabled><option value="">需要支持副屏的 USB 或 Wi‑Fi 连接</option></select></label>
+                <label>目标 Tab5<select id="display-device-id" disabled><option value="">需要支持触控的 USB 或 Wi‑Fi 连接</option></select></label>
                 <label>Mac 虚拟屏<select id="display-mac-id" disabled><option value="">请先刷新显示器</option></select></label>
-                <label>帧率<select id="display-fps"><option value="10">10 FPS · 更稳</option><option value="15" selected>15 FPS · 推荐</option><option value="20">20 FPS · 更流畅</option></select></label>
+                <label>鼠标采样率<select id="display-fps"><option value="30">30 Hz · 更省资源</option><option value="45" selected>45 Hz · 推荐</option><option value="60">60 Hz · 更跟手</option></select></label>
               </div>
               <div class="display-actions">
                 <button id="display-refresh" class="secondary-button" type="button" disabled>刷新显示器</button>
-                <button id="display-start" class="primary-button" type="button" disabled>开始副屏</button>
-                <button id="display-stop" class="danger-button" type="button" disabled>停止副屏</button>
+                <button id="display-start" class="primary-button" type="button" disabled>连接鼠标</button>
+                <button id="display-stop" class="danger-button" type="button" disabled>断开鼠标</button>
               </div>
             </div>
           </details>

@@ -49,7 +49,7 @@ let reminders = [];
 let scenes = [];
 let devices = [];
 let macDisplays = [];
-let displayStatus = { available: false, state: "idle", framesSent: 0, framesDropped: 0, error: null };
+let displayStatus = { available: false, mode: "pointer", state: "idle", eventsSent: 0, eventsDropped: 0, error: null };
 let assistantSettings = null;
 let careSettings = null;
 let toastTimer = null;
@@ -625,7 +625,7 @@ function renderDesktopDisplay() {
   const eligibleDevices = devices.filter((device) =>
     device.connected &&
     device.transports.some((transport) => ["usb", "wifi"].includes(transport)) &&
-    device.deviceInfo?.capabilities?.desktopDisplay === true &&
+    device.deviceInfo?.capabilities?.touch === true &&
     device.compatibility?.compatible !== false,
   );
   elements["display-device-id"].replaceChildren(...(eligibleDevices.length
@@ -638,7 +638,7 @@ function renderDesktopDisplay() {
       })
     : [Object.assign(document.createElement("option"), {
         value: "",
-        textContent: "需要支持副屏的 USB 或 Wi-Fi 连接",
+        textContent: "需要支持触控的 USB 或 Wi-Fi 连接",
       })]));
   if (eligibleDevices.some((device) => device.deviceId === selectedDeviceId)) {
     elements["display-device-id"].value = selectedDeviceId;
@@ -667,12 +667,12 @@ function renderDesktopDisplay() {
   elements["display-stop"].disabled = !running;
   elements["display-status"].classList.toggle("failed", displayStatus.state === "failed");
   elements["display-status"].textContent = {
-    idle: displayStatus.available ? "副屏待命：刷新并选择虚拟显示器" : "当前系统不支持 Mac 副屏捕获",
-    starting: "正在连接 Tab5，并等待 macOS 屏幕录制授权…",
-    running: `${displayStatus.displayName || "Mac 显示器"} → ${displayStatus.deviceId || "Tab5"} · ${(displayStatus.transport || "").toUpperCase()} ${displayStatus.fps} FPS · 已发送 ${displayStatus.framesSent || 0} 帧${displayStatus.framesDropped ? `，丢弃 ${displayStatus.framesDropped} 帧` : ""}`,
-    stopping: "正在停止副屏并恢复 Tab5 桌面伙伴…",
-    failed: `副屏已停止：${displayStatus.error || "连接异常"}`,
-  }[displayStatus.state] || "副屏状态未知";
+    idle: displayStatus.available ? "鼠标接入待命：刷新并选择 1280×720 虚拟显示器" : "当前系统不支持 Mac 鼠标接入",
+    starting: "正在连接 Tab5 原生斯卡蒂界面…",
+    running: `${displayStatus.displayName || "Mac 虚拟屏"} → ${displayStatus.deviceId || "Tab5"} · ${(displayStatus.transport || "").toUpperCase()} ${displayStatus.fps} Hz · 已发送 ${displayStatus.eventsSent || 0} 次鼠标更新${displayStatus.eventsDropped ? `，丢弃 ${displayStatus.eventsDropped} 次` : ""}`,
+    stopping: "正在断开鼠标，斯卡蒂界面保持运行…",
+    failed: `鼠标接入已停止：${displayStatus.error || "连接异常"}`,
+  }[displayStatus.state] || "鼠标接入状态未知";
 }
 
 async function loadDesktopDisplay() {
@@ -705,7 +705,7 @@ async function startDesktopDisplay() {
   const displayId = elements["display-mac-id"].value;
   const fps = Number(elements["display-fps"].value);
   if (!deviceId || !displayId || !Number.isInteger(fps)) {
-    showToast("请选择 Wi-Fi Tab5、Mac 虚拟屏和帧率");
+    showToast("请选择 Tab5、1280×720 Mac 虚拟屏和鼠标采样率");
     return;
   }
   displayStatus = { ...displayStatus, state: "starting", error: null };
@@ -713,7 +713,7 @@ async function startDesktopDisplay() {
   try {
     displayStatus = (await mutate("/api/display/start", { deviceId, displayId, fps })).display;
     renderDesktopDisplay();
-    showToast("Tab5 副屏已启动，鼠标可以移过去了");
+    showToast("鼠标已接入 Tab5，斯卡蒂原生界面保持显示");
   } catch (error) {
     await loadDesktopDisplay();
     showToast(error.message);
@@ -726,7 +726,7 @@ async function stopDesktopDisplay() {
   try {
     displayStatus = (await mutate("/api/display/stop")).display;
     renderDesktopDisplay();
-    showToast("副屏已停止，Tab5 已恢复桌面伙伴");
+    showToast("鼠标已断开，斯卡蒂界面继续运行");
   } catch (error) {
     await loadDesktopDisplay();
     showToast(error.message);

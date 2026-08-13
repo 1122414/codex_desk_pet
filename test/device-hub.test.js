@@ -448,6 +448,72 @@ test("desktop display prefers a capable USB session and correlates stream comman
   ]);
 });
 
+test("native Tab5 pointer input uses authenticated control events instead of desktop frames", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-pointer-"));
+  const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));
+  const secret = "8".repeat(64);
+  await credentials.pair({ deviceId: "tab5-pointer-1", secret });
+  const hub = new DeviceHub({
+    store: new DeskStore(),
+    bridge: { decideApproval: async () => null },
+    catalog: new PetCatalog(path.join(root, "pets"), { deviceAssetConverter: passthroughDeviceConverter }),
+    settings: new SettingsRepository(path.join(root, "settings.json")),
+    credentials,
+  });
+  await hub.start();
+  t.after(() => hub.close());
+
+  const transports = createMemoryTransportPair({ kind: "usb" });
+  const bridgeSession = hub.attachTransport(transports.left);
+  const commands = [];
+  const pointerEvents = [];
+  const device = new DeviceSession({
+    role: "device",
+    transport: transports.right,
+    deviceId: "tab5-pointer-1",
+    secret,
+    commandHandler: async (command) => {
+      commands.push(command);
+      return { streamId: command.streamId };
+    },
+  });
+  device.on("heartbeat", ({ pointer }) => {
+    if (pointer) pointerEvents.push(pointer);
+  });
+  t.after(() => device.close());
+  device.start();
+  await waitFor(() => bridgeSession.ready && device.ready);
+
+  const streamId = "1123456789abcdef";
+  assert.deepEqual(await hub.startPointerInput("tab5-pointer-1", { streamId, fps: 45 }), {
+    deviceId: "tab5-pointer-1",
+    streamId,
+    transport: "usb",
+    width: 1280,
+    height: 720,
+    fps: 45,
+  });
+  assert.equal(hub.sendPointerInput("tab5-pointer-1", streamId, {
+    x: 640,
+    y: 360,
+    buttons: 1,
+    inside: true,
+  }).sent, true);
+  await waitFor(() => pointerEvents.length === 1);
+  assert.deepEqual(pointerEvents[0], {
+    streamId,
+    x: 640,
+    y: 360,
+    buttons: 1,
+    inside: true,
+  });
+  assert.equal((await hub.stopPointerInput("tab5-pointer-1", streamId)).stopped, true);
+  assert.deepEqual(commands.map(({ command }) => command), [
+    "pointer.input.start",
+    "pointer.input.stop",
+  ]);
+});
+
 test("care device controls are correlated, bounded, and return previous values", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-care-"));
   const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));

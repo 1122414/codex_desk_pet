@@ -6,7 +6,7 @@
 
 - USB：ESP32-P4 USB CDC，使用换行分隔的 UTF-8 JSON 消息。
 - Wi‑Fi：独立设备 WebSocket 服务，默认 `ws://127.0.0.1:4318/device/ws`；每个文本消息包含一条完整 JSON 消息。真机接入时显式设置 `CODEX_DESK_DEVICE_HOST=0.0.0.0`，不能暴露电脑控制面板的 `4317` 端口。
-- Wi‑Fi 副屏画面使用同一 WebSocket 的二进制消息，独立于可靠 JSON 队列；控制命令仍走经过 ACK 的加密 JSON。
+- 斯卡蒂远程鼠标的启动/停止命令走经过 ACK 的加密 JSON；高频坐标使用不进入可靠重试队列的加密心跳扩展。旧版副屏画面在 Wi‑Fi 上仍使用同一 WebSocket 的二进制消息。
 - BLE：板载 ESP32-C6 提供低带宽 GATT 链路，用于拔线后的状态快照、Pet 选择和审批；资源、PCM 语音和 JPEG 图片因吞吐限制必须使用 USB 或 Wi‑Fi。
 - Tab5 的 ESP32-P4 不带原生无线电，板载 ESP32-C6 同时负责 BLE 与 ESP-Hosted/SDIO Wi‑Fi。
 - USB、Wi‑Fi 和 BLE 使用完全相同的认证、加密消息结构和轻量命令语义。
@@ -67,7 +67,8 @@
 - `camera.capture`
 - `device.brightness.set`
 - `device.volume.set`
-- `display.stream.start`、`display.stream.stop`：只允许 Bridge 经声明 `desktopDisplay` 能力的已认证 Wi‑Fi 会话发送。
+- `display.stream.start`、`display.stream.stop`：旧版完整画面命令，只允许 Bridge 经声明 `desktopDisplay` 能力的已认证 USB 或 Wi‑Fi 会话发送。
+- `pointer.input.start`、`pointer.input.stop`：只允许 Bridge 经声明触控能力的已认证 USB 或 Wi‑Fi 会话发送，固定使用 1280×720、15～60 Hz 和 64 位随机 `streamId`。
 - `state.preview`
 - `wifi.provision`：只允许 Bridge 经已认证的 USB 会话发送，保存网络和 Bridge 地址后设备重启。
 
@@ -94,9 +95,32 @@
 - 认证后的明文消息会触发 `ENCRYPTION_REQUIRED` 并关闭或重新认证链路；密文认证失败会触发 `DECRYPTION_FAILED`。
 - 外层消息类型、长度和时序仍可见；应用层加密保护 payload 的机密性和完整性，不等同于隐藏流量特征。
 
-## 副屏视频帧
+## 斯卡蒂原生界面的远程鼠标
 
-设备信息 v3 增加 `desktopDisplay` 能力。Bridge 只会对能力为 `true`、具备二进制发送能力的 USB 或 Wi‑Fi 会话启动副屏，并在两者同时在线时优先 USB；BLE 不承载画面。`display.stream.start` 固定声明 `codec=jpeg`、`width=1280`、`height=720`、5～30 FPS 和 64 位随机 `streamId`，设备确认成功后才开始发送画面。停止命令使用同一个 `streamId`，断线时双方都直接丢弃当前会话并恢复普通界面。
+日常控制面板不会捕获或传输 Mac 桌面。BetterDisplay 创建的 1280×720 虚拟显示器只作为 macOS 的鼠标坐标空间；Bridge 监听指针是否进入该显示器，将变化后的 `x`、`y`、左键状态和区域状态放入经过 AES-256-GCM 保护的非可靠 `heartbeat.pointer`：
+
+```json
+{
+  "lastReceivedSequence": 42,
+  "pointer": {
+    "streamId": "0123456789abcdef",
+    "x": 640,
+    "y": 360,
+    "buttons": 1,
+    "inside": true
+  }
+}
+```
+
+- `x` 为 0～1279，`y` 为 0～719，`buttons` 当前只允许 `0` 或 `1`；`inside=false` 时按键必须为 `0`。
+- 启动和停止命令可靠确认，高频坐标不占用可靠序号和 ACK 队列。Mac 端只在坐标、按键或进出状态变化时发送，并在区域内每 250 ms 保活。
+- USB 与 Wi‑Fi 同时在线时优先 USB；BLE 不承载远程鼠标。远程鼠标和旧版完整画面流互斥。
+- Tab5 在本地原生斯卡蒂画布上绘制光标，并把按下、移动、释放交给同一套触控状态机；物理触摸优先。750 ms 没收到有效坐标时会释放远程按键并隐藏光标，避免断线留下按住状态。
+- 当前控制面板的 `/api/display/*` 路由保留兼容名称，但启动的是远程鼠标会话，不调用 ScreenCaptureKit，也不要求屏幕录制权限。
+
+## 旧版副屏视频帧
+
+为兼容已经部署的协议，设备仍保留完整画面流命令，但当前控制面板不再启动它。设备信息 v3 增加 `desktopDisplay` 能力。Bridge 只会对能力为 `true`、具备二进制发送能力的 USB 或 Wi‑Fi 会话启动旧版副屏，并在两者同时在线时优先 USB；BLE 不承载画面。`display.stream.start` 固定声明 `codec=jpeg`、`width=1280`、`height=720`、5～30 FPS 和 64 位随机 `streamId`，设备确认成功后才开始发送画面。停止命令使用同一个 `streamId`，断线时双方都直接丢弃当前会话并恢复普通界面。
 
 每个画面是一个独立认证的二进制消息，不进入可靠重试队列：
 

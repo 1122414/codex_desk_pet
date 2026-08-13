@@ -361,8 +361,145 @@ class MacScreenCaptureProcess extends EventEmitter {
   }
 }
 
+class MacPointerProcess extends EventEmitter {
+  #buffer = "";
+  #ready = false;
+  #stopping = false;
+  #closed = false;
+  #stderr = "";
+  #resolveReady = null;
+  #rejectReady = null;
+
+  constructor(child) {
+    super();
+    this.child = child;
+    this.onStdout = (chunk) => this.#accept(chunk);
+    this.onStderr = (chunk) => {
+      if (this.#stderr.length < 8_192) this.#stderr += chunk;
+    };
+    this.onChildError = (error) => this.#fail(error);
+    this.onChildExit = (code, signal) => this.#finish(code, signal);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", this.onStdout);
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", this.onStderr);
+    child.once("error", this.onChildError);
+    child.once("exit", this.onChildExit);
+  }
+
+  async waitUntilReady(timeoutMs = 5_000) {
+    if (this.#ready) return;
+    if (this.#closed) throw new Error(this.#stderr.trim() || "Mac 鼠标辅助程序已退出");
+    await new Promise((resolve, reject) => {
+      const resolveReady = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const rejectReady = (error) => {
+        clearTimeout(timer);
+        reject(error);
+      };
+      const timer = setTimeout(() => {
+        if (this.#rejectReady !== rejectReady) return;
+        this.#resolveReady = null;
+        this.#rejectReady = null;
+        this.stop();
+        reject(new Error("等待 Mac 鼠标接入超时"));
+      }, timeoutMs);
+      this.#resolveReady = resolveReady;
+      this.#rejectReady = rejectReady;
+    });
+  }
+
+  stop() {
+    if (this.#closed || this.#stopping) return;
+    this.#stopping = true;
+    this.child.kill("SIGTERM");
+  }
+
+  #accept(chunk) {
+    if (this.#closed || !chunk) return;
+    this.#buffer += chunk;
+    if (this.#buffer.length > 8_192) {
+      this.#fail(new Error("Mac 鼠标辅助程序输出超过大小上限"));
+      return;
+    }
+    while (true) {
+      const newline = this.#buffer.indexOf("\n");
+      if (newline < 0) return;
+      const line = this.#buffer.slice(0, newline);
+      this.#buffer = this.#buffer.slice(newline + 1);
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        this.#fail(new Error("Mac 鼠标辅助程序返回了无效数据"));
+        return;
+      }
+      if (message?.type === "ready" && Object.keys(message).length === 1) {
+        if (!this.#ready) {
+          this.#ready = true;
+          const resolve = this.#resolveReady;
+          this.#resolveReady = null;
+          this.#rejectReady = null;
+          resolve?.();
+          this.emit("ready");
+        }
+        continue;
+      }
+      if (
+        message?.type !== "pointer" || !this.#ready ||
+        Object.keys(message).some((key) => !["type", "x", "y", "buttons", "inside"].includes(key)) ||
+        Object.keys(message).length !== 5 ||
+        !Number.isInteger(message.x) || message.x < 0 || message.x >= DESKTOP_FRAME.width ||
+        !Number.isInteger(message.y) || message.y < 0 || message.y >= DESKTOP_FRAME.height ||
+        !Number.isInteger(message.buttons) || message.buttons < 0 || message.buttons > 1 ||
+        typeof message.inside !== "boolean" || (!message.inside && message.buttons !== 0)
+      ) {
+        this.#fail(new Error("Mac 鼠标辅助程序返回了无效坐标"));
+        return;
+      }
+      this.emit("pointer", {
+        x: message.x,
+        y: message.y,
+        buttons: message.buttons,
+        inside: message.inside,
+      });
+    }
+  }
+
+  #fail(error) {
+    if (this.#closed) return;
+    const reject = this.#rejectReady;
+    this.#resolveReady = null;
+    this.#rejectReady = null;
+    reject?.(error);
+    this.emit("pointerError", error);
+    this.stop();
+  }
+
+  #finish(code, signal) {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.child.stdout.off("data", this.onStdout);
+    this.child.stderr.off("data", this.onStderr);
+    const detail = this.#stderr.trim().slice(0, 1_000);
+    const unexpected = !this.#stopping && code !== 0;
+    const error = unexpected
+      ? new Error(detail || `Mac 鼠标辅助程序异常退出 (${signal ?? code})`)
+      : null;
+    const reject = this.#rejectReady;
+    this.#resolveReady = null;
+    this.#rejectReady = null;
+    if (!this.#ready) reject?.(error ?? new Error(detail || "Mac 鼠标辅助程序已退出"));
+    if (error) this.emit("pointerError", error);
+    this.emit("close", { code, signal, error });
+  }
+}
+
 export class MacosScreenCapture {
   #captures = new Set();
+  #pointers = new Set();
 
   constructor({
     enabled = process.platform === "darwin",
@@ -375,11 +512,13 @@ export class MacosScreenCapture {
     spawnCapture = (binary, args) => spawn(binary, args, {
       stdio: ["ignore", "pipe", "pipe"],
     }),
+    spawnPointer = null,
   } = {}) {
     this.enabled = enabled;
     this.buildHelper = buildHelper;
     this.runList = runList;
     this.spawnCapture = spawnCapture;
+    this.spawnPointer = spawnPointer ?? spawnCapture;
   }
 
   async listDisplays() {
@@ -432,8 +571,33 @@ export class MacosScreenCapture {
     }
   }
 
+  async startPointer({ displayId, fps = 45 } = {}) {
+    if (!this.enabled) throw new Error("鼠标接入仅支持 macOS");
+    if (
+      typeof displayId !== "string" || !/^[1-9][0-9]{0,9}$/.test(displayId) ||
+      BigInt(displayId) > 0xffff_ffffn ||
+      !Number.isInteger(fps) || fps < 15 || fps > 60
+    ) {
+      throw new TypeError("鼠标接入参数无效");
+    }
+    const binary = await this.buildHelper();
+    const child = this.spawnPointer(binary, ["--pointer", displayId, String(fps)]);
+    const pointer = new MacPointerProcess(child);
+    this.#pointers.add(pointer);
+    pointer.once("close", () => this.#pointers.delete(pointer));
+    try {
+      await pointer.waitUntilReady();
+      return pointer;
+    } catch (error) {
+      pointer.stop();
+      throw error;
+    }
+  }
+
   close() {
     for (const capture of this.#captures) capture.stop();
     this.#captures.clear();
+    for (const pointer of this.#pointers) pointer.stop();
+    this.#pointers.clear();
   }
 }

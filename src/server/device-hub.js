@@ -210,6 +210,7 @@ export class DeviceHub extends EventEmitter {
   #pendingCareCommands = new Map();
   #pendingDesktopCommands = new Map();
   #desktopStreams = new Map();
+  #pointerInputs = new Map();
   #started = false;
 
   constructor({
@@ -308,7 +309,8 @@ export class DeviceHub extends EventEmitter {
     ) {
       throw new TypeError("副屏参数无效");
     }
-    if (this.#desktopStreams.has(deviceId) || [...this.#pendingDesktopCommands.values()]
+    if (this.#desktopStreams.has(deviceId) || this.#pointerInputs.has(deviceId) ||
+      [...this.#pendingDesktopCommands.values()]
       .some((pending) => pending.deviceId === deviceId)) {
       throw new Error("目标 Tab5 已在启动或运行副屏");
     }
@@ -384,6 +386,98 @@ export class DeviceHub extends EventEmitter {
       deviceId,
       framesSent: active.framesSent,
       framesDropped: active.framesDropped,
+    };
+  }
+
+  async startPointerInput(deviceId, {
+    streamId,
+    fps = 45,
+    width = DESKTOP_FRAME.width,
+    height = DESKTOP_FRAME.height,
+  } = {}) {
+    if (
+      typeof deviceId !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(deviceId) ||
+      typeof streamId !== "string" || !/^[a-f0-9]{16}$/.test(streamId) ||
+      !Number.isInteger(fps) || fps < 15 || fps > 60 ||
+      width !== DESKTOP_FRAME.width || height !== DESKTOP_FRAME.height
+    ) {
+      throw new TypeError("鼠标接入参数无效");
+    }
+    if (this.#pointerInputs.has(deviceId) || this.#desktopStreams.has(deviceId) ||
+      [...this.#pendingDesktopCommands.values()]
+        .some((pending) => pending.deviceId === deviceId)) {
+      throw new Error("目标 Tab5 已在启动或运行鼠标接入");
+    }
+    const session = [...this.#sessions]
+      .filter((candidate) =>
+        candidate.ready &&
+        candidate.deviceId === deviceId &&
+        ["usb", "wifi"].includes(candidate.transport.kind) &&
+        candidate.deviceInfo?.capabilities?.touch === true)
+      .sort((left, right) =>
+        TRANSPORT_PRIORITY[right.transport.kind] - TRANSPORT_PRIORITY[left.transport.kind],
+      )[0];
+    if (!session) throw new Error("目标 Tab5 需要通过支持触控的 USB 或 Wi-Fi 固件连接");
+    await this.#requestDesktopCommand(session, deviceId, "pointer.input.start", {
+      streamId,
+      width,
+      height,
+      fps,
+    });
+    if (!session.ready) throw new Error("鼠标接入启动时设备连接已断开");
+    this.#pointerInputs.set(deviceId, {
+      session,
+      streamId,
+      lastPointer: { x: 0, y: 0, buttons: 0, inside: false },
+      eventsSent: 0,
+      startedAt: Date.now(),
+    });
+    return { deviceId, streamId, transport: session.transport.kind, width, height, fps };
+  }
+
+  sendPointerInput(deviceId, streamId, pointer) {
+    const active = this.#pointerInputs.get(deviceId);
+    if (!active || active.streamId !== streamId || !active.session.ready) {
+      throw new Error("鼠标设备链路已断开");
+    }
+    active.session.sendPointer({ streamId, ...pointer });
+    active.lastPointer = {
+      x: pointer.x,
+      y: pointer.y,
+      buttons: pointer.buttons,
+      inside: pointer.inside,
+    };
+    active.eventsSent += 1;
+    return { sent: true, eventsSent: active.eventsSent };
+  }
+
+  async stopPointerInput(deviceId, streamId) {
+    const active = this.#pointerInputs.get(deviceId);
+    if (!active || active.streamId !== streamId) return { stopped: false };
+    this.#pointerInputs.delete(deviceId);
+    if (active.session.ready) {
+      try {
+        active.session.sendPointer({
+          streamId,
+          x: active.lastPointer.x,
+          y: active.lastPointer.y,
+          buttons: 0,
+          inside: false,
+        });
+      } catch {
+        // The reliable stop command below remains the source of truth.
+      }
+      await this.#requestDesktopCommand(
+        active.session,
+        deviceId,
+        "pointer.input.stop",
+        { streamId },
+      );
+    }
+    return {
+      stopped: true,
+      deviceId,
+      eventsSent: active.eventsSent,
     };
   }
 
@@ -585,6 +679,15 @@ export class DeviceHub extends EventEmitter {
           error: "副屏设备链路已断开",
         });
       }
+      const activePointer = this.#pointerInputs.get(session.deviceId);
+      if (activePointer?.session === session) {
+        this.#pointerInputs.delete(session.deviceId);
+        this.emit("pointerInputLost", {
+          deviceId: session.deviceId,
+          streamId: activePointer.streamId,
+          error: "鼠标设备链路已断开",
+        });
+      }
       this.voiceAgent?.disconnect(session).catch((error) => {
         this.emit("diagnostic", `Device voice cleanup failed: ${error.message}`);
       });
@@ -642,6 +745,7 @@ export class DeviceHub extends EventEmitter {
     }
     this.#pendingDesktopCommands.clear();
     this.#desktopStreams.clear();
+    this.#pointerInputs.clear();
   }
 
   async #claimPairing(request) {
