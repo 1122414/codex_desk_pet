@@ -51,6 +51,14 @@ static NSString *DisplayName(CGDirectDisplayID displayID) {
   return [NSString stringWithFormat:@"显示器 %u", displayID];
 }
 
+static NSScreen *ScreenForDisplayID(CGDirectDisplayID displayID) {
+  for (NSScreen *screen in NSScreen.screens) {
+    NSNumber *screenNumber = screen.deviceDescription[@"NSScreenNumber"];
+    if (screenNumber.unsignedIntValue == displayID) return screen;
+  }
+  return nil;
+}
+
 @interface CaptureOutput : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic, strong) CIContext *context;
 @property(nonatomic, assign) CGColorSpaceRef colorSpace;
@@ -118,24 +126,19 @@ static dispatch_source_t activePointerTimer = nil;
 @end
 
 static void ListDisplays(void) {
-  CGDirectDisplayID displayIDs[32];
-  uint32_t displayCount = 0;
-  const CGError listError = CGGetActiveDisplayList(32, displayIDs, &displayCount);
-  if (listError != kCGErrorSuccess) {
-    WriteError(@"无法读取 Mac 显示器列表");
-    exit(1);
-  }
   NSMutableArray *displays = [NSMutableArray array];
-  for (uint32_t index = 0; index < displayCount; index += 1) {
-    const CGDirectDisplayID displayID = displayIDs[index];
-    const CGRect bounds = CGDisplayBounds(displayID);
+  for (NSScreen *screen in NSScreen.screens) {
+    NSNumber *screenNumber = screen.deviceDescription[@"NSScreenNumber"];
+    if (screenNumber == nil) continue;
+    const CGDirectDisplayID displayID = screenNumber.unsignedIntValue;
+    const NSRect bounds = screen.frame;
     [displays addObject:@{
       @"id": [NSString stringWithFormat:@"%u", displayID],
       @"name": DisplayName(displayID),
-      @"width": @((NSInteger)llround(bounds.size.width)),
-      @"height": @((NSInteger)llround(bounds.size.height)),
-      @"x": @((NSInteger)llround(bounds.origin.x)),
-      @"y": @((NSInteger)llround(bounds.origin.y)),
+      @"width": @((NSInteger)llround(NSWidth(bounds))),
+      @"height": @((NSInteger)llround(NSHeight(bounds))),
+      @"x": @((NSInteger)llround(NSMinX(bounds))),
+      @"y": @((NSInteger)llround(NSMinY(bounds))),
     }];
   }
   NSError *jsonError = nil;
@@ -239,14 +242,14 @@ static BOOL WritePointerMessage(
 }
 
 static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
-  if (!CGDisplayIsActive(displayID)) {
+  NSScreen *screen = ScreenForDisplayID(displayID);
+  if (screen == nil) {
     WriteError(@"所选虚拟显示器已不存在");
     exit(1);
   }
-  const CGRect bounds = CGDisplayBounds(displayID);
+  const NSRect bounds = screen.frame;
   if (
-      !isfinite(bounds.origin.x) || !isfinite(bounds.origin.y) ||
-      llround(bounds.size.width) != 1280 || llround(bounds.size.height) != 720) {
+      llround(NSWidth(bounds)) != 1280 || llround(NSHeight(bounds)) != 720) {
     WriteError(@"鼠标接入要求所选虚拟显示器为 1280 × 720");
     exit(1);
   }
@@ -267,23 +270,18 @@ static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
       interval,
       1U * NSEC_PER_MSEC);
   dispatch_source_set_event_handler(activePointerTimer, ^{
-    CGEventRef event = CGEventCreate(NULL);
-    if (event == NULL) return;
-    const CGPoint location = CGEventGetLocation(event);
-    CFRelease(event);
-    const BOOL inside = CGRectContainsPoint(bounds, location) &&
-        location.x < CGRectGetMaxX(bounds) &&
-        location.y < CGRectGetMaxY(bounds);
+    const NSPoint location = [NSEvent mouseLocation];
+    const BOOL inside = NSPointInRect(location, bounds) &&
+        location.x < NSMaxX(bounds) && location.y < NSMaxY(bounds);
     NSInteger x = lastX;
     NSInteger y = lastY;
     NSInteger buttons = 0;
     if (inside) {
-      x = (NSInteger)floor(location.x - CGRectGetMinX(bounds));
-      y = (NSInteger)floor(location.y - CGRectGetMinY(bounds));
+      x = (NSInteger)floor(location.x - NSMinX(bounds));
+      y = (NSInteger)floor(NSMaxY(bounds) - location.y);
       x = MAX(0, MIN(1279, x));
       y = MAX(0, MIN(719, y));
-      buttons = CGEventSourceButtonState(
-          kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft) ? 1 : 0;
+      buttons = ([NSEvent pressedMouseButtons] & 1U) != 0 ? 1 : 0;
     }
     const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     const BOOL keepAlive = inside && now - lastSentAt >= 0.25;
