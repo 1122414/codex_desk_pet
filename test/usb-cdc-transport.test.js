@@ -146,7 +146,7 @@ test("USB transport chunks one desktop frame until the device acknowledges it", 
       `CDUA${nextOffset.toString(16).padStart(8, "0")}\n`,
     ));
   });
-  const payload = Buffer.alloc(DESKTOP_FRAME.headerBytes + 2_048);
+  const payload = Buffer.alloc(DESKTOP_FRAME.headerBytes + 16_384);
   payload.write(DESKTOP_FRAME.magic, 0, 4, "ascii");
   payload.writeUInt32BE(1, 16);
 
@@ -167,7 +167,7 @@ test("USB transport chunks one desktop frame until the device acknowledges it", 
   assert.ok(controlIndex > 0 && controlIndex < packets.length - 1);
   let offset = 0;
   for (const packet of binaryPackets) {
-    assert.ok(packet.length <= 1_040);
+    assert.ok(packet.length <= 8_208);
     assert.equal(packet.readUInt32BE(4), payload.length);
     assert.equal(packet.readUInt32BE(8), offset);
     assert.equal(packet.readUInt32BE(12), packet.length - 16);

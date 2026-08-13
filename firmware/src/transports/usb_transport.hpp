@@ -27,7 +27,7 @@ class UsbTransport final : public TextTransport {
  private:
   static constexpr std::size_t kMaximumLineBytes = 12U * 1024U;
   static constexpr std::size_t kBinaryHeaderBytes = 16U;
-  static constexpr std::size_t kMaximumBinaryChunkBytes = 1'024U;
+  static constexpr std::size_t kMaximumBinaryChunkBytes = 8U * 1'024U;
   static constexpr std::size_t kMinimumBinaryBytes = 60U;
   static constexpr std::size_t kMaximumBinaryBytes = 512U * 1024U + 56U;
   String receive_buffer_;
