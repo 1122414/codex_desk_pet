@@ -96,7 +96,7 @@
 
 ## 副屏视频帧
 
-设备信息 v3 增加 `desktopDisplay` 能力。Bridge 只会对能力为 `true`、具备二进制 WebSocket 的 Wi‑Fi 会话启动副屏；USB 与 BLE 不承载画面。`display.stream.start` 固定声明 `codec=jpeg`、`width=1280`、`height=720`、5～30 FPS 和 64 位随机 `streamId`，设备确认成功后才开始发送画面。停止命令使用同一个 `streamId`，断线时双方都直接丢弃当前会话并恢复普通界面。
+设备信息 v3 增加 `desktopDisplay` 能力。Bridge 只会对能力为 `true`、具备二进制发送能力的 USB 或 Wi‑Fi 会话启动副屏，并在两者同时在线时优先 USB；BLE 不承载画面。`display.stream.start` 固定声明 `codec=jpeg`、`width=1280`、`height=720`、5～30 FPS 和 64 位随机 `streamId`，设备确认成功后才开始发送画面。停止命令使用同一个 `streamId`，断线时双方都直接丢弃当前会话并恢复普通界面。
 
 每个画面是一个独立认证的二进制消息，不进入可靠重试队列：
 
@@ -108,7 +108,7 @@ CDSF | v1 | JPEG | flags | streamId | frameId | 1280 | 720 | 密文长度 | GCM 
 - 整数使用大端；固定头共 44 字节，JPEG 明文最大 512 KiB，必须包含合法 SOI/EOI 标记。
 - 每帧使用 Bridge→设备方向会话密钥。nonce 是该密钥对固定域、`streamId` 和 `frameId` 做 HMAC-SHA256 后的前 12 字节；前 28 字节头与 32 字符 `sessionId` 一起作为 GCM 附加认证数据。
 - `frameId` 从 1 单调递增且同一流内不复用。认证、会话、尺寸、流 ID 或帧序号不匹配时固件拒绝该帧。
-- WebSocket 发送缓冲区拥塞时 Bridge 直接丢帧，不重试旧画面；状态命令、心跳和其他可靠消息不会被视频帧占用序号。
+- Wi‑Fi 使用 WebSocket 二进制消息；USB 在同一 CDC 字节流外包 `CDUB | 4 字节大端帧长 | CDSF 帧`，固件据长度读取完整帧后再解密。两种链路的发送缓冲区拥塞时 Bridge 都直接丢帧，不重试旧画面；状态命令、心跳和其他可靠消息不会被视频帧占用序号。
 - Tab5 先把完整 JPEG 放入 PSRAM，使用 ESP32-P4 JPEG 硬件解码为 1280×720 RGB565，再一次性推到屏幕；副屏运行时拒绝摄像头、语音和资源安装等会争用大块内存或媒体硬件的操作。
 
 ## 可靠性规则

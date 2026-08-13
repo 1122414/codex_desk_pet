@@ -624,18 +624,21 @@ function renderDesktopDisplay() {
   const selectedDisplayId = displayStatus.displayId || elements["display-mac-id"].value;
   const eligibleDevices = devices.filter((device) =>
     device.connected &&
-    device.transports.includes("wifi") &&
+    device.transports.some((transport) => ["usb", "wifi"].includes(transport)) &&
     device.deviceInfo?.capabilities?.desktopDisplay === true &&
     device.compatibility?.compatible !== false,
   );
   elements["display-device-id"].replaceChildren(...(eligibleDevices.length
-    ? eligibleDevices.map((device) => Object.assign(document.createElement("option"), {
-        value: device.deviceId,
-        textContent: `${device.displayName} · Wi-Fi`,
-      }))
+    ? eligibleDevices.map((device) => {
+        const transport = device.transports.includes("usb") ? "USB" : "Wi-Fi";
+        return Object.assign(document.createElement("option"), {
+          value: device.deviceId,
+          textContent: `${device.displayName} · ${transport}`,
+        });
+      })
     : [Object.assign(document.createElement("option"), {
         value: "",
-        textContent: "需要支持副屏的 Wi-Fi 连接",
+        textContent: "需要支持副屏的 USB 或 Wi-Fi 连接",
       })]));
   if (eligibleDevices.some((device) => device.deviceId === selectedDeviceId)) {
     elements["display-device-id"].value = selectedDeviceId;
@@ -666,7 +669,7 @@ function renderDesktopDisplay() {
   elements["display-status"].textContent = {
     idle: displayStatus.available ? "副屏待命：刷新并选择虚拟显示器" : "当前系统不支持 Mac 副屏捕获",
     starting: "正在连接 Tab5，并等待 macOS 屏幕录制授权…",
-    running: `${displayStatus.displayName || "Mac 显示器"} → ${displayStatus.deviceId || "Tab5"} · ${displayStatus.fps} FPS · 已发送 ${displayStatus.framesSent || 0} 帧${displayStatus.framesDropped ? `，丢弃 ${displayStatus.framesDropped} 帧` : ""}`,
+    running: `${displayStatus.displayName || "Mac 显示器"} → ${displayStatus.deviceId || "Tab5"} · ${(displayStatus.transport || "").toUpperCase()} ${displayStatus.fps} FPS · 已发送 ${displayStatus.framesSent || 0} 帧${displayStatus.framesDropped ? `，丢弃 ${displayStatus.framesDropped} 帧` : ""}`,
     stopping: "正在停止副屏并恢复 Tab5 桌面伙伴…",
     failed: `副屏已停止：${displayStatus.error || "连接异常"}`,
   }[displayStatus.state] || "副屏状态未知";

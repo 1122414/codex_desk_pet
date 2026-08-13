@@ -43,6 +43,7 @@ export class DesktopDisplayService extends EventEmitter {
       width: this.#active ? DESKTOP_FRAME.width : null,
       height: this.#active ? DESKTOP_FRAME.height : null,
       fps: this.#active?.fps ?? null,
+      transport: this.#active?.transport ?? null,
       framesSent: this.#active?.framesSent ?? 0,
       framesDropped: this.#active?.framesDropped ?? 0,
       startedAt: this.#active?.startedAt ?? null,
@@ -80,7 +81,7 @@ export class DesktopDisplayService extends EventEmitter {
       const displays = await this.listDisplays();
       const display = displays.find((candidate) => candidate.id === displayId);
       if (!display) throw new TypeError("选择的 Mac 显示器不存在，请刷新后重试");
-      await this.hub.startDesktopStream(deviceId, {
+      const deviceStream = await this.hub.startDesktopStream(deviceId, {
         streamId,
         fps,
         width: DESKTOP_FRAME.width,
@@ -100,6 +101,7 @@ export class DesktopDisplayService extends EventEmitter {
         display,
         fps,
         streamId,
+        transport: deviceStream?.transport ?? null,
         framesSent: 0,
         framesDropped: 0,
         startedAt: this.now(),

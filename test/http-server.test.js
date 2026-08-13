@@ -281,6 +281,7 @@ test("HTTP API requires a same-origin session for state changes", async (t) => {
   assert.match(appModuleText, /\/api\/reminders/);
   assert.match(appModuleText, /\/api\/scenes/);
   assert.match(appModuleText, /\/api\/display\/start/);
+  assert.match(appModuleText, /USB 或 Wi-Fi/);
   assert.match(appModuleText, /macStatus\?\.ipAddress/);
   assert.match(appModuleText, /"127\.0\.0\.1"/);
 

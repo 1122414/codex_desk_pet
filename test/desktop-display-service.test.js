@@ -19,6 +19,7 @@ class FakeHub extends EventEmitter {
 
   async startDesktopStream(deviceId, options) {
     this.starts.push({ deviceId, options });
+    return { deviceId, streamId: options.streamId, transport: "usb" };
   }
 
   sendDesktopFrame(deviceId, streamId, jpeg) {
@@ -51,6 +52,7 @@ test("desktop display service starts a selected Mac display and reports sent and
   const started = await service.start({ deviceId: "tab5-desk-1", displayId: "7", fps: 15 });
   assert.equal(started.state, "running");
   assert.equal(started.displayName, "Tab5 Virtual");
+  assert.equal(started.transport, "usb");
   assert.equal(hub.starts[0].options.streamId, "1234567890abcdef");
 
   capture.emit("frame", Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
@@ -67,7 +69,7 @@ test("desktop display service starts a selected Mac display and reports sent and
   await service.close();
 });
 
-test("desktop display service tears down capture when the Wi-Fi stream is lost", async () => {
+test("desktop display service tears down capture when the device stream is lost", async () => {
   const hub = new FakeHub();
   const capture = new FakeCapture();
   const service = new DesktopDisplayService({
@@ -84,11 +86,11 @@ test("desktop display service tears down capture when the Wi-Fi stream is lost",
   hub.emit("desktopStreamLost", {
     deviceId: "tab5-desk-2",
     streamId: "fedcba0987654321",
-    error: "Wi-Fi 已断开",
+    error: "USB 已断开",
   });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(service.status().state, "failed");
-  assert.equal(service.status().error, "Wi-Fi 已断开");
+  assert.equal(service.status().error, "USB 已断开");
   assert.equal(capture.stopped, true);
   assert.equal(hub.stops.length, 0);
   await service.close();
