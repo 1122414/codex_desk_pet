@@ -13,6 +13,7 @@ const USB_BINARY_MAGIC = "CDUC";
 const USB_BINARY_ACK = /^CDUA([0-9a-fA-F]{8})$/;
 const USB_BINARY_HEADER_BYTES = 16;
 const USB_BINARY_CHUNK_BYTES = 4 * 1_024;
+const USB_BINARY_CHUNKS_PER_ACK = 2;
 // Use this conservative delay only if a per-chunk device acknowledgement is
 // lost. Native USB CDC normally advances as soon as Tab5 consumes a chunk.
 const USB_BINARY_CHUNK_DELAY_MS = 12;
@@ -221,27 +222,36 @@ export class UsbCdcTransport extends JsonLineTransport {
     try {
       while (this.open && (this.outputQueue.length > 0 || this.binaryOutput !== null)) {
         const control = this.outputQueue.shift() ?? null;
-        let output = control?.data ?? null;
+        const outputs = [];
+        if (control?.data) outputs.push(control.data);
         let binaryChunk = false;
         let binaryChunkAcknowledged = null;
-        if (!output) {
+        if (outputs.length === 0) {
           const frame = this.binaryOutput;
-          const chunk = frame.data.subarray(
-            frame.offset,
-            Math.min(frame.offset + USB_BINARY_CHUNK_BYTES, frame.data.length),
-          );
-          output = encodeUsbBinaryChunk({
-            totalBytes: frame.data.length,
-            offset: frame.offset,
-            chunk,
-          });
-          frame.offset += chunk.length;
+          for (
+            let index = 0;
+            index < USB_BINARY_CHUNKS_PER_ACK && frame.offset < frame.data.length;
+            index += 1
+          ) {
+            const chunk = frame.data.subarray(
+              frame.offset,
+              Math.min(frame.offset + USB_BINARY_CHUNK_BYTES, frame.data.length),
+            );
+            outputs.push(encodeUsbBinaryChunk({
+              totalBytes: frame.data.length,
+              offset: frame.offset,
+              chunk,
+            }));
+            frame.offset += chunk.length;
+          }
           binaryChunk = true;
           binaryChunkAcknowledged = this.#waitForBinaryChunkAck(frame.offset);
         }
-        await new Promise((resolve, reject) => {
-          this.writableStream.write(output, (error) => error ? reject(error) : resolve());
-        });
+        for (const output of outputs) {
+          await new Promise((resolve, reject) => {
+            this.writableStream.write(output, (error) => error ? reject(error) : resolve());
+          });
+        }
         const chunkWasAcknowledged = binaryChunk
           ? await binaryChunkAcknowledged
           : true;
