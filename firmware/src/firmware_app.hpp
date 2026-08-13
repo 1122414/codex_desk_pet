@@ -40,7 +40,10 @@ class FirmwareApp {
       DeviceProtocolClient& client,
       const String& type,
       JsonObjectConst payload);
-  void handleDesktopFrame(const std::uint8_t* frame, std::size_t frame_bytes);
+  void handleDesktopFrame(
+      DeviceProtocolClient& client,
+      const std::uint8_t* frame,
+      std::size_t frame_bytes);
   void startPendingCareListening();
   void startPendingPhoneListening();
   void endPhoneCall();
@@ -70,6 +73,7 @@ class FirmwareApp {
   DeviceProtocolClient usb_client_;
   DeviceProtocolClient wifi_client_;
   DeviceProtocolClient ble_client_;
+  DeviceProtocolClient* desktop_client_ = nullptr;
   DeskModel model_;
   Telemetry local_telemetry_;
   std::array<std::int16_t, DeviceAudio::kRemoteChunkSamples> remote_speech_samples_{};

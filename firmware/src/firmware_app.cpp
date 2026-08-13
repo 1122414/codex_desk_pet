@@ -143,9 +143,13 @@ void FirmwareApp::setup() {
     wifi_transport_.begin(
         stored.wifi_ssid, stored.wifi_password, stored.bridge_host, stored.bridge_port);
   }
+  usb_transport_.setBinaryHandler(
+      [this](const std::uint8_t* frame, const std::size_t frame_bytes) {
+        handleDesktopFrame(usb_client_, frame, frame_bytes);
+      });
   wifi_transport_.setBinaryHandler(
       [this](const std::uint8_t* frame, const std::size_t frame_bytes) {
-        handleDesktopFrame(frame, frame_bytes);
+        handleDesktopFrame(wifi_client_, frame, frame_bytes);
       });
   usb_client_.begin(usb_transport_, stored.device_id, pairing_secret_);
   wifi_client_.begin(wifi_transport_, stored.device_id, pairing_secret_);
@@ -270,10 +274,17 @@ void FirmwareApp::loop() {
   updateConnectionState();
   syncClock(now_ms);
   updateTelemetry(now_ms);
-  if (desktop_display_.active() && !wifi_client_.ready()) {
+  if (
+      desktop_display_.active() &&
+      (desktop_client_ == nullptr || !desktop_client_->ready())) {
+    String transport = desktop_client_ == nullptr
+        ? "设备"
+        : String(desktop_client_->transportKind());
+    transport.toUpperCase();
     desktop_display_.stop();
+    desktop_client_ = nullptr;
     ui_.invalidate();
-    connection_detail_ = "副屏 Wi-Fi 已断开";
+    connection_detail_ = "副屏 " + transport + " 已断开";
   }
   if (!desktop_display_.active()) requestSelectedPet(now_ms);
   if (desktop_display_.active()) {
@@ -337,7 +348,10 @@ bool FirmwareApp::handleDeviceCommand(
     const String stream_text = payload["streamId"] | "";
     std::uint64_t stream_id = 0;
     if (
-        strcmp(client.transportKind(), "wifi") != 0 ||
+        (strcmp(client.transportKind(), "usb") != 0 &&
+         strcmp(client.transportKind(), "wifi") != 0) ||
+        (strcmp(client.transportKind(), "usb") == 0 &&
+         !usb_transport_.binaryReady()) ||
         !parseDesktopStreamId(stream_text, stream_id) ||
         String(payload["codec"] | "") != "jpeg" ||
         !payload["width"].is<int>() ||
@@ -351,7 +365,9 @@ bool FirmwareApp::handleDeviceCommand(
       return false;
     }
     if (desktop_display_.active()) {
-      if (desktop_display_.streamId() != stream_id) {
+      if (
+          desktop_display_.streamId() != stream_id ||
+          desktop_client_ != &client) {
         error = "DISPLAY_ALREADY_ACTIVE";
         return false;
       }
@@ -368,6 +384,7 @@ bool FirmwareApp::handleDeviceCommand(
         return false;
       }
       if (!desktop_display_.begin(stream_id, error)) return false;
+      desktop_client_ = &client;
     }
     result["streamId"] = stream_text;
     result["width"] = DeviceDesktopDisplay::kWidth;
@@ -383,12 +400,15 @@ bool FirmwareApp::handleDeviceCommand(
       error = "INVALID_DISPLAY_STREAM";
       return false;
     }
-    if (desktop_display_.active() && desktop_display_.streamId() != stream_id) {
+    if (
+        desktop_display_.active() &&
+        (desktop_display_.streamId() != stream_id || desktop_client_ != &client)) {
       error = "DISPLAY_STREAM_MISMATCH";
       return false;
     }
     const auto was_active = desktop_display_.active();
     desktop_display_.stop();
+    desktop_client_ = nullptr;
     ui_.invalidate();
     connection_detail_ = "已返回桌面伙伴";
     result["streamId"] = stream_text;
@@ -527,12 +547,16 @@ bool FirmwareApp::handleDeviceCommand(
 }
 
 void FirmwareApp::handleDesktopFrame(
+    DeviceProtocolClient& client,
     const std::uint8_t* frame,
     const std::size_t frame_bytes) {
-  if (!desktop_display_.active() || !wifi_client_.ready()) return;
+  if (
+      !desktop_display_.active() ||
+      desktop_client_ != &client ||
+      !client.ready()) return;
   String error;
   if (!desktop_display_.acceptFrame(
-          wifi_client_, frame, frame_bytes, error)) {
+          client, frame, frame_bytes, error)) {
     log_e("desktop frame rejected: %s", error.c_str());
   }
 }

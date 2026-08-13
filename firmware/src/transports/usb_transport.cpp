@@ -1,8 +1,32 @@
 #include "transports/usb_transport.hpp"
 
+#include <esp_heap_caps.h>
+
 #include <cstdint>
+#include <cstring>
+#include <utility>
 
 namespace codex::firmware {
+namespace {
+
+constexpr char kBinaryMagic[] = "CDUB";
+
+std::uint32_t readBigEndian32(const std::uint8_t* value) {
+  return
+      (static_cast<std::uint32_t>(value[0]) << 24U) |
+      (static_cast<std::uint32_t>(value[1]) << 16U) |
+      (static_cast<std::uint32_t>(value[2]) << 8U) |
+      static_cast<std::uint32_t>(value[3]);
+}
+
+}  // namespace
+
+UsbTransport::~UsbTransport() {
+  if (binary_buffer_ != nullptr) {
+    heap_caps_free(binary_buffer_);
+    binary_buffer_ = nullptr;
+  }
+}
 
 void UsbTransport::prepareSerialBuffers() {
   Serial.setRxBufferSize(kMaximumLineBytes);
@@ -12,6 +36,10 @@ void UsbTransport::prepareSerialBuffers() {
 void UsbTransport::begin() {
   Serial.setTxTimeoutMs(500);
   receive_buffer_.reserve(1'024);
+  if (binary_buffer_ == nullptr) {
+    binary_buffer_ = static_cast<std::uint8_t*>(heap_caps_malloc(
+        kMaximumBinaryBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
 }
 
 const char* UsbTransport::kind() const {
@@ -29,7 +57,55 @@ void UsbTransport::poll(const MessageHandler& handler) {
       break;
     }
     host_activity_ = true;
-    const auto character = static_cast<char>(value);
+    const auto byte = static_cast<std::uint8_t>(value);
+    if (binary_discard_bytes_ > 0) {
+      --binary_discard_bytes_;
+      continue;
+    }
+    if (binary_expected_bytes_ > 0) {
+      binary_buffer_[binary_received_bytes_++] = byte;
+      if (binary_received_bytes_ == binary_expected_bytes_) {
+        if (binary_handler_) {
+          binary_handler_(binary_buffer_, binary_expected_bytes_);
+        }
+        binary_expected_bytes_ = 0;
+        binary_received_bytes_ = 0;
+      }
+      continue;
+    }
+    if (binary_header_bytes_ > 0) {
+      binary_header_[binary_header_bytes_++] = byte;
+      if (
+          binary_header_bytes_ == 4U &&
+          std::memcmp(binary_header_.data(), kBinaryMagic, 4U) != 0) {
+        for (std::size_t index = 0; index < binary_header_bytes_; ++index) {
+          receive_buffer_ += static_cast<char>(binary_header_[index]);
+        }
+        binary_header_bytes_ = 0;
+        continue;
+      }
+      if (binary_header_bytes_ == kBinaryHeaderBytes) {
+        const auto binary_bytes = static_cast<std::size_t>(
+            readBigEndian32(binary_header_.data() + 4U));
+        binary_header_bytes_ = 0;
+        binary_received_bytes_ = 0;
+        if (
+            binary_bytes >= kMinimumBinaryBytes &&
+            binary_bytes <= kMaximumBinaryBytes &&
+            binary_buffer_ != nullptr) {
+          binary_expected_bytes_ = binary_bytes;
+        } else if (binary_bytes <= kMaximumBinaryBytes) {
+          binary_discard_bytes_ = binary_bytes;
+        }
+      }
+      continue;
+    }
+    if (receive_buffer_.isEmpty() && byte == static_cast<std::uint8_t>('C')) {
+      binary_header_[0] = byte;
+      binary_header_bytes_ = 1;
+      continue;
+    }
+    const auto character = static_cast<char>(byte);
     if (character == '\n') {
       receive_buffer_.trim();
       if (receive_buffer_.isEmpty()) {
@@ -68,8 +144,20 @@ bool UsbTransport::sendText(const String& message) {
   return written == frame.length();
 }
 
+void UsbTransport::setBinaryHandler(BinaryHandler handler) {
+  binary_handler_ = std::move(handler);
+}
+
+bool UsbTransport::binaryReady() const {
+  return binary_buffer_ != nullptr;
+}
+
 void UsbTransport::close() {
   receive_buffer_ = "";
+  binary_header_bytes_ = 0;
+  binary_expected_bytes_ = 0;
+  binary_received_bytes_ = 0;
+  binary_discard_bytes_ = 0;
   wake_requested_ = false;
   host_activity_ = false;
 }

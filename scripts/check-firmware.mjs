@@ -45,6 +45,13 @@ try {
       "ESP32-P4 USB 协议必须响应 Bridge 空行唤醒，确保刷写后无需重新插线也能握手",
     );
   }
+  if (
+    !usbTransport.includes('constexpr char kBinaryMagic[] = "CDUB";') ||
+    !usbTransport.includes("binary_handler_(binary_buffer_, binary_expected_bytes_)") ||
+    !usbTransport.includes("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT")
+  ) {
+    throw new Error("Tab5 USB 副屏必须使用有边界的 PSRAM 二进制接收缓冲");
+  }
   const tab5Ui = await readFile(
     path.join(root, "firmware", "src", "tab5_ui.cpp"),
     "utf8",
