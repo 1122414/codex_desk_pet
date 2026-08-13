@@ -237,6 +237,7 @@ class MacScreenCaptureProcess extends EventEmitter {
   #stopping = false;
   #closed = false;
   #stderr = "";
+  #earlyFrame = null;
   #resolveReady = null;
   #rejectReady = null;
 
@@ -304,11 +305,18 @@ class MacScreenCaptureProcess extends EventEmitter {
         this.#nextFrameBytes = null;
         if (!this.#ready) {
           this.#ready = true;
+          const earlyFrame = this.#earlyFrame;
+          this.#earlyFrame = null;
           const resolve = this.#resolveReady;
           this.#resolveReady = null;
           this.#rejectReady = null;
           resolve?.();
           this.emit("ready");
+          if (earlyFrame) {
+            setImmediate(() => {
+              if (!this.#closed && !this.#stopping) this.emit("frame", earlyFrame);
+            });
+          }
         }
         continue;
       }
@@ -317,8 +325,8 @@ class MacScreenCaptureProcess extends EventEmitter {
       this.#buffer = this.#buffer.subarray(this.#nextFrameBytes);
       this.#nextFrameBytes = null;
       if (!this.#ready) {
-        this.#fail(new Error("Mac 屏幕捕获辅助程序在就绪前发送了画面"));
-        return;
+        this.#earlyFrame = frame;
+        continue;
       }
       this.emit("frame", frame);
     }

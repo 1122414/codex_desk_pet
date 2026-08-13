@@ -80,6 +80,27 @@ test("macOS screen capture parses framed JPEG output and stops the helper", asyn
   assert.equal(child.killed, true);
 });
 
+test("macOS screen capture preserves a frame that races ahead of the ready marker", async () => {
+  const child = new FakeCaptureChild();
+  const earlyJpeg = Buffer.from([0xff, 0xd8, 0x03, 0x04, 0xff, 0xd9]);
+  const captureProvider = new MacosScreenCapture({
+    enabled: true,
+    buildHelper: async () => "/tmp/CodexDeskScreenCapture",
+    spawnCapture: () => {
+      queueMicrotask(() => child.stdout.write(Buffer.concat([
+        packet(earlyJpeg),
+        packet(),
+      ])));
+      return child;
+    },
+  });
+
+  const capture = await captureProvider.startCapture({ displayId: "7", fps: 5, quality: 0.45 });
+  const [received] = await once(capture, "frame");
+  assert.deepEqual(received, earlyJpeg);
+  capture.stop();
+});
+
 test("macOS screen capture rejects unsafe parameters before spawning", async () => {
   const capture = new MacosScreenCapture({ enabled: true });
   await assert.rejects(
