@@ -299,7 +299,7 @@ function normalizeClipboardState(value) {
     const preview = typeof item.preview === "string"
       ? Array.from(item.preview.trim()).slice(0, 180).join("")
       : "";
-    const kind = ["text", "link", "code"].includes(item.kind) ? item.kind : "text";
+    const kind = ["text", "link", "code", "image"].includes(item.kind) ? item.kind : "text";
     if (!/^[a-f0-9]{16}$/u.test(id) || !preview || ids.has(id)) continue;
     ids.add(id);
     items.push({
@@ -308,10 +308,11 @@ function normalizeClipboardState(value) {
       kind,
       capturedAt: assistantTimestamp(item.capturedAt),
     });
-    if (items.length >= 4) break;
+    if (items.length >= 10) break;
   }
   return {
     status: ASSISTANT_CLIPBOARD_STATUSES.has(clipboard.status) ? clipboard.status : "unavailable",
+    source: clipboard.source === "tiez" ? "tiez" : "system",
     items,
     sensitiveHidden: clipboard.sensitiveHidden === true,
     updatedAt: assistantTimestamp(clipboard.updatedAt),

@@ -1,10 +1,11 @@
 import { execFile, spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { access } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { access, realpath, stat } from "node:fs/promises";
+import { basename, join, resolve, sep } from "node:path";
 import { Transform } from "node:stream";
 import { promisify } from "node:util";
 import os from "node:os";
+import sharp from "sharp";
 import { fetchBoundedJson } from "./bounded-https-client.js";
 import { buildMacBleHelper } from "./transports/macos-ble-device-manager.js";
 
@@ -24,6 +25,11 @@ const NETEASE_BUNDLE_ID = "com.netease.163music";
 const NETEASE_PROCESS_NAME = "NeteaseMusic";
 const NETEASE_CACHE_XOR_BYTE = 0xa3;
 const FFMPEG_PROBE_PATHS = ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"];
+const TIEZ_HISTORY_LIMIT = 10;
+const TIEZ_TEXT_LIMIT = 16_000;
+const TIEZ_THUMBNAIL_WIDTH = 176;
+const TIEZ_THUMBNAIL_HEIGHT = 72;
+const TIEZ_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 function compactText(value, maximumLength) {
   if (typeof value !== "string" || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) {
@@ -74,6 +80,47 @@ async function defaultWriteClipboard(text) {
     });
     child.stdin.end(text, "utf8");
   });
+}
+
+async function defaultWriteClipboardImage(imagePath) {
+  await execFileAsync("/usr/bin/osascript", [
+    "-e", "on run argv",
+    "-e", "set imageFile to POSIX file (item 1 of argv)",
+    "-e", "set the clipboard to (read imageFile as «class PNGf»)",
+    "-e", "end run",
+    imagePath,
+  ], {
+    encoding: "utf8",
+    timeout: PROCESS_TIMEOUT_MS,
+    maxBuffer: MAX_PROCESS_OUTPUT_BYTES,
+    windowsHide: true,
+  });
+}
+
+async function defaultReadTiezHistory(databasePath) {
+  const result = await execFileAsync("/usr/bin/sqlite3", [
+    "-readonly",
+    "-json",
+    databasePath,
+    `SELECT id, content_type AS contentType, content, timestamp
+       FROM clipboard_history
+      ORDER BY is_pinned DESC,
+               CASE WHEN is_pinned = 1 THEN pinned_order ELSE 0 END ASC,
+               timestamp DESC
+      LIMIT ${TIEZ_HISTORY_LIMIT}`,
+  ], {
+    encoding: "utf8",
+    timeout: PROCESS_TIMEOUT_MS,
+    maxBuffer: 256 * 1024,
+    windowsHide: true,
+  });
+  const text = String(result?.stdout ?? result).trim();
+  if (!text) return [];
+  const rows = JSON.parse(text);
+  if (!Array.isArray(rows) || rows.length > TIEZ_HISTORY_LIMIT) {
+    throw new Error("TieZ 剪贴板数据库返回了无效历史记录");
+  }
+  return rows;
 }
 
 function parseHelperMessage(output, expectedType) {
@@ -636,6 +683,179 @@ export class MacosClipboardProvider {
     }
     await this.writeClipboard(normalized);
     return { message: "已复制回 Mac" };
+  }
+}
+
+export class MacosTiezClipboardProvider {
+  constructor({
+    platform = process.platform,
+    dataRoot = join(os.homedir(), "Library", "Application Support", "com.tiez"),
+    accessDatabase = access,
+    readHistory = defaultReadTiezHistory,
+    writeClipboard = defaultWriteClipboard,
+    writeClipboardImage = defaultWriteClipboardImage,
+    createThumbnail = async (imagePath) => {
+      const { data, info } = await sharp(imagePath, {
+        limitInputPixels: 40_000_000,
+        sequentialRead: true,
+      })
+        .rotate()
+        .resize(TIEZ_THUMBNAIL_WIDTH, TIEZ_THUMBNAIL_HEIGHT, { fit: "cover" })
+        .jpeg({ quality: 58, chromaSubsampling: "4:2:0" })
+        .toBuffer({ resolveWithObject: true });
+      return { data, width: info.width, height: info.height };
+    },
+    fallback = new MacosClipboardProvider({ platform }),
+    now = Date.now,
+  } = {}) {
+    if (
+      typeof accessDatabase !== "function" ||
+      typeof readHistory !== "function" ||
+      typeof writeClipboard !== "function" ||
+      typeof writeClipboardImage !== "function" ||
+      typeof createThumbnail !== "function"
+    ) {
+      throw new TypeError("TieZ clipboard provider dependencies are invalid");
+    }
+    this.platform = platform;
+    this.dataRoot = resolve(dataRoot);
+    this.databasePath = join(this.dataRoot, "clipboard.db");
+    this.attachmentsRoot = join(this.dataRoot, "attachments");
+    this.accessDatabase = accessDatabase;
+    this.readHistory = readHistory;
+    this.writeClipboard = writeClipboard;
+    this.writeClipboardImage = writeClipboardImage;
+    this.createThumbnail = createThumbnail;
+    this.fallback = fallback;
+    this.now = now;
+  }
+
+  async current() {
+    if (this.platform !== "darwin") return this.#fallbackCurrent();
+    let rows;
+    try {
+      await this.accessDatabase(this.databasePath);
+      rows = await this.readHistory(this.databasePath);
+    } catch {
+      return this.#fallbackCurrent();
+    }
+
+    const items = [];
+    let sensitive = false;
+    for (const row of rows) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+      const sourceId = Number(row.id);
+      const capturedAt = Number(row.timestamp);
+      if (!Number.isSafeInteger(sourceId) || sourceId < 1) continue;
+      const common = {
+        sourceId: `tiez:${sourceId}`,
+        capturedAt: Number.isSafeInteger(capturedAt) && capturedAt >= 0
+          ? capturedAt
+          : this.now(),
+      };
+      if (row.contentType === "image") {
+        const imagePath = this.#boundedAttachmentPath(row.content);
+        if (!imagePath) continue;
+        items.push({
+          ...common,
+          kind: "image",
+          imagePath,
+          preview: "TieZ 图片",
+        });
+      } else if (["text", "code", "url"].includes(row.contentType)) {
+        const text = multilineText(row.content, TIEZ_TEXT_LIMIT);
+        if (!text) continue;
+        if (isSensitiveClipboardText(text)) {
+          sensitive = true;
+          continue;
+        }
+        items.push({
+          ...common,
+          kind: row.contentType === "url"
+            ? "link"
+            : row.contentType === "code" ? "code" : clipboardKind(text),
+          text,
+          preview: Array.from(text).slice(0, 180).join(""),
+        });
+      }
+      if (items.length >= TIEZ_HISTORY_LIMIT) break;
+    }
+    return {
+      status: "ready",
+      source: "tiez",
+      items,
+      sensitive,
+      updatedAt: items.reduce(
+        (latest, item) => Math.max(latest, item.capturedAt),
+        this.now(),
+      ),
+      error: null,
+    };
+  }
+
+  async write(text) {
+    if (this.platform !== "darwin") throw new Error("剪贴板只支持 macOS");
+    const normalized = multilineText(text, TIEZ_TEXT_LIMIT);
+    if (!normalized || isSensitiveClipboardText(normalized)) {
+      throw new Error("剪贴板内容无效或包含敏感信息");
+    }
+    await this.writeClipboard(normalized);
+    return { message: "已复制回 Mac" };
+  }
+
+  async writeImage(imagePath) {
+    if (this.platform !== "darwin") throw new Error("剪贴板只支持 macOS");
+    const safePath = await this.#validateAttachment(imagePath);
+    await this.writeClipboardImage(safePath);
+    return { message: "图片已复制回 Mac" };
+  }
+
+  async thumbnail(imagePath) {
+    const safePath = await this.#validateAttachment(imagePath);
+    const thumbnail = await this.createThumbnail(safePath);
+    if (
+      !Buffer.isBuffer(thumbnail?.data) ||
+      thumbnail.data.length < 4 ||
+      thumbnail.data.length > 24 * 1024 ||
+      thumbnail.width !== TIEZ_THUMBNAIL_WIDTH ||
+      thumbnail.height !== TIEZ_THUMBNAIL_HEIGHT ||
+      thumbnail.data[0] !== 0xff || thumbnail.data[1] !== 0xd8 ||
+      thumbnail.data.at(-2) !== 0xff || thumbnail.data.at(-1) !== 0xd9
+    ) {
+      throw new Error("TieZ 图片缩略图无效或过大");
+    }
+    return thumbnail;
+  }
+
+  async #fallbackCurrent() {
+    const current = await this.fallback.current();
+    return { ...current, source: "system" };
+  }
+
+  #boundedAttachmentPath(value) {
+    if (typeof value !== "string" || value.length > 1_024) return null;
+    const candidate = resolve(value);
+    return candidate.startsWith(`${this.attachmentsRoot}${sep}`) &&
+      /\.png$/iu.test(candidate)
+      ? candidate
+      : null;
+  }
+
+  async #validateAttachment(value) {
+    const bounded = this.#boundedAttachmentPath(value);
+    if (!bounded) throw new Error("TieZ 图片路径无效");
+    const [actualRoot, actualPath] = await Promise.all([
+      realpath(this.attachmentsRoot),
+      realpath(bounded),
+    ]);
+    if (!actualPath.startsWith(`${actualRoot}${sep}`)) {
+      throw new Error("TieZ 图片超出附件目录");
+    }
+    const info = await stat(actualPath);
+    if (!info.isFile() || info.size < 1 || info.size > TIEZ_MAX_IMAGE_BYTES) {
+      throw new Error("TieZ 图片文件无效或过大");
+    }
+    return actualPath;
   }
 }
 

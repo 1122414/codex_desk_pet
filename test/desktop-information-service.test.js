@@ -4,6 +4,7 @@ import { DesktopInformationService } from "../src/server/desktop-information-ser
 import {
   LrcLibLyricsClient,
   MacosClipboardProvider,
+  MacosTiezClipboardProvider,
   MacosMediaProvider,
   MacosNeteaseMediaProvider,
   MacosSystemStatusProvider,
@@ -319,6 +320,38 @@ test("clipboard provider hides common secrets and only writes validated text", a
   await assert.rejects(() => provider.write("password=correct-horse-battery-staple"), /敏感信息/);
 });
 
+test("TieZ clipboard provider returns ten ordered safe text and image records", async () => {
+  const writes = [];
+  const provider = new MacosTiezClipboardProvider({
+    platform: "darwin",
+    dataRoot: "/tmp/tiez-provider-test",
+    accessDatabase: async () => {},
+    now: () => NOW,
+    readHistory: async () => [
+      { id: 11, contentType: "url", content: "https://example.com", timestamp: NOW - 1 },
+      { id: 12, contentType: "image", content: "/tmp/tiez-provider-test/attachments/image.png", timestamp: NOW - 2 },
+      { id: 13, contentType: "text", content: "password=not-for-tab5", timestamp: NOW - 3 },
+      ...Array.from({ length: 12 }, (_, index) => ({
+        id: 20 + index,
+        contentType: "text",
+        content: `安全文本 ${index + 1}`,
+        timestamp: NOW - 10 - index,
+      })),
+    ],
+    writeClipboard: async (text) => writes.push(text),
+  });
+  const current = await provider.current();
+  assert.equal(current.source, "tiez");
+  assert.equal(current.sensitive, true);
+  assert.equal(current.items.length, 10);
+  assert.equal(current.items[0].kind, "link");
+  assert.equal(current.items[1].kind, "image");
+  assert.equal(Object.hasOwn(current.items[1], "text"), false);
+  assert.equal(current.items.some((item) => item.preview.includes("not-for-tab5")), false);
+  await provider.write("从 Tab5 复制");
+  assert.deepEqual(writes, ["从 Tab5 复制"]);
+});
+
 test("Mac status parsers and provider expose bounded read-only metrics", async () => {
   assert.deepEqual(
     parseDiskUsage("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk 1000 250 750 25% /\n"),
@@ -473,4 +506,51 @@ test("desktop information service keeps an in-memory clipboard shelf and lyric w
   assert.equal(Object.hasOwn(patch.clipboard.items[0], "text"), false);
   await service.copyClipboard(patch.clipboard.items[0].id);
   assert.deepEqual(copied, ["一段剪贴板内容"]);
+});
+
+test("desktop information service exposes TieZ image metadata without leaking local paths", async (t) => {
+  const patches = [];
+  const copiedImages = [];
+  const thumbnailData = Buffer.from([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
+  const service = new DesktopInformationService({
+    store: { setAssistant: (patch) => patches.push(patch) },
+    now: () => NOW,
+    refreshIntervalMs: 60_000,
+    mediaRefreshIntervalMs: 60_000,
+    mediaProvider: {
+      current: async () => ({ status: "idle", title: "", artist: "", album: "", durationMs: 0, positionMs: 0 }),
+    },
+    clipboardProvider: {
+      current: async () => ({
+        status: "ready",
+        source: "tiez",
+        items: [{
+          sourceId: "tiez:42",
+          kind: "image",
+          imagePath: "/private/tiez/attachments/image.png",
+          preview: "ignored",
+          capturedAt: NOW,
+        }],
+        sensitive: false,
+        updatedAt: NOW,
+        error: null,
+      }),
+      writeImage: async (imagePath) => copiedImages.push(imagePath),
+      thumbnail: async () => ({ data: thumbnailData, width: 176, height: 72 }),
+    },
+    systemStatusProvider: {
+      current: async () => ({ status: "ready", cpuPercent: 10, memoryPercent: 20, updatedAt: NOW }),
+    },
+  });
+  await service.start();
+  t.after(() => service.close());
+  const item = patches.at(-1).clipboard.items[0];
+  assert.equal(patches.at(-1).clipboard.source, "tiez");
+  assert.equal(item.kind, "image");
+  assert.equal(Object.hasOwn(item, "imagePath"), false);
+  await service.copyClipboard(item.id);
+  assert.deepEqual(copiedImages, ["/private/tiez/attachments/image.png"]);
+  const thumbnail = await service.clipboardThumbnail(item.id);
+  assert.deepEqual(thumbnail.data, thumbnailData);
+  assert.match(thumbnail.sha256, /^[a-f0-9]{64}$/u);
 });

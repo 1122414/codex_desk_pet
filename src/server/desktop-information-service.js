@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import {
   LrcLibLyricsClient,
   MacosClipboardProvider,
+  MacosTiezClipboardProvider,
   MacosMediaProvider,
   MacosSystemStatusProvider,
   clipboardKind,
@@ -10,7 +11,7 @@ import {
 
 const REFRESH_INTERVAL_MS = 3_000;
 const MEDIA_REFRESH_INTERVAL_MS = 750;
-const MAX_CLIPBOARD_ITEMS = 4;
+const MAX_CLIPBOARD_ITEMS = 10;
 const MAX_LYRICS_CACHE = 32;
 
 function boundedError(error) {
@@ -19,8 +20,8 @@ function boundedError(error) {
     .join("");
 }
 
-function clipboardId(text) {
-  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+function clipboardId(value) {
+  return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
 function mediaSignature(media) {
@@ -48,7 +49,9 @@ export class DesktopInformationService extends EventEmitter {
   constructor({
     store,
     mediaProvider = new MacosMediaProvider(),
-    clipboardProvider = new MacosClipboardProvider(),
+    clipboardProvider = new MacosTiezClipboardProvider({
+      fallback: new MacosClipboardProvider(),
+    }),
     systemStatusProvider = new MacosSystemStatusProvider(),
     lyricsClient = new LrcLibLyricsClient(),
     refreshIntervalMs = REFRESH_INTERVAL_MS,
@@ -73,6 +76,8 @@ export class DesktopInformationService extends EventEmitter {
     this.desktopRefreshPromise = null;
     this.mediaRefreshPromise = null;
     this.clipboardItems = [];
+    this.clipboardSource = "system";
+    this.clipboardThumbnailCache = new Map();
     this.lyricsCache = new Map();
   }
 
@@ -184,7 +189,38 @@ export class DesktopInformationService extends EventEmitter {
   }
 
   #rememberClipboard(clipboard) {
-    if (clipboard.status === "ready" && clipboard.text) {
+    if (clipboard.status === "ready" && Array.isArray(clipboard.items)) {
+      const items = [];
+      const ids = new Set();
+      for (const candidate of clipboard.items) {
+        if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+        const kind = ["text", "link", "code", "image"].includes(candidate.kind)
+          ? candidate.kind
+          : "text";
+        const text = typeof candidate.text === "string" ? candidate.text : "";
+        const imagePath = typeof candidate.imagePath === "string" ? candidate.imagePath : "";
+        if ((kind === "image" && !imagePath) || (kind !== "image" && !text)) continue;
+        const identity = typeof candidate.sourceId === "string" && candidate.sourceId
+          ? candidate.sourceId
+          : `${kind}\u0000${kind === "image" ? imagePath : text}`;
+        const id = clipboardId(identity);
+        if (ids.has(id)) continue;
+        ids.add(id);
+        const preview = typeof candidate.preview === "string" ? candidate.preview : text;
+        items.push({
+          id,
+          ...(kind === "image" ? { imagePath } : { text }),
+          preview: kind === "image"
+            ? "TieZ 图片"
+            : Array.from(preview).slice(0, 180).join(""),
+          kind,
+          capturedAt: candidate.capturedAt ?? clipboard.updatedAt,
+        });
+        if (items.length >= MAX_CLIPBOARD_ITEMS) break;
+      }
+      this.clipboardItems = items;
+      this.clipboardSource = clipboard.source === "tiez" ? "tiez" : "system";
+    } else if (clipboard.status === "ready" && clipboard.text) {
       const id = clipboardId(clipboard.text);
       this.clipboardItems = this.clipboardItems.filter((item) => item.id !== id);
       this.clipboardItems.unshift({
@@ -195,10 +231,12 @@ export class DesktopInformationService extends EventEmitter {
         capturedAt: clipboard.updatedAt,
       });
       this.clipboardItems = this.clipboardItems.slice(0, MAX_CLIPBOARD_ITEMS);
+      this.clipboardSource = clipboard.source === "tiez" ? "tiez" : "system";
     }
     return {
       status: clipboard.status,
-      items: this.clipboardItems.map(({ text: _text, ...item }) => item),
+      source: this.clipboardSource,
+      items: this.clipboardItems.map(({ text: _text, imagePath: _imagePath, ...item }) => item),
       sensitiveHidden: clipboard.sensitive === true,
       updatedAt: clipboard.updatedAt,
       error: clipboard.error,
@@ -211,7 +249,42 @@ export class DesktopInformationService extends EventEmitter {
     }
     const item = this.clipboardItems.find((candidate) => candidate.id === id);
     if (!item) throw new Error("剪贴板项目已过期");
+    if (item.kind === "image") {
+      if (typeof this.clipboardProvider.writeImage !== "function") {
+        throw new Error("当前剪贴板服务不支持图片");
+      }
+      return this.clipboardProvider.writeImage(item.imagePath);
+    }
     return this.clipboardProvider.write(item.text);
+  }
+
+  async clipboardThumbnail(id) {
+    if (typeof id !== "string" || !/^[a-f0-9]{16}$/u.test(id)) {
+      throw new TypeError("剪贴板项目编号无效");
+    }
+    const item = this.clipboardItems.find((candidate) => candidate.id === id);
+    if (!item || item.kind !== "image" || !item.imagePath) {
+      throw new Error("剪贴板图片已过期");
+    }
+    if (typeof this.clipboardProvider.thumbnail !== "function") {
+      throw new Error("当前剪贴板服务不支持图片缩略图");
+    }
+    const cached = this.clipboardThumbnailCache.get(id);
+    if (cached) return { ...cached, data: Buffer.from(cached.data) };
+    const thumbnail = await this.clipboardProvider.thumbnail(item.imagePath);
+    const value = {
+      clipboardId: id,
+      data: Buffer.from(thumbnail.data),
+      width: thumbnail.width,
+      height: thumbnail.height,
+      sha256: createHash("sha256").update(thumbnail.data).digest("hex"),
+    };
+    this.clipboardThumbnailCache.delete(id);
+    this.clipboardThumbnailCache.set(id, value);
+    while (this.clipboardThumbnailCache.size > MAX_CLIPBOARD_ITEMS * 2) {
+      this.clipboardThumbnailCache.delete(this.clipboardThumbnailCache.keys().next().value);
+    }
+    return { ...value, data: Buffer.from(value.data) };
   }
 
   async mediaControl(action) {
@@ -231,7 +304,8 @@ export class DesktopInformationService extends EventEmitter {
   #failedClipboard(error) {
     return {
       status: "failed",
-      items: this.clipboardItems.map(({ text: _text, ...item }) => item),
+      source: this.clipboardSource,
+      items: this.clipboardItems.map(({ text: _text, imagePath: _imagePath, ...item }) => item),
       sensitiveHidden: false,
       updatedAt: this.now(),
       error: boundedError(error),
