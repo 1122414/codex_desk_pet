@@ -10,12 +10,13 @@ const USB_DEVICE_NAME = /^(?:cu\.usbmodem[a-zA-Z0-9._-]*|ttyACM[0-9]+|ttyUSB[0-9
 const USB_STARTUP_DRAIN_MS = 850;
 export const USB_CDC_BAUD_RATE = 921_600;
 const USB_BINARY_MAGIC = "CDUC";
+const USB_BINARY_ACK = /^CDUA([0-9a-fA-F]{8})$/;
 const USB_BINARY_HEADER_BYTES = 16;
 const USB_BINARY_CHUNK_BYTES = 1_024;
-// At 921600 baud, 1 KiB takes about 11.1 ms including start/stop bits. Pace
-// chunks just below the physical CDC line rate so the Tab5 RX ring cannot be
-// overrun even when macOS accepts writes into its kernel buffer immediately.
+// Use this conservative delay only if a per-chunk device acknowledgement is
+// lost. Native USB CDC normally advances as soon as Tab5 consumes a chunk.
 const USB_BINARY_CHUNK_DELAY_MS = 12;
+const USB_BINARY_CHUNK_ACK_TIMEOUT_MS = 250;
 const USB_BINARY_ACK_TIMEOUT_MS = 8_000;
 const MAX_USB_BINARY_BYTES = DESKTOP_FRAME.headerBytes + DESKTOP_FRAME.maximumPayloadBytes;
 
@@ -73,6 +74,7 @@ export class UsbCdcTransport extends JsonLineTransport {
     devicePath,
     closeHandle = () => handle.close(),
     binaryChunkDelayMs = USB_BINARY_CHUNK_DELAY_MS,
+    binaryChunkAckTimeoutMs = USB_BINARY_CHUNK_ACK_TIMEOUT_MS,
     binaryAckTimeoutMs = USB_BINARY_ACK_TIMEOUT_MS,
   }) {
     super({
@@ -87,10 +89,12 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.writableStream = writable;
     this.closeHandle = closeHandle;
     this.binaryChunkDelayMs = binaryChunkDelayMs;
+    this.binaryChunkAckTimeoutMs = binaryChunkAckTimeoutMs;
     this.binaryAckTimeoutMs = binaryAckTimeoutMs;
     this.outputQueue = [];
     this.outputPumping = false;
     this.awaitingBinaryFrameId = null;
+    this.binaryChunkAckWaiter = null;
     this.binaryAckTimer = null;
     this.binaryOutput = null;
   }
@@ -193,6 +197,19 @@ export class UsbCdcTransport extends JsonLineTransport {
     return true;
   }
 
+  handleTransportLine(line) {
+    const match = USB_BINARY_ACK.exec(line);
+    if (!match) return false;
+    const offset = Number.parseInt(match[1], 16);
+    const waiter = this.binaryChunkAckWaiter;
+    if (waiter && offset === waiter.offset) {
+      clearTimeout(waiter.timer);
+      this.binaryChunkAckWaiter = null;
+      waiter.resolve(true);
+    }
+    return true;
+  }
+
   #enqueueOutput(item) {
     this.outputQueue.push(item);
     void this.#pumpOutput();
@@ -206,6 +223,7 @@ export class UsbCdcTransport extends JsonLineTransport {
         const control = this.outputQueue.shift() ?? null;
         let output = control?.data ?? null;
         let binaryChunk = false;
+        let binaryChunkAcknowledged = null;
         if (!output) {
           const frame = this.binaryOutput;
           const chunk = frame.data.subarray(
@@ -219,11 +237,15 @@ export class UsbCdcTransport extends JsonLineTransport {
           });
           frame.offset += chunk.length;
           binaryChunk = true;
+          binaryChunkAcknowledged = this.#waitForBinaryChunkAck(frame.offset);
         }
         await new Promise((resolve, reject) => {
           this.writableStream.write(output, (error) => error ? reject(error) : resolve());
         });
-        if (binaryChunk && this.binaryChunkDelayMs > 0) {
+        const chunkWasAcknowledged = binaryChunk
+          ? await binaryChunkAcknowledged
+          : true;
+        if (binaryChunk && !chunkWasAcknowledged && this.binaryChunkDelayMs > 0) {
           await new Promise((resolve) => setTimeout(resolve, this.binaryChunkDelayMs));
         }
         if (
@@ -237,6 +259,7 @@ export class UsbCdcTransport extends JsonLineTransport {
         }
       }
     } catch (error) {
+      this.#cancelBinaryChunkAckWaiter();
       if (this.open) this.emit("error", error);
     } finally {
       this.outputPumping = false;
@@ -244,6 +267,28 @@ export class UsbCdcTransport extends JsonLineTransport {
         void this.#pumpOutput();
       }
     }
+  }
+
+  #waitForBinaryChunkAck(offset) {
+    this.#cancelBinaryChunkAckWaiter();
+    if (!(this.binaryChunkAckTimeoutMs > 0)) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.binaryChunkAckWaiter?.offset !== offset) return;
+        this.binaryChunkAckWaiter = null;
+        this.emit("diagnostic", `USB desktop chunk ${offset} acknowledgement timed out`);
+        resolve(false);
+      }, this.binaryChunkAckTimeoutMs);
+      this.binaryChunkAckWaiter = { offset, resolve, timer };
+    });
+  }
+
+  #cancelBinaryChunkAckWaiter() {
+    const waiter = this.binaryChunkAckWaiter;
+    if (!waiter) return;
+    clearTimeout(waiter.timer);
+    this.binaryChunkAckWaiter = null;
+    waiter.resolve(false);
   }
 
   #startBinaryAckTimer(frameId) {
@@ -268,6 +313,7 @@ export class UsbCdcTransport extends JsonLineTransport {
     if (!this.open) return;
     this.outputQueue = [];
     this.binaryOutput = null;
+    this.#cancelBinaryChunkAckWaiter();
     this.#clearBinaryAckTimer();
     this.awaitingBinaryFrameId = null;
     this.readableStream.on("error", () => {});

@@ -3,6 +3,7 @@
 #include <esp_heap_caps.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 
@@ -10,6 +11,18 @@ namespace codex::firmware {
 namespace {
 
 constexpr char kBinaryMagic[] = "CDUC";
+
+void sendBinaryChunkAcknowledgement(const std::size_t next_offset) {
+  char line[14]{};
+  const auto bytes = snprintf(
+      line,
+      sizeof(line),
+      "CDUA%08lX\n",
+      static_cast<unsigned long>(next_offset));
+  if (bytes == 13) {
+    Serial.write(reinterpret_cast<const std::uint8_t*>(line), bytes);
+  }
+}
 
 std::uint32_t readBigEndian32(const std::uint8_t* value) {
   return
@@ -68,6 +81,7 @@ void UsbTransport::poll(const MessageHandler& handler) {
       if (binary_received_bytes_ == binary_expected_bytes_) {
         binary_assembled_bytes_ =
             binary_chunk_offset_ + binary_expected_bytes_;
+        const auto acknowledged_bytes = binary_assembled_bytes_;
         binary_expected_bytes_ = 0;
         binary_received_bytes_ = 0;
         if (binary_assembled_bytes_ == binary_total_bytes_) {
@@ -78,6 +92,7 @@ void UsbTransport::poll(const MessageHandler& handler) {
           binary_chunk_offset_ = 0;
           binary_assembled_bytes_ = 0;
         }
+        sendBinaryChunkAcknowledgement(acknowledged_bytes);
         // Every bounded chunk returns to DeviceProtocolClient, allowing JSON
         // ACKs and heartbeats to run between parts of a large desktop frame.
         return;

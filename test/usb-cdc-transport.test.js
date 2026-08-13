@@ -136,7 +136,16 @@ test("USB transport chunks one desktop frame until the device acknowledges it", 
     binaryChunkDelayMs: 0,
   });
   const packets = [];
-  writable.on("data", (chunk) => packets.push(Buffer.from(chunk)));
+  readable.write("\n");
+  writable.on("data", (chunk) => {
+    const packet = Buffer.from(chunk);
+    packets.push(packet);
+    if (packet.subarray(0, 4).toString("ascii") !== "CDUC") return;
+    const nextOffset = packet.readUInt32BE(8) + packet.readUInt32BE(12);
+    setImmediate(() => readable.write(
+      `CDUA${nextOffset.toString(16).padStart(8, "0")}\n`,
+    ));
+  });
   const payload = Buffer.alloc(DESKTOP_FRAME.headerBytes + 2_048);
   payload.write(DESKTOP_FRAME.magic, 0, 4, "ascii");
   payload.writeUInt32BE(1, 16);
@@ -189,6 +198,7 @@ test("USB transport recovers when a desktop frame acknowledgement is lost", asyn
     devicePath: "/dev/cu.usbmodem-test",
     closeHandle: () => {},
     binaryChunkDelayMs: 0,
+    binaryChunkAckTimeoutMs: 0,
     binaryAckTimeoutMs: 10,
   });
   const payload = Buffer.alloc(DESKTOP_FRAME.headerBytes + 64);

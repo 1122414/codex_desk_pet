@@ -90,6 +90,7 @@ export class JsonLineTransport extends EventEmitter {
     this.#buffer = lines.pop() ?? "";
     for (const line of lines) {
       if (!line.trim()) continue;
+      if (this.handleTransportLine?.(line) === true) continue;
       try {
         this.emit("message", parseEnvelope(line, this.kind));
       } catch (error) {
