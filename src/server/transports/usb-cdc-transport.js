@@ -16,6 +16,7 @@ const USB_BINARY_CHUNK_BYTES = 1_024;
 // chunks just below the physical CDC line rate so the Tab5 RX ring cannot be
 // overrun even when macOS accepts writes into its kernel buffer immediately.
 const USB_BINARY_CHUNK_DELAY_MS = 12;
+const USB_BINARY_ACK_TIMEOUT_MS = 8_000;
 const MAX_USB_BINARY_BYTES = DESKTOP_FRAME.headerBytes + DESKTOP_FRAME.maximumPayloadBytes;
 
 export function encodeUsbBinaryChunk({ totalBytes, offset, chunk } = {}) {
@@ -72,6 +73,7 @@ export class UsbCdcTransport extends JsonLineTransport {
     devicePath,
     closeHandle = () => handle.close(),
     binaryChunkDelayMs = USB_BINARY_CHUNK_DELAY_MS,
+    binaryAckTimeoutMs = USB_BINARY_ACK_TIMEOUT_MS,
   }) {
     super({
       readable,
@@ -85,9 +87,11 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.writableStream = writable;
     this.closeHandle = closeHandle;
     this.binaryChunkDelayMs = binaryChunkDelayMs;
+    this.binaryAckTimeoutMs = binaryAckTimeoutMs;
     this.outputQueue = [];
     this.outputPumping = false;
     this.awaitingBinaryFrameId = null;
+    this.binaryAckTimer = null;
     this.binaryOutput = null;
   }
 
@@ -183,6 +187,7 @@ export class UsbCdcTransport extends JsonLineTransport {
 
   acknowledgeBinaryFrame(frameId) {
     if (!Number.isInteger(frameId) || frameId !== this.awaitingBinaryFrameId) return false;
+    this.#clearBinaryAckTimer();
     this.awaitingBinaryFrameId = null;
     this.emit("binaryAcknowledged", frameId);
     return true;
@@ -227,6 +232,7 @@ export class UsbCdcTransport extends JsonLineTransport {
         ) {
           const { frameId } = this.binaryOutput;
           this.binaryOutput = null;
+          this.#startBinaryAckTimer(frameId);
           this.emit("binaryWritten", frameId);
         }
       }
@@ -240,10 +246,29 @@ export class UsbCdcTransport extends JsonLineTransport {
     }
   }
 
+  #startBinaryAckTimer(frameId) {
+    this.#clearBinaryAckTimer();
+    if (!(this.binaryAckTimeoutMs > 0)) return;
+    this.binaryAckTimer = setTimeout(() => {
+      this.binaryAckTimer = null;
+      if (!this.open || this.awaitingBinaryFrameId !== frameId) return;
+      this.awaitingBinaryFrameId = null;
+      this.emit("binaryAcknowledgementTimeout", frameId);
+      this.emit("diagnostic", `USB desktop frame ${frameId} acknowledgement timed out`);
+    }, this.binaryAckTimeoutMs);
+    this.binaryAckTimer.unref?.();
+  }
+
+  #clearBinaryAckTimer() {
+    if (this.binaryAckTimer !== null) clearTimeout(this.binaryAckTimer);
+    this.binaryAckTimer = null;
+  }
+
   close() {
     if (!this.open) return;
     this.outputQueue = [];
     this.binaryOutput = null;
+    this.#clearBinaryAckTimer();
     this.awaitingBinaryFrameId = null;
     this.readableStream.on("error", () => {});
     this.writableStream.on("error", () => {});

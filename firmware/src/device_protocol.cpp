@@ -435,6 +435,9 @@ void DeviceProtocolClient::poll(const std::uint64_t now_ms) {
         "heartbeat",
         [this](JsonObject payload) {
           payload["lastReceivedSequence"] = receive_window_.lastAccepted();
+          if (last_desktop_frame_id_ != 0) {
+            payload["desktopFrameId"] = last_desktop_frame_id_;
+          }
         },
         false);
   }
@@ -1940,6 +1943,7 @@ void DeviceProtocolClient::noteDesktopFrameAccepted(
   // alive. Its authenticated frame id also releases the Bridge's single-frame
   // USB window only after JPEG decode and display have completed.
   last_received_at_ = now_ms;
+  last_desktop_frame_id_ = frame_id;
   sendEnvelope(
       "heartbeat",
       [this, frame_id](JsonObject payload) {
@@ -2060,6 +2064,8 @@ void DeviceProtocolClient::clearSession(const bool reset_sequences) {
   device_nonce_ = "";
   bridge_nonce_ = "";
   pending_.clear();
+  last_desktop_frame_id_ = 0;
+  last_desktop_frame_error_at_ = 0;
   if (reset_sequences) {
     next_sequence_ = 1;
     receive_window_.reset();

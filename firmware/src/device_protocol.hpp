@@ -220,6 +220,7 @@ class DeviceProtocolClient {
   std::uint64_t connected_at_ = 0;
   std::uint64_t last_received_at_ = 0;
   std::uint64_t last_sent_at_ = 0;
+  std::uint32_t last_desktop_frame_id_ = 0;
   std::uint64_t last_desktop_frame_error_at_ = 0;
   bool transport_was_connected_ = false;
   std::vector<Pending> pending_;

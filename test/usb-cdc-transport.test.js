@@ -179,6 +179,34 @@ test("USB transport chunks one desktop frame until the device acknowledges it", 
   transport.close();
 });
 
+test("USB transport recovers when a desktop frame acknowledgement is lost", async () => {
+  const readable = new PassThrough();
+  const writable = new PassThrough();
+  const transport = new UsbCdcTransport({
+    handle: 123,
+    readable,
+    writable,
+    devicePath: "/dev/cu.usbmodem-test",
+    closeHandle: () => {},
+    binaryChunkDelayMs: 0,
+    binaryAckTimeoutMs: 10,
+  });
+  const payload = Buffer.alloc(DESKTOP_FRAME.headerBytes + 64);
+  payload.write(DESKTOP_FRAME.magic, 0, 4, "ascii");
+  payload.writeUInt32BE(1, 16);
+
+  let timedOut = null;
+  transport.once("binaryAcknowledgementTimeout", (frameId) => {
+    timedOut = frameId;
+  });
+  assert.equal(transport.sendBinary(payload), true);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(timedOut, 1);
+  payload.writeUInt32BE(2, 16);
+  assert.equal(transport.sendBinary(payload), true);
+  transport.close();
+});
+
 test("USB device manager attaches each configured CDC port without sending a second wake", async (t) => {
   const attached = [];
   const opened = [];
