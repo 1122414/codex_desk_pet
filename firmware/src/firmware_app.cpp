@@ -559,7 +559,9 @@ void FirmwareApp::handleDesktopFrame(
   if (!desktop_display_.acceptFrame(
           client, frame, frame_bytes, error)) {
     log_e("desktop frame rejected: %s", error.c_str());
+    return;
   }
+  client.noteDesktopFrameAccepted(millis());
 }
 
 void FirmwareApp::handleSnapshot(const Snapshot& snapshot) {

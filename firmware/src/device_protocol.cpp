@@ -1837,6 +1837,24 @@ bool DeviceProtocolClient::decryptDesktopFrame(
   return true;
 }
 
+void DeviceProtocolClient::noteDesktopFrameAccepted(
+    const std::uint64_t now_ms) {
+  if (state_ != State::Ready) return;
+  // A successfully authenticated binary frame proves that the Bridge is
+  // alive even when its JSON heartbeat is queued behind USB video bytes.
+  last_received_at_ = now_ms;
+  if (
+      now_ms >= last_sent_at_ &&
+      now_ms - last_sent_at_ >= kDesktopFrameHeartbeatIntervalMs) {
+    sendEnvelope(
+        "heartbeat",
+        [this](JsonObject payload) {
+          payload["lastReceivedSequence"] = receive_window_.lastAccepted();
+        },
+        false);
+  }
+}
+
 String DeviceProtocolClient::encryptionMaterial(const bool outgoing) const {
   String material;
   const auto direction =

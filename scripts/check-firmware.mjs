@@ -291,6 +291,14 @@ try {
     path.join(root, "firmware", "src", "device_protocol.cpp"),
     "utf8",
   );
+  if (
+    !deviceProtocol.includes("void DeviceProtocolClient::noteDesktopFrameAccepted(") ||
+    !deviceProtocol.includes("last_received_at_ = now_ms;") ||
+    !deviceProtocol.includes("kDesktopFrameHeartbeatIntervalMs") ||
+    !firmwareAppSource.includes("client.noteDesktopFrameAccepted(millis());")
+  ) {
+    throw new Error("认证 USB 副屏帧必须刷新双向协议存活状态");
+  }
   const voiceAudioStart = deviceProtocol.indexOf(
     "bool DeviceProtocolClient::sendVoiceAudio(",
   );

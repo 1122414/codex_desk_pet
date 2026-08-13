@@ -117,6 +117,7 @@ class DeviceProtocolClient {
       std::size_t jpeg_capacity,
       DesktopFrameMetadata& metadata,
       std::size_t& jpeg_bytes) const;
+  void noteDesktopFrameAccepted(std::uint64_t now_ms);
 
  private:
   struct Pending {
@@ -138,6 +139,7 @@ class DeviceProtocolClient {
   static constexpr std::uint64_t kHeartbeatIntervalMs = 5'000;
   static constexpr std::uint64_t kConnectionTimeoutMs = 15'000;
   static constexpr std::uint64_t kHandshakeTimeoutMs = 10'000;
+  static constexpr std::uint64_t kDesktopFrameHeartbeatIntervalMs = 1'000;
   static constexpr std::size_t kMaximumPending = 32;
 
   void onTransportMessage(const String& message);
