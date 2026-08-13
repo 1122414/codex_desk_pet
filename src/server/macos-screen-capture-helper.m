@@ -69,6 +69,7 @@ static SCStream *activeStream = nil;
 static CaptureOutput *activeOutput = nil;
 static dispatch_queue_t activeFrameQueue = nil;
 static dispatch_source_t activePointerTimer = nil;
+static NSPanel *activePointerPanel = nil;
 
 @implementation CaptureOutput
 
@@ -241,6 +242,38 @@ static BOOL WritePointerMessage(
       WriteAll(message, (size_t)length);
 }
 
+static void InstallPointerShield(NSScreen *screen) {
+  const NSWindowStyleMask style =
+      NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
+  activePointerPanel = [[NSPanel alloc]
+      initWithContentRect:screen.frame
+      styleMask:style
+      backing:NSBackingStoreBuffered
+      defer:NO
+      screen:screen];
+  activePointerPanel.opaque = NO;
+  activePointerPanel.backgroundColor = NSColor.clearColor;
+  activePointerPanel.hasShadow = NO;
+  activePointerPanel.hidesOnDeactivate = NO;
+  activePointerPanel.worksWhenModal = YES;
+  activePointerPanel.becomesKeyOnlyIfNeeded = YES;
+  activePointerPanel.movableByWindowBackground = NO;
+  activePointerPanel.ignoresMouseEvents = NO;
+  activePointerPanel.acceptsMouseMovedEvents = NO;
+  activePointerPanel.level =
+      CGWindowLevelForKey(kCGDesktopIconWindowLevelKey) + 1;
+  activePointerPanel.collectionBehavior =
+      NSWindowCollectionBehaviorCanJoinAllSpaces |
+      NSWindowCollectionBehaviorStationary |
+      NSWindowCollectionBehaviorIgnoresCycle |
+      NSWindowCollectionBehaviorFullScreenAuxiliary;
+  activePointerPanel.contentView = [[NSView alloc] initWithFrame:(NSRect){
+    .origin = NSZeroPoint,
+    .size = screen.frame.size,
+  }];
+  [activePointerPanel orderFrontRegardless];
+}
+
 static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
   NSScreen *screen = ScreenForDisplayID(displayID);
   if (screen == nil) {
@@ -253,6 +286,7 @@ static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
     WriteError(@"鼠标接入要求所选虚拟显示器为 1280 × 720");
     exit(1);
   }
+  InstallPointerShield(screen);
   if (!WriteAll("{\"type\":\"ready\"}\n", 17)) exit(0);
 
   __block NSInteger lastX = 0;
