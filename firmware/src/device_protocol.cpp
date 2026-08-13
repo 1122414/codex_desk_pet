@@ -29,6 +29,7 @@ constexpr std::size_t kDesktopFrameNonceOffset = 28;
 constexpr std::size_t kDesktopFrameTagOffset = 40;
 constexpr std::size_t kDesktopFrameHeaderBytes = 56;
 constexpr std::size_t kMaximumDesktopJpegBytes = 512U * 1024U;
+constexpr std::size_t kDesktopCryptoChunkBytes = 4U * 1024U;
 
 std::uint16_t readBigEndian16(const std::uint8_t* value) {
   return static_cast<std::uint16_t>(
@@ -234,6 +235,92 @@ bool constantTimeEquals(
     difference |= left[index] ^ right[index];
   }
   return difference == 0;
+}
+
+bool decryptDesktopCiphertext(
+    const std::array<std::uint8_t, kAeadKeyBytes>& key,
+    const std::uint8_t* nonce,
+    const std::uint8_t* aad,
+    const std::size_t aad_bytes,
+    const std::uint8_t* expected_tag,
+    const std::uint8_t* ciphertext,
+    const std::size_t ciphertext_bytes,
+    std::uint8_t* plaintext,
+    int& result) {
+  if (
+      nonce == nullptr || aad == nullptr || expected_tag == nullptr ||
+      ciphertext == nullptr || plaintext == nullptr || ciphertext_bytes == 0) {
+    result = MBEDTLS_ERR_GCM_BAD_INPUT;
+    return false;
+  }
+  // The ESP32-P4 GCM accelerator cannot reliably consume the large PSRAM
+  // buffers used by desktop frames. Keep its working set in bounded internal
+  // RAM and copy authenticated plaintext back to PSRAM for JPEG decoding.
+  static std::array<std::uint8_t, kDesktopCryptoChunkBytes> input_chunk{};
+  static std::array<std::uint8_t, kDesktopCryptoChunkBytes + 15U> output_chunk{};
+  std::array<std::uint8_t, 15> final_output{};
+  std::array<std::uint8_t, kAeadTagBytes> calculated_tag{};
+  std::size_t input_offset = 0;
+  std::size_t output_offset = 0;
+  mbedtls_gcm_context context;
+  mbedtls_gcm_init(&context);
+  result = mbedtls_gcm_setkey(
+      &context, MBEDTLS_CIPHER_ID_AES, key.data(), key.size() * 8U);
+  if (result == 0) {
+    result = mbedtls_gcm_starts(
+        &context, MBEDTLS_GCM_DECRYPT, nonce, kAeadNonceBytes);
+  }
+  if (result == 0) {
+    result = mbedtls_gcm_update_ad(&context, aad, aad_bytes);
+  }
+  while (result == 0 && input_offset < ciphertext_bytes) {
+    const auto chunk_bytes = std::min<std::size_t>(
+        kDesktopCryptoChunkBytes, ciphertext_bytes - input_offset);
+    std::memcpy(input_chunk.data(), ciphertext + input_offset, chunk_bytes);
+    std::size_t written = 0;
+    result = mbedtls_gcm_update(
+        &context,
+        input_chunk.data(),
+        chunk_bytes,
+        output_chunk.data(),
+        output_chunk.size(),
+        &written);
+    if (
+        result == 0 &&
+        output_offset + written <= ciphertext_bytes) {
+      std::memcpy(plaintext + output_offset, output_chunk.data(), written);
+      output_offset += written;
+      input_offset += chunk_bytes;
+    } else if (result == 0) {
+      result = MBEDTLS_ERR_GCM_BAD_INPUT;
+    }
+  }
+  std::size_t final_bytes = 0;
+  if (result == 0) {
+    result = mbedtls_gcm_finish(
+        &context,
+        final_output.data(),
+        final_output.size(),
+        &final_bytes,
+        calculated_tag.data(),
+        calculated_tag.size());
+  }
+  mbedtls_gcm_free(&context);
+  if (
+      result != 0 ||
+      output_offset + final_bytes != ciphertext_bytes) {
+    if (result == 0) result = MBEDTLS_ERR_GCM_BAD_INPUT;
+    return false;
+  }
+  if (final_bytes > 0) {
+    std::memcpy(plaintext + output_offset, final_output.data(), final_bytes);
+  }
+  if (!constantTimeEquals(
+          calculated_tag.data(), expected_tag, calculated_tag.size())) {
+    result = MBEDTLS_ERR_GCM_AUTH_FAILED;
+    return false;
+  }
+  return true;
 }
 
 bool deriveNonce(
@@ -1794,29 +1881,22 @@ bool DeviceProtocolClient::decryptDesktopFrame(
       aad.data() + kDesktopAuthenticatedHeaderBytes,
       session_id_.c_str(),
       session_id_.length());
-  mbedtls_gcm_context context;
-  mbedtls_gcm_init(&context);
-  const auto key_result = mbedtls_gcm_setkey(
-      &context, MBEDTLS_CIPHER_ID_AES, key.data(), key.size() * 8U);
-  const auto decrypt_result = key_result == 0
-      ? mbedtls_gcm_auth_decrypt(
-            &context,
-            payload_bytes,
-            frame + kDesktopFrameNonceOffset,
-            kAeadNonceBytes,
-            aad.data(),
-            aad.size(),
-            frame + kDesktopFrameTagOffset,
-            kAeadTagBytes,
-            frame + kDesktopFrameHeaderBytes,
-            jpeg)
-      : key_result;
-  mbedtls_gcm_free(&context);
-  if (decrypt_result == MBEDTLS_ERR_GCM_AUTH_FAILED) {
+  int decrypt_result = 0;
+  const auto decrypted = decryptDesktopCiphertext(
+      key,
+      frame + kDesktopFrameNonceOffset,
+      aad.data(),
+      aad.size(),
+      frame + kDesktopFrameTagOffset,
+      frame + kDesktopFrameHeaderBytes,
+      payload_bytes,
+      jpeg,
+      decrypt_result);
+  if (!decrypted && decrypt_result == MBEDTLS_ERR_GCM_AUTH_FAILED) {
     error = "DISPLAY_FRAME_TAG_MISMATCH";
     return false;
   }
-  if (decrypt_result != 0) {
+  if (!decrypted) {
     error = "DISPLAY_FRAME_DECRYPT_ENGINE_FAILED_" + String(decrypt_result);
     return false;
   }
