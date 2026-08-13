@@ -1933,21 +1933,20 @@ bool DeviceProtocolClient::decryptDesktopFrame(
 }
 
 void DeviceProtocolClient::noteDesktopFrameAccepted(
-    const std::uint64_t now_ms) {
-  if (state_ != State::Ready) return;
+    const std::uint64_t now_ms,
+    const std::uint32_t frame_id) {
+  if (state_ != State::Ready || frame_id == 0) return;
   // A successfully authenticated binary frame proves that the Bridge is
-  // alive even when its JSON heartbeat is queued behind USB video bytes.
+  // alive. Its authenticated frame id also releases the Bridge's single-frame
+  // USB window only after JPEG decode and display have completed.
   last_received_at_ = now_ms;
-  if (
-      now_ms >= last_sent_at_ &&
-      now_ms - last_sent_at_ >= kDesktopFrameHeartbeatIntervalMs) {
-    sendEnvelope(
-        "heartbeat",
-        [this](JsonObject payload) {
-          payload["lastReceivedSequence"] = receive_window_.lastAccepted();
-        },
-        false);
-  }
+  sendEnvelope(
+      "heartbeat",
+      [this, frame_id](JsonObject payload) {
+        payload["lastReceivedSequence"] = receive_window_.lastAccepted();
+        payload["desktopFrameId"] = frame_id;
+      },
+      false);
 }
 
 void DeviceProtocolClient::reportDesktopFrameRejected(

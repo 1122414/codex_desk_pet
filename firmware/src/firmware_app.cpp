@@ -562,7 +562,8 @@ void FirmwareApp::handleDesktopFrame(
     client.reportDesktopFrameRejected(error, millis());
     return;
   }
-  client.noteDesktopFrameAccepted(millis());
+  client.noteDesktopFrameAccepted(
+      millis(), desktop_display_.lastFrameId());
 }
 
 void FirmwareApp::handleSnapshot(const Snapshot& snapshot) {

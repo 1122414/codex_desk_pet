@@ -594,6 +594,19 @@ test("desktop frame encryption rejects invalid geometry, ids, and non-JPEG paylo
   assert.throws(() => encryptDesktopFrame({ ...base, jpeg: Buffer.from("not-jpeg") }, context), /JPEG/);
 });
 
+test("desktop frame acknowledgements require a bounded positive frame id", () => {
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 1,
+    type: "heartbeat",
+    payload: { lastReceivedSequence: 0, desktopFrameId: 42 },
+  }));
+  assert.throws(() => createEnvelope({
+    sequence: 1,
+    type: "heartbeat",
+    payload: { lastReceivedSequence: 0, desktopFrameId: 0 },
+  }), /heartbeat/);
+});
+
 test("encrypted control frames keep unique nonces when they share a reliable sequence", () => {
   const context = {
     secret: "9".repeat(64),

@@ -295,7 +295,7 @@ try {
     !deviceProtocol.includes("void DeviceProtocolClient::noteDesktopFrameAccepted(") ||
     !deviceProtocol.includes("last_received_at_ = now_ms;") ||
     !deviceProtocol.includes("kDesktopFrameHeartbeatIntervalMs") ||
-    !firmwareAppSource.includes("client.noteDesktopFrameAccepted(millis());") ||
+    !firmwareAppSource.includes("desktop_display_.lastFrameId()") ||
     !firmwareAppSource.includes("client.reportDesktopFrameRejected(error, millis());") ||
     !deviceProtocol.includes('payload["code"] = "DISPLAY_FRAME_REJECTED";') ||
     !deviceProtocol.includes('error = "DISPLAY_FRAME_TAG_MISMATCH_F";') ||

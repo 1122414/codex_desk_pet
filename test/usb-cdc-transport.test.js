@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { createEnvelope, serializeEnvelope } from "../src/shared/device-protocol.js";
+import { createEnvelope, DESKTOP_FRAME, serializeEnvelope } from "../src/shared/device-protocol.js";
 import {
   encodeUsbBinaryFrame,
   USB_CDC_BAUD_RATE,
@@ -124,7 +124,7 @@ test("USB transport discards a partial startup frame and resumes at the next lin
   assert.equal(transport.open, true);
 });
 
-test("USB transport writes bounded binary desktop frames with an explicit boundary", () => {
+test("USB transport chunks one desktop frame until the device acknowledges it", async () => {
   const readable = new PassThrough();
   const writable = new PassThrough();
   const transport = new UsbCdcTransport({
@@ -133,16 +133,30 @@ test("USB transport writes bounded binary desktop frames with an explicit bounda
     writable,
     devicePath: "/dev/cu.usbmodem-test",
     closeHandle: () => {},
+    binaryChunkDelayMs: 0,
   });
   const packets = [];
   writable.on("data", (chunk) => packets.push(Buffer.from(chunk)));
-  const payload = Buffer.from([0x43, 0x44, 0x53, 0x46, 0x01]);
+  const payload = Buffer.alloc(DESKTOP_FRAME.headerBytes + 2_048);
+  payload.write(DESKTOP_FRAME.magic, 0, 4, "ascii");
+  payload.writeUInt32BE(1, 16);
 
+  const firstWritten = new Promise((resolve) => transport.once("binaryWritten", resolve));
   assert.equal(transport.sendBinary(payload), true);
+  assert.equal(transport.sendBinary(payload), false);
+  assert.equal(await firstWritten, 1);
   const packet = Buffer.concat(packets);
+  assert.ok(packets.length >= 3);
+  assert.ok(packets.every((chunk) => chunk.length <= 1_024));
   assert.equal(packet.subarray(0, 4).toString("ascii"), "CDUB");
   assert.equal(packet.readUInt32BE(4), payload.length);
   assert.deepEqual(packet.subarray(8), payload);
+  assert.equal(transport.acknowledgeBinaryFrame(2), false);
+  assert.equal(transport.acknowledgeBinaryFrame(1), true);
+  const secondWritten = new Promise((resolve) => transport.once("binaryWritten", resolve));
+  payload.writeUInt32BE(2, 16);
+  assert.equal(transport.sendBinary(payload), true);
+  assert.equal(await secondWritten, 2);
   assert.throws(() => encodeUsbBinaryFrame(Buffer.alloc(512 * 1024 + 57)), /payload limit/);
   transport.close();
 });

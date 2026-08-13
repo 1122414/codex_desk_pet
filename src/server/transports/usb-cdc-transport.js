@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { promisify } from "node:util";
-import { DESKTOP_FRAME } from "../../shared/device-protocol.js";
+import { DESKTOP_FRAME, serializeEnvelope } from "../../shared/device-protocol.js";
 import { JsonLineTransport } from "./json-line-transport.js";
 
 const execFileAsync = promisify(execFile);
@@ -11,6 +11,8 @@ const USB_STARTUP_DRAIN_MS = 850;
 export const USB_CDC_BAUD_RATE = 921_600;
 const USB_BINARY_MAGIC = "CDUB";
 const USB_BINARY_HEADER_BYTES = 8;
+const USB_BINARY_CHUNK_BYTES = 1_024;
+const USB_BINARY_CHUNK_DELAY_MS = 2;
 const MAX_USB_BINARY_BYTES = DESKTOP_FRAME.headerBytes + DESKTOP_FRAME.maximumPayloadBytes;
 
 export function encodeUsbBinaryFrame(payload) {
@@ -55,6 +57,7 @@ export class UsbCdcTransport extends JsonLineTransport {
     writable,
     devicePath,
     closeHandle = () => handle.close(),
+    binaryChunkDelayMs = USB_BINARY_CHUNK_DELAY_MS,
   }) {
     super({
       readable,
@@ -67,11 +70,10 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.readableStream = readable;
     this.writableStream = writable;
     this.closeHandle = closeHandle;
-    this.binaryBackpressured = false;
-    this.onWritableDrain = () => {
-      this.binaryBackpressured = false;
-    };
-    writable.on?.("drain", this.onWritableDrain);
+    this.binaryChunkDelayMs = binaryChunkDelayMs;
+    this.outputQueue = [];
+    this.outputPumping = false;
+    this.awaitingBinaryFrameId = null;
   }
 
   static async open(devicePath, { configure = configureRawTerminal } = {}) {
@@ -113,6 +115,10 @@ export class UsbCdcTransport extends JsonLineTransport {
 
   wakeDevice() {
     if (!this.open || this.writableStream.writable === false) return;
+    if (this.outputPumping || this.outputQueue.length > 0 || this.awaitingBinaryFrameId !== null) {
+      this.#enqueueOutput({ data: Buffer.from("\n"), binary: false, frameId: null });
+      return;
+    }
     if (typeof this.handle?.write === "function") {
       this.handle.write("\n")
         .catch((error) => this.emit("diagnostic", error.message));
@@ -121,27 +127,82 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.writableStream.write("\n");
   }
 
+  send(envelope) {
+    if (!this.open || this.writableStream.destroyed === true || this.writableStream.writable === false) {
+      throw new Error("USB transport is closed");
+    }
+    this.#enqueueOutput({
+      data: Buffer.from(`${serializeEnvelope(envelope, "usb")}\n`),
+      binary: false,
+      frameId: null,
+    });
+  }
+
   sendBinary(payload) {
     if (!this.open || this.writableStream.destroyed === true || this.writableStream.writable === false) {
       throw new Error("USB transport is closed");
     }
+    const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? []);
     if (
-      this.binaryBackpressured ||
-      this.writableStream.writableNeedDrain === true ||
-      this.writableStream.writableLength > MAX_USB_BINARY_BYTES
-    ) {
-      return false;
-    }
-    const accepted = this.writableStream.write(encodeUsbBinaryFrame(payload));
-    if (!accepted) this.binaryBackpressured = true;
+      this.awaitingBinaryFrameId !== null ||
+      data.length < DESKTOP_FRAME.headerBytes + 4 ||
+      data.subarray(0, 4).toString("ascii") !== DESKTOP_FRAME.magic
+    ) return false;
+    const frameId = data.readUInt32BE(16);
+    if (frameId < 1) return false;
+    this.awaitingBinaryFrameId = frameId;
+    this.#enqueueOutput({
+      data: encodeUsbBinaryFrame(data),
+      binary: true,
+      frameId,
+    });
     return true;
+  }
+
+  acknowledgeBinaryFrame(frameId) {
+    if (!Number.isInteger(frameId) || frameId !== this.awaitingBinaryFrameId) return false;
+    this.awaitingBinaryFrameId = null;
+    this.emit("binaryAcknowledged", frameId);
+    return true;
+  }
+
+  #enqueueOutput(item) {
+    this.outputQueue.push(item);
+    void this.#pumpOutput();
+  }
+
+  async #pumpOutput() {
+    if (this.outputPumping || !this.open) return;
+    this.outputPumping = true;
+    try {
+      while (this.open && this.outputQueue.length > 0) {
+        const item = this.outputQueue.shift();
+        const chunkBytes = item.binary ? USB_BINARY_CHUNK_BYTES : item.data.length;
+        for (let offset = 0; offset < item.data.length; offset += chunkBytes) {
+          const chunk = item.data.subarray(offset, Math.min(offset + chunkBytes, item.data.length));
+          await new Promise((resolve, reject) => {
+            this.writableStream.write(chunk, (error) => error ? reject(error) : resolve());
+          });
+          if (item.binary && this.binaryChunkDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, this.binaryChunkDelayMs));
+          }
+        }
+        if (item.binary) this.emit("binaryWritten", item.frameId);
+      }
+    } catch (error) {
+      if (this.open) this.emit("error", error);
+    } finally {
+      this.outputPumping = false;
+      if (this.open && this.outputQueue.length > 0) void this.#pumpOutput();
+    }
   }
 
   close() {
     if (!this.open) return;
+    this.outputQueue = [];
+    this.awaitingBinaryFrameId = null;
     this.readableStream.on("error", () => {});
     this.writableStream.on("error", () => {});
-    this.writableStream.off?.("drain", this.onWritableDrain);
     super.close();
     this.readableStream.destroy();
     this.writableStream.destroy();

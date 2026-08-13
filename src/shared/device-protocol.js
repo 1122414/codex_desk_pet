@@ -532,7 +532,12 @@ function validatePayload(type, payload) {
   }
   if (type === "heartbeat" && (
     !Number.isSafeInteger(payload.lastReceivedSequence) ||
-    payload.lastReceivedSequence < 0
+    payload.lastReceivedSequence < 0 ||
+    (payload.desktopFrameId !== undefined && (
+      !Number.isInteger(payload.desktopFrameId) ||
+      payload.desktopFrameId < 1 ||
+      payload.desktopFrameId > 0xffff_ffff
+    ))
   )) {
     throw new ProtocolError("heartbeat lastReceivedSequence is invalid");
   }

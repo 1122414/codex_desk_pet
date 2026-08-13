@@ -118,7 +118,9 @@ class DeviceProtocolClient {
       DesktopFrameMetadata& metadata,
       std::size_t& jpeg_bytes,
       String& error) const;
-  void noteDesktopFrameAccepted(std::uint64_t now_ms);
+  void noteDesktopFrameAccepted(
+      std::uint64_t now_ms,
+      std::uint32_t frame_id);
   void reportDesktopFrameRejected(
       const String& reason,
       std::uint64_t now_ms);

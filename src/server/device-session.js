@@ -517,6 +517,7 @@ export class DeviceSession extends EventEmitter {
 
     switch (envelope.type) {
       case "heartbeat":
+        this.transport.acknowledgeBinaryFrame?.(envelope.payload.desktopFrameId);
         this.emit("heartbeat", envelope.payload);
         return;
       case "snapshot":
