@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <M5Unified.h>
 
+#include <array>
 #include <cstdint>
 
 #include "codex_core/animation.hpp"
@@ -73,12 +74,33 @@ class Tab5Ui {
   void setPhoneCallActive(bool active);
   void setSpeechPlaybackActive(bool active);
   void setCameraBusy(bool busy);
+  void acceptRemotePointer(
+      Point point,
+      bool down,
+      bool inside,
+      std::uint64_t now_ms);
+  void clearRemotePointer();
+  void renderRemotePointer(std::uint64_t now_ms);
   void invalidate();
   void suspendBundledStorageForCamera();
   bool resumeBundledStorageAfterCamera();
 
  private:
+  enum class TouchSource : std::uint8_t { None, Physical, Remote };
+  struct RemotePointerEvent {
+    Point point{};
+    bool down = false;
+    bool inside = false;
+  };
+
   UiAction pollTouch(const Snapshot& snapshot, std::uint64_t now_ms, bool paired);
+  UiAction dispatchTouch(
+      const Snapshot& snapshot,
+      std::uint64_t now_ms,
+      bool paired,
+      Point point,
+      TouchPhase phase,
+      TouchSource source);
   UiAction mapInputAction(const InputAction& action);
   UiAction pageTouch(
       const Snapshot& snapshot,
@@ -224,6 +246,20 @@ class Tab5Ui {
   InputController input_{kInputLayout};
   Point last_touch_{};
   bool touch_active_ = false;
+  TouchSource touch_source_ = TouchSource::None;
+  static constexpr std::size_t kRemotePointerQueueCapacity = 8;
+  std::array<RemotePointerEvent, kRemotePointerQueueCapacity> remote_pointer_queue_{};
+  std::size_t remote_pointer_queue_head_ = 0;
+  std::size_t remote_pointer_queue_size_ = 0;
+  Point remote_pointer_point_{};
+  Point rendered_remote_pointer_point_{};
+  bool remote_pointer_visible_ = false;
+  bool remote_pointer_down_ = false;
+  bool remote_pointer_input_down_ = false;
+  bool remote_pointer_drawn_ = false;
+  bool remote_pointer_dirty_ = false;
+  std::uint64_t remote_pointer_received_at_ms_ = 0;
+  std::uint64_t remote_pointer_rendered_at_ms_ = 0;
   bool task_touch_active_ = false;
   bool voice_touch_active_ = false;
   String voice_touch_mode_;

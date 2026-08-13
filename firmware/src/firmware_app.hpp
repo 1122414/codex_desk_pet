@@ -74,6 +74,8 @@ class FirmwareApp {
   DeviceProtocolClient wifi_client_;
   DeviceProtocolClient ble_client_;
   DeviceProtocolClient* desktop_client_ = nullptr;
+  DeviceProtocolClient* pointer_client_ = nullptr;
+  std::uint64_t pointer_stream_id_ = 0;
   DeskModel model_;
   Telemetry local_telemetry_;
   std::array<std::int16_t, DeviceAudio::kRemoteChunkSamples> remote_speech_samples_{};

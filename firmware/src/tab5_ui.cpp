@@ -32,6 +32,8 @@ constexpr std::int16_t kRegionChunkRows = 64;
 constexpr std::int16_t kRegionBufferWidth = 808;
 constexpr const char* kQuotePauseMarks[] = {"，", "；", "。", "！", "？"};
 constexpr std::uint64_t kTaskScrollFrameIntervalMs = 33;
+constexpr std::uint64_t kRemotePointerTimeoutMs = 750;
+constexpr std::uint64_t kRemotePointerRenderIntervalMs = 16;
 constexpr std::uint16_t kBundledPetWidth = 192;
 constexpr std::uint16_t kBundledPetHeight = 208;
 constexpr std::uint8_t kDefaultSpeakerVolume = 102;
@@ -656,6 +658,104 @@ void Tab5Ui::setCameraBusy(const bool busy) {
   normal_screen_rendered_ = false;
 }
 
+void Tab5Ui::acceptRemotePointer(
+    Point point,
+    bool down,
+    const bool inside,
+    const std::uint64_t now_ms) {
+  point.x = std::clamp<std::int16_t>(point.x, 0, kScreenWidth - 1);
+  point.y = std::clamp<std::int16_t>(point.y, 0, kScreenHeight - 1);
+  if (!inside) down = false;
+  remote_pointer_point_ = point;
+  remote_pointer_visible_ = inside;
+  remote_pointer_down_ = down;
+  remote_pointer_received_at_ms_ = now_ms;
+  remote_pointer_dirty_ = true;
+
+  const RemotePointerEvent event{point, down, inside};
+  if (remote_pointer_queue_size_ > 0) {
+    const auto tail = (remote_pointer_queue_head_ + remote_pointer_queue_size_ - 1) %
+        kRemotePointerQueueCapacity;
+    const auto& pending = remote_pointer_queue_[tail];
+    if (pending.down == event.down && pending.inside == event.inside) {
+      remote_pointer_queue_[tail] = event;
+      return;
+    }
+  }
+  if (remote_pointer_queue_size_ == kRemotePointerQueueCapacity) {
+    remote_pointer_queue_head_ =
+        (remote_pointer_queue_head_ + 1) % kRemotePointerQueueCapacity;
+    --remote_pointer_queue_size_;
+  }
+  const auto index = (remote_pointer_queue_head_ + remote_pointer_queue_size_) %
+      kRemotePointerQueueCapacity;
+  remote_pointer_queue_[index] = event;
+  ++remote_pointer_queue_size_;
+}
+
+void Tab5Ui::clearRemotePointer() {
+  remote_pointer_visible_ = false;
+  remote_pointer_down_ = false;
+  remote_pointer_input_down_ = false;
+  remote_pointer_queue_head_ = 0;
+  remote_pointer_queue_size_ = 0;
+  remote_pointer_received_at_ms_ = 0;
+  remote_pointer_dirty_ = true;
+  if (touch_source_ == TouchSource::Remote) {
+    touch_active_ = false;
+    touch_source_ = TouchSource::None;
+    input_.cancel();
+    page_touch_active_ = false;
+    page_touch_action_ = {};
+  }
+}
+
+void Tab5Ui::renderRemotePointer(const std::uint64_t now_ms) {
+  if (
+      remote_pointer_visible_ &&
+      remote_pointer_received_at_ms_ != 0 &&
+      now_ms >= remote_pointer_received_at_ms_ &&
+      now_ms - remote_pointer_received_at_ms_ > kRemotePointerTimeoutMs) {
+    remote_pointer_visible_ = false;
+    remote_pointer_down_ = false;
+    remote_pointer_dirty_ = true;
+  }
+  if (
+      !remote_pointer_dirty_ &&
+      (!remote_pointer_drawn_ ||
+       now_ms - remote_pointer_rendered_at_ms_ < kRemotePointerRenderIntervalMs)) {
+    return;
+  }
+  const auto bounds_for = [](const Point point) {
+    const auto x = std::clamp<std::int16_t>(point.x - 2, 0, kScreenWidth - 1);
+    const auto y = std::clamp<std::int16_t>(point.y - 2, 0, kScreenHeight - 1);
+    return Rect{
+        x,
+        y,
+        static_cast<std::int16_t>(std::min<std::int32_t>(22, kScreenWidth - x)),
+        static_cast<std::int16_t>(std::min<std::int32_t>(28, kScreenHeight - y))};
+  };
+  if (remote_pointer_drawn_) {
+    pushCanvasRegion(bounds_for(rendered_remote_pointer_point_));
+    remote_pointer_drawn_ = false;
+  }
+  if (remote_pointer_visible_) {
+    const auto x = remote_pointer_point_.x;
+    const auto y = remote_pointer_point_.y;
+    const auto color = remote_pointer_down_ ? kBlue : kText;
+    M5.Display.startWrite();
+    M5.Display.fillTriangle(x, y, x, y + 22, x + 16, y + 16, color);
+    M5.Display.drawTriangle(x, y, x, y + 22, x + 16, y + 16, kBackground);
+    M5.Display.drawLine(x + 8, y + 17, x + 14, y + 25, kBackground);
+    M5.Display.drawLine(x + 9, y + 16, x + 15, y + 24, color);
+    M5.Display.endWrite();
+    rendered_remote_pointer_point_ = remote_pointer_point_;
+    remote_pointer_drawn_ = true;
+  }
+  remote_pointer_dirty_ = false;
+  remote_pointer_rendered_at_ms_ = now_ms;
+}
+
 void Tab5Ui::invalidate() {
   normal_screen_rendered_ = false;
   pairing_screen_rendered_ = false;
@@ -673,74 +773,100 @@ UiAction Tab5Ui::pollTouch(
         static_cast<std::int16_t>(std::clamp<std::int32_t>(detail.x, 0, kScreenWidth - 1)),
         static_cast<std::int16_t>(std::clamp<std::int32_t>(detail.y, 0, kScreenHeight - 1)),
     };
-    last_touch_ = point;
     const auto released = detail.wasReleased();
     const auto pressed = detail.wasPressed();
     const auto phase = released ? TouchPhase::Released
                                 : (pressed ? TouchPhase::Pressed
                                            : TouchPhase::Moved);
-    if (pressed) {
-      touch_start_ = point;
-      touch_moved_ = false;
-    } else if (
-        std::abs(point.x - touch_start_.x) > 12 ||
-        std::abs(point.y - touch_start_.y) > 12) {
-      touch_moved_ = true;
+    if (touch_source_ == TouchSource::Remote) clearRemotePointer();
+    return dispatchTouch(
+        snapshot, now_ms, paired, point, phase, TouchSource::Physical);
+  }
+  if (touch_active_ && touch_source_ == TouchSource::Physical) {
+    return dispatchTouch(
+        snapshot,
+        now_ms,
+        paired,
+        last_touch_,
+        TouchPhase::Released,
+        TouchSource::Physical);
+  }
+  if (remote_pointer_queue_size_ > 0) {
+    const auto event = remote_pointer_queue_[remote_pointer_queue_head_];
+    remote_pointer_queue_head_ =
+        (remote_pointer_queue_head_ + 1) % kRemotePointerQueueCapacity;
+    --remote_pointer_queue_size_;
+    if (!event.inside) {
+      if (!remote_pointer_input_down_) return {};
+      remote_pointer_input_down_ = false;
+      return dispatchTouch(
+          snapshot,
+          now_ms,
+          paired,
+          last_touch_,
+          TouchPhase::Released,
+          TouchSource::Remote);
     }
-    touch_active_ = !released;
-    if (!paired) {
-      if (released) {
-        pairing_released_at_ = now_ms;
+    if (!event.down && !remote_pointer_input_down_) return {};
+    const auto phase = event.down
+        ? (remote_pointer_input_down_ ? TouchPhase::Moved : TouchPhase::Pressed)
+        : TouchPhase::Released;
+    remote_pointer_input_down_ = event.down;
+    return dispatchTouch(
+        snapshot, now_ms, paired, event.point, phase, TouchSource::Remote);
+  }
+  if (
+      remote_pointer_input_down_ &&
+      remote_pointer_received_at_ms_ != 0 &&
+      now_ms >= remote_pointer_received_at_ms_ &&
+      now_ms - remote_pointer_received_at_ms_ > kRemotePointerTimeoutMs) {
+    remote_pointer_input_down_ = false;
+    return dispatchTouch(
+        snapshot,
+        now_ms,
+        paired,
+        last_touch_,
+        TouchPhase::Released,
+        TouchSource::Remote);
+  }
+  return {};
+}
+
+UiAction Tab5Ui::dispatchTouch(
+    const Snapshot& snapshot,
+    const std::uint64_t now_ms,
+    const bool paired,
+    const Point point,
+    const TouchPhase phase,
+    const TouchSource source) {
+  last_touch_ = point;
+  const auto released = phase == TouchPhase::Released;
+  const auto pressed = phase == TouchPhase::Pressed;
+  if (pressed) {
+    touch_start_ = point;
+    touch_moved_ = false;
+  } else if (
+      std::abs(point.x - touch_start_.x) > 12 ||
+      std::abs(point.y - touch_start_.y) > 12) {
+    touch_moved_ = true;
+  }
+  touch_active_ = !released;
+  touch_source_ = released ? TouchSource::None : source;
+  if (!paired) {
+    if (released) {
+      pairing_released_at_ = now_ms;
+      return {};
+    }
+    if (!pressed) return {};
+    if (pairing_touch_latched_) {
+      if (pairing_released_at_ == 0 || now_ms - pairing_released_at_ < 40) {
         return {};
       }
-      if (!pressed) return {};
-      if (pairing_touch_latched_) {
-        if (pairing_released_at_ == 0 ||
-            now_ms - pairing_released_at_ < 40) {
-          return {};
-        }
-        pairing_touch_latched_ = false;
-      }
-      pairing_touch_latched_ = true;
-      pairing_released_at_ = 0;
-      return pairingTouch(point, phase);
+      pairing_touch_latched_ = false;
     }
-    const auto confirmation_visible =
-        snapshot.approval.present ||
-        snapshot.companion.awaitingConfirmation();
-    const auto safe = snapshot.companion.awaitingConfirmation() ||
-        approvalCanAccept(snapshot.approval);
-    if (confirmation_visible) {
-      return mapInputAction(input_.onTouch(
-          phase, point, now_ms, true, safe));
-    }
-
-    const auto was_page_touch = page_touch_active_;
-    const auto page_action = pageTouch(snapshot, point, phase, now_ms);
-    if (was_page_touch || page_touch_active_ ||
-        page_action.type != UiActionType::None) {
-      input_.cancel();
-      return page_action;
-    }
-    if (page_ != UiPage::Home || snapshot.assistant.event.present) return {};
-
-    const auto input_action = input_.onTouch(
-        phase, point, now_ms, false, safe);
-    if (
-        released && input_action.type == ActionType::LookAt &&
-        !touch_moved_ && kThemeSceneArea.contains(touch_start_) &&
-        kThemeSceneArea.contains(point)) {
-      return phone_call_active_
-          ? UiAction{UiActionType::VoiceEndCall, {}}
-          : UiAction{UiActionType::VoiceStart, "phone"};
-    }
-    return mapInputAction(input_action);
-  }
-  if (!touch_active_) return {};
-  touch_active_ = false;
-  if (!paired) {
-    pairing_released_at_ = now_ms;
-    return {};
+    pairing_touch_latched_ = true;
+    pairing_released_at_ = 0;
+    return pairingTouch(point, phase);
   }
   const auto confirmation_visible =
       snapshot.approval.present ||
@@ -749,18 +875,21 @@ UiAction Tab5Ui::pollTouch(
       approvalCanAccept(snapshot.approval);
   if (confirmation_visible) {
     return mapInputAction(input_.onTouch(
-        TouchPhase::Released, last_touch_, now_ms, true, safe));
+        phase, point, now_ms, true, safe));
   }
-  if (page_touch_active_) {
-    return pageTouch(snapshot, last_touch_, TouchPhase::Released, now_ms);
+  const auto was_page_touch = page_touch_active_;
+  const auto page_action = pageTouch(snapshot, point, phase, now_ms);
+  if (was_page_touch || page_touch_active_ || page_action.type != UiActionType::None) {
+    input_.cancel();
+    return page_action;
   }
   if (page_ != UiPage::Home || snapshot.assistant.event.present) return {};
   const auto input_action = input_.onTouch(
-      TouchPhase::Released, last_touch_, now_ms, false, safe);
+      phase, point, now_ms, false, safe);
   if (
-      input_action.type == ActionType::LookAt && !touch_moved_ &&
+      released && input_action.type == ActionType::LookAt && !touch_moved_ &&
       kThemeSceneArea.contains(touch_start_) &&
-      kThemeSceneArea.contains(last_touch_)) {
+      kThemeSceneArea.contains(point)) {
     return phone_call_active_
         ? UiAction{UiActionType::VoiceEndCall, {}}
         : UiAction{UiActionType::VoiceStart, "phone"};

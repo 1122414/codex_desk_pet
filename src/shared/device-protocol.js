@@ -90,6 +90,8 @@ export const DEVICE_COMMANDS = Object.freeze([
   "wifi.provision",
   "display.stream.start",
   "display.stream.stop",
+  "pointer.input.start",
+  "pointer.input.stop",
 ]);
 
 export const TRANSPORT_PROFILES = Object.freeze({
@@ -488,6 +490,27 @@ function validatePayload(type, payload) {
         throw new ProtocolError("display stream stop fields are invalid");
       }
     }
+    if (payload.command === "pointer.input.start") {
+      requireString(payload.streamId, "pointer streamId", /^[a-f0-9]{16}$/);
+      if (
+        payload.width !== DESKTOP_FRAME.width ||
+        payload.height !== DESKTOP_FRAME.height ||
+        !Number.isInteger(payload.fps) ||
+        payload.fps < 15 ||
+        payload.fps > 60 ||
+        Object.keys(payload).some((key) => ![
+          "command", "commandId", "streamId", "width", "height", "fps",
+        ].includes(key))
+      ) {
+        throw new ProtocolError("pointer input settings are invalid");
+      }
+    }
+    if (payload.command === "pointer.input.stop") {
+      requireString(payload.streamId, "pointer streamId", /^[a-f0-9]{16}$/);
+      if (Object.keys(payload).some((key) => !["command", "commandId", "streamId"].includes(key))) {
+        throw new ProtocolError("pointer input stop fields are invalid");
+      }
+    }
   }
   if (type === "ack") {
     requireString(payload.acknowledgedId, "acknowledgedId");
@@ -530,16 +553,37 @@ function validatePayload(type, payload) {
       throw new ProtocolError("connectionTimeoutMs is invalid");
     }
   }
-  if (type === "heartbeat" && (
-    !Number.isSafeInteger(payload.lastReceivedSequence) ||
-    payload.lastReceivedSequence < 0 ||
-    (payload.desktopFrameId !== undefined && (
-      !Number.isInteger(payload.desktopFrameId) ||
-      payload.desktopFrameId < 1 ||
-      payload.desktopFrameId > 0xffff_ffff
-    ))
-  )) {
-    throw new ProtocolError("heartbeat lastReceivedSequence is invalid");
+  if (type === "heartbeat") {
+    if (
+      !Number.isSafeInteger(payload.lastReceivedSequence) ||
+      payload.lastReceivedSequence < 0 ||
+      (payload.desktopFrameId !== undefined && (
+        !Number.isInteger(payload.desktopFrameId) ||
+        payload.desktopFrameId < 1 ||
+        payload.desktopFrameId > 0xffff_ffff
+      ))
+    ) {
+      throw new ProtocolError("heartbeat lastReceivedSequence is invalid");
+    }
+    if (payload.pointer !== undefined) {
+      const pointer = payload.pointer;
+      if (
+        !isPlainObject(pointer) ||
+        Object.keys(pointer).some((key) => !["streamId", "x", "y", "buttons", "inside"].includes(key))
+      ) {
+        throw new ProtocolError("heartbeat pointer is invalid");
+      }
+      requireString(pointer.streamId, "pointer streamId", /^[a-f0-9]{16}$/);
+      if (
+        !Number.isInteger(pointer.x) || pointer.x < 0 || pointer.x >= DESKTOP_FRAME.width ||
+        !Number.isInteger(pointer.y) || pointer.y < 0 || pointer.y >= DESKTOP_FRAME.height ||
+        !Number.isInteger(pointer.buttons) || pointer.buttons < 0 || pointer.buttons > 1 ||
+        typeof pointer.inside !== "boolean" ||
+        (!pointer.inside && pointer.buttons !== 0)
+      ) {
+        throw new ProtocolError("heartbeat pointer is invalid");
+      }
+    }
   }
   if (type === "error") requireString(payload.code, "error code");
   if (type === "resource.manifest") validateResourceManifest(payload);

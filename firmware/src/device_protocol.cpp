@@ -1030,6 +1030,12 @@ void DeviceProtocolClient::handleHandshake(
 void DeviceProtocolClient::handleReadyMessage(
     const String& type,
     const JsonObjectConst payload) {
+  if (type == "heartbeat") {
+    if (payload["pointer"].is<JsonObjectConst>() && event_handler_) {
+      event_handler_("pointer.input", payload["pointer"].as<JsonObjectConst>());
+    }
+    return;
+  }
   if (type == "snapshot") {
     handleSnapshot(payload);
     return;

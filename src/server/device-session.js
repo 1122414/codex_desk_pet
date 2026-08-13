@@ -4,6 +4,7 @@ import {
   AtomicPetResourceCache,
   CommandDeduplicator,
   CONNECTION_TIMEOUT_MS,
+  DESKTOP_FRAME,
   HANDSHAKE_MESSAGE_TYPES,
   HEARTBEAT_INTERVAL_MS,
   PetResourceAssembler,
@@ -252,6 +253,25 @@ export class DeviceSession extends EventEmitter {
   sendCommand(command, args = {}, commandId) {
     if (!this.ready) throw new Error("Session is not authenticated");
     return this.#send("command", { command, commandId, ...args });
+  }
+
+  sendPointer({ streamId, x, y, buttons = 0, inside = true } = {}) {
+    if (this.role !== "bridge" || !this.ready) {
+      throw new Error("Only an authenticated bridge can send pointer input");
+    }
+    if (
+      typeof streamId !== "string" || !/^[a-f0-9]{16}$/.test(streamId) ||
+      !Number.isInteger(x) || x < 0 || x >= DESKTOP_FRAME.width ||
+      !Number.isInteger(y) || y < 0 || y >= DESKTOP_FRAME.height ||
+      !Number.isInteger(buttons) || buttons < 0 || buttons > 1 ||
+      typeof inside !== "boolean" || (!inside && buttons !== 0)
+    ) {
+      throw new TypeError("Pointer input is invalid");
+    }
+    return this.#send("heartbeat", {
+      lastReceivedSequence: this.#receiveWindow.lastAccepted,
+      pointer: { streamId, x, y, buttons, inside },
+    }, false);
   }
 
   sendDesktopFrame({ jpeg, streamId, frameId, width, height, flags = 0 }) {

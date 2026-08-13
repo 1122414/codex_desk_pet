@@ -139,6 +139,39 @@ for (const transportKind of ["usb", "wifi"]) {
   });
 }
 
+test("authenticated pointer input uses encrypted non-reliable heartbeats", async (t) => {
+  const { bridge, device } = createSessions({ transportKind: "usb" });
+  t.after(() => {
+    bridge.close();
+    device.close();
+  });
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.ready && device.ready && bridge.pendingAcknowledgements === 0);
+
+  const received = new Promise((resolve) => device.once("heartbeat", resolve));
+  bridge.sendPointer({
+    streamId: "1234567890abcdef",
+    x: 640,
+    y: 360,
+    buttons: 1,
+    inside: true,
+  });
+  assert.deepEqual((await received).pointer, {
+    streamId: "1234567890abcdef",
+    x: 640,
+    y: 360,
+    buttons: 1,
+    inside: true,
+  });
+  assert.equal(bridge.pendingAcknowledgements, 0);
+  assert.throws(() => bridge.sendPointer({
+    streamId: "1234567890abcdef",
+    x: 1_280,
+    y: 360,
+  }), /invalid/);
+});
+
 test("an authenticated session rejects a plaintext downgrade and closes the link", async (t) => {
   const { bridge, device, transports } = createSessions();
   t.after(() => {

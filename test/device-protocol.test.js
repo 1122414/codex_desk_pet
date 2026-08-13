@@ -317,6 +317,58 @@ test("protocol rejects malformed command payloads before they reach the Bridge",
       value: 101,
     },
   }), /device care value/);
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 24,
+    type: "command",
+    payload: {
+      command: "pointer.input.start",
+      commandId: "command-pointer-start-0001",
+      streamId: "1234567890abcdef",
+      width: 1280,
+      height: 720,
+      fps: 45,
+    },
+  }));
+  assert.throws(() => createEnvelope({
+    sequence: 25,
+    type: "command",
+    payload: {
+      command: "pointer.input.start",
+      commandId: "command-pointer-start-0002",
+      streamId: "1234567890abcdef",
+      width: 1280,
+      height: 720,
+      fps: 120,
+    },
+  }), /pointer input settings/);
+  assert.doesNotThrow(() => createEnvelope({
+    sequence: 25,
+    type: "heartbeat",
+    payload: {
+      lastReceivedSequence: 24,
+      pointer: {
+        streamId: "1234567890abcdef",
+        x: 640,
+        y: 360,
+        buttons: 1,
+        inside: true,
+      },
+    },
+  }));
+  assert.throws(() => createEnvelope({
+    sequence: 25,
+    type: "heartbeat",
+    payload: {
+      lastReceivedSequence: 24,
+      pointer: {
+        streamId: "1234567890abcdef",
+        x: 1280,
+        y: 360,
+        buttons: 0,
+        inside: true,
+      },
+    },
+  }), /heartbeat pointer/);
 });
 
 test("Wi-Fi provisioning accepts only bounded device-safe network settings", () => {

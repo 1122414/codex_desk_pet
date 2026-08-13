@@ -287,6 +287,12 @@ void FirmwareApp::loop() {
     ui_.invalidate();
     connection_detail_ = "副屏 " + transport + " 已断开";
   }
+  if (pointer_client_ != nullptr && !pointer_client_->ready()) {
+    pointer_client_ = nullptr;
+    pointer_stream_id_ = 0;
+    ui_.clearRemotePointer();
+    connection_detail_ = "Mac 鼠标已断开";
+  }
   if (!desktop_display_.active()) requestSelectedPet(now_ms);
   if (desktop_display_.active()) {
     if (wifi_reboot_at_ != 0 && now_ms >= wifi_reboot_at_) ESP.restart();
@@ -307,6 +313,7 @@ void FirmwareApp::loop() {
   } else {
     ui_.render(snapshot, now_ms, paired(), connection_detail_, transfer_progress);
   }
+  ui_.renderRemotePointer(now_ms);
   if (wifi_reboot_at_ != 0 && now_ms >= wifi_reboot_at_) {
     ESP.restart();
   }
@@ -345,6 +352,62 @@ bool FirmwareApp::handleDeviceCommand(
     const JsonObjectConst payload,
     JsonObject result,
     String& error) {
+  if (command == "pointer.input.start") {
+    const String stream_text = payload["streamId"] | "";
+    std::uint64_t stream_id = 0;
+    if (
+        (strcmp(client.transportKind(), "usb") != 0 &&
+         strcmp(client.transportKind(), "wifi") != 0) ||
+        !parseDesktopStreamId(stream_text, stream_id) ||
+        !payload["width"].is<int>() || payload["width"].as<int>() != 1280 ||
+        !payload["height"].is<int>() || payload["height"].as<int>() != 720 ||
+        !payload["fps"].is<int>() || payload["fps"].as<int>() < 15 ||
+        payload["fps"].as<int>() > 60) {
+      error = "INVALID_POINTER_INPUT";
+      return false;
+    }
+    if (desktop_display_.active()) {
+      error = "DISPLAY_ALREADY_ACTIVE";
+      return false;
+    }
+    if (
+        pointer_client_ != nullptr &&
+        (pointer_client_ != &client || pointer_stream_id_ != stream_id)) {
+      error = "POINTER_ALREADY_ACTIVE";
+      return false;
+    }
+    pointer_client_ = &client;
+    pointer_stream_id_ = stream_id;
+    ui_.clearRemotePointer();
+    result["streamId"] = stream_text;
+    result["width"] = 1280;
+    result["height"] = 720;
+    result["fps"] = payload["fps"].as<int>();
+    connection_detail_ = "Mac 鼠标已连接";
+    return true;
+  }
+  if (command == "pointer.input.stop") {
+    const String stream_text = payload["streamId"] | "";
+    std::uint64_t stream_id = 0;
+    if (!parseDesktopStreamId(stream_text, stream_id)) {
+      error = "INVALID_POINTER_INPUT";
+      return false;
+    }
+    if (
+        pointer_client_ != nullptr &&
+        (pointer_client_ != &client || pointer_stream_id_ != stream_id)) {
+      error = "POINTER_STREAM_MISMATCH";
+      return false;
+    }
+    const auto was_active = pointer_client_ != nullptr;
+    pointer_client_ = nullptr;
+    pointer_stream_id_ = 0;
+    ui_.clearRemotePointer();
+    result["streamId"] = stream_text;
+    result["stopped"] = was_active;
+    connection_detail_ = "斯卡蒂在这里";
+    return true;
+  }
   if (command == "display.stream.start") {
     const String stream_text = payload["streamId"] | "";
     std::uint64_t stream_id = 0;
@@ -363,6 +426,10 @@ bool FirmwareApp::handleDeviceCommand(
         payload["fps"].as<int>() < 5 ||
         payload["fps"].as<int>() > 30) {
       error = "INVALID_DISPLAY_STREAM";
+      return false;
+    }
+    if (pointer_client_ != nullptr) {
+      error = "POINTER_ALREADY_ACTIVE";
       return false;
     }
     if (desktop_display_.active()) {
@@ -580,6 +647,33 @@ void FirmwareApp::handleProtocolEvent(
     DeviceProtocolClient& client,
     const String& type,
     const JsonObjectConst payload) {
+  if (type == "pointer.input") {
+    const String stream_text = payload["streamId"] | "";
+    std::uint64_t stream_id = 0;
+    if (
+        pointer_client_ != &client ||
+        pointer_stream_id_ == 0 ||
+        !client.ready() ||
+        !parseDesktopStreamId(stream_text, stream_id) ||
+        stream_id != pointer_stream_id_ ||
+        !payload["x"].is<int>() || payload["x"].as<int>() < 0 ||
+        payload["x"].as<int>() >= 1280 ||
+        !payload["y"].is<int>() || payload["y"].as<int>() < 0 ||
+        payload["y"].as<int>() >= 720 ||
+        !payload["buttons"].is<int>() || payload["buttons"].as<int>() < 0 ||
+        payload["buttons"].as<int>() > 1 ||
+        !payload["inside"].is<bool>() ||
+        (!payload["inside"].as<bool>() && payload["buttons"].as<int>() != 0)) {
+      return;
+    }
+    ui_.acceptRemotePointer(
+        {static_cast<std::int16_t>(payload["x"].as<int>()),
+         static_cast<std::int16_t>(payload["y"].as<int>())},
+        payload["buttons"].as<int>() == 1,
+        payload["inside"].as<bool>(),
+        millis());
+    return;
+  }
   if (type.startsWith("resource.")) {
     if (type == "resource.current") {
       requested_pet_ = "";
