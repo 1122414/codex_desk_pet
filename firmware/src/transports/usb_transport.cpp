@@ -9,7 +9,7 @@
 namespace codex::firmware {
 namespace {
 
-constexpr char kBinaryMagic[] = "CDUB";
+constexpr char kBinaryMagic[] = "CDUC";
 
 std::uint32_t readBigEndian32(const std::uint8_t* value) {
   return
@@ -63,16 +63,23 @@ void UsbTransport::poll(const MessageHandler& handler) {
       continue;
     }
     if (binary_expected_bytes_ > 0) {
-      binary_buffer_[binary_received_bytes_++] = byte;
+      binary_buffer_[
+          binary_chunk_offset_ + binary_received_bytes_++] = byte;
       if (binary_received_bytes_ == binary_expected_bytes_) {
-        if (binary_handler_) {
-          binary_handler_(binary_buffer_, binary_expected_bytes_);
-        }
+        binary_assembled_bytes_ =
+            binary_chunk_offset_ + binary_expected_bytes_;
         binary_expected_bytes_ = 0;
         binary_received_bytes_ = 0;
-        // Return to DeviceProtocolClient after every video frame so its
-        // heartbeat and reliable control queue cannot be starved by a
-        // continuously backlogged USB stream.
+        if (binary_assembled_bytes_ == binary_total_bytes_) {
+          if (binary_handler_) {
+            binary_handler_(binary_buffer_, binary_total_bytes_);
+          }
+          binary_total_bytes_ = 0;
+          binary_chunk_offset_ = 0;
+          binary_assembled_bytes_ = 0;
+        }
+        // Every bounded chunk returns to DeviceProtocolClient, allowing JSON
+        // ACKs and heartbeats to run between parts of a large desktop frame.
         return;
       }
       continue;
@@ -89,17 +96,41 @@ void UsbTransport::poll(const MessageHandler& handler) {
         continue;
       }
       if (binary_header_bytes_ == kBinaryHeaderBytes) {
-        const auto binary_bytes = static_cast<std::size_t>(
+        const auto total_bytes = static_cast<std::size_t>(
             readBigEndian32(binary_header_.data() + 4U));
+        const auto chunk_offset = static_cast<std::size_t>(
+            readBigEndian32(binary_header_.data() + 8U));
+        const auto chunk_bytes = static_cast<std::size_t>(
+            readBigEndian32(binary_header_.data() + 12U));
         binary_header_bytes_ = 0;
         binary_received_bytes_ = 0;
+        const auto starts_frame = chunk_offset == 0;
+        const auto continues_frame =
+            binary_total_bytes_ == total_bytes &&
+            chunk_offset == binary_assembled_bytes_;
         if (
-            binary_bytes >= kMinimumBinaryBytes &&
-            binary_bytes <= kMaximumBinaryBytes &&
-            binary_buffer_ != nullptr) {
-          binary_expected_bytes_ = binary_bytes;
-        } else if (binary_bytes <= kMaximumBinaryBytes) {
-          binary_discard_bytes_ = binary_bytes;
+            total_bytes >= kMinimumBinaryBytes &&
+            total_bytes <= kMaximumBinaryBytes &&
+            chunk_bytes >= 1 &&
+            chunk_bytes <= kMaximumBinaryChunkBytes &&
+            chunk_offset <= total_bytes &&
+            chunk_bytes <= total_bytes - chunk_offset &&
+            binary_buffer_ != nullptr &&
+            (starts_frame || continues_frame)) {
+          if (starts_frame) {
+            binary_total_bytes_ = total_bytes;
+            binary_assembled_bytes_ = 0;
+          }
+          binary_chunk_offset_ = chunk_offset;
+          binary_expected_bytes_ = chunk_bytes;
+        } else {
+          binary_total_bytes_ = 0;
+          binary_chunk_offset_ = 0;
+          binary_assembled_bytes_ = 0;
+          binary_expected_bytes_ = 0;
+          if (chunk_bytes <= kMaximumBinaryBytes) {
+            binary_discard_bytes_ = chunk_bytes;
+          }
         }
       }
       continue;
@@ -159,6 +190,9 @@ bool UsbTransport::binaryReady() const {
 void UsbTransport::close() {
   receive_buffer_ = "";
   binary_header_bytes_ = 0;
+  binary_total_bytes_ = 0;
+  binary_chunk_offset_ = 0;
+  binary_assembled_bytes_ = 0;
   binary_expected_bytes_ = 0;
   binary_received_bytes_ = 0;
   binary_discard_bytes_ = 0;

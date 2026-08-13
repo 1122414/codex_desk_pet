@@ -9,20 +9,31 @@ const execFileAsync = promisify(execFile);
 const USB_DEVICE_NAME = /^(?:cu\.usbmodem[a-zA-Z0-9._-]*|ttyACM[0-9]+|ttyUSB[0-9]+)$/;
 const USB_STARTUP_DRAIN_MS = 850;
 export const USB_CDC_BAUD_RATE = 921_600;
-const USB_BINARY_MAGIC = "CDUB";
-const USB_BINARY_HEADER_BYTES = 8;
+const USB_BINARY_MAGIC = "CDUC";
+const USB_BINARY_HEADER_BYTES = 16;
 const USB_BINARY_CHUNK_BYTES = 1_024;
 const USB_BINARY_CHUNK_DELAY_MS = 2;
 const MAX_USB_BINARY_BYTES = DESKTOP_FRAME.headerBytes + DESKTOP_FRAME.maximumPayloadBytes;
 
-export function encodeUsbBinaryFrame(payload) {
-  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? []);
-  if (!data.length || data.length > MAX_USB_BINARY_BYTES) {
-    throw new Error("USB binary frame exceeds the payload limit");
+export function encodeUsbBinaryChunk({ totalBytes, offset, chunk } = {}) {
+  const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk ?? []);
+  if (
+    !Number.isInteger(totalBytes) ||
+    totalBytes < DESKTOP_FRAME.headerBytes + 4 ||
+    totalBytes > MAX_USB_BINARY_BYTES ||
+    !Number.isInteger(offset) ||
+    offset < 0 ||
+    data.length < 1 ||
+    data.length > USB_BINARY_CHUNK_BYTES ||
+    offset + data.length > totalBytes
+  ) {
+    throw new Error("USB binary chunk exceeds the frame boundary");
   }
   const packet = Buffer.allocUnsafe(USB_BINARY_HEADER_BYTES + data.length);
   packet.write(USB_BINARY_MAGIC, 0, 4, "ascii");
-  packet.writeUInt32BE(data.length, 4);
+  packet.writeUInt32BE(totalBytes, 4);
+  packet.writeUInt32BE(offset, 8);
+  packet.writeUInt32BE(data.length, 12);
   data.copy(packet, USB_BINARY_HEADER_BYTES);
   return packet;
 }
@@ -74,6 +85,7 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.outputQueue = [];
     this.outputPumping = false;
     this.awaitingBinaryFrameId = null;
+    this.binaryOutput = null;
   }
 
   static async open(devicePath, { configure = configureRawTerminal } = {}) {
@@ -115,7 +127,12 @@ export class UsbCdcTransport extends JsonLineTransport {
 
   wakeDevice() {
     if (!this.open || this.writableStream.writable === false) return;
-    if (this.outputPumping || this.outputQueue.length > 0 || this.awaitingBinaryFrameId !== null) {
+    if (
+      this.outputPumping ||
+      this.outputQueue.length > 0 ||
+      this.binaryOutput !== null ||
+      this.awaitingBinaryFrameId !== null
+    ) {
       this.#enqueueOutput({ data: Buffer.from("\n"), binary: false, frameId: null });
       return;
     }
@@ -145,17 +162,19 @@ export class UsbCdcTransport extends JsonLineTransport {
     const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? []);
     if (
       this.awaitingBinaryFrameId !== null ||
+      this.binaryOutput !== null ||
       data.length < DESKTOP_FRAME.headerBytes + 4 ||
       data.subarray(0, 4).toString("ascii") !== DESKTOP_FRAME.magic
     ) return false;
     const frameId = data.readUInt32BE(16);
     if (frameId < 1) return false;
     this.awaitingBinaryFrameId = frameId;
-    this.#enqueueOutput({
-      data: encodeUsbBinaryFrame(data),
-      binary: true,
+    this.binaryOutput = {
+      data,
+      offset: 0,
       frameId,
-    });
+    };
+    void this.#pumpOutput();
     return true;
   }
 
@@ -175,31 +194,53 @@ export class UsbCdcTransport extends JsonLineTransport {
     if (this.outputPumping || !this.open) return;
     this.outputPumping = true;
     try {
-      while (this.open && this.outputQueue.length > 0) {
-        const item = this.outputQueue.shift();
-        const chunkBytes = item.binary ? USB_BINARY_CHUNK_BYTES : item.data.length;
-        for (let offset = 0; offset < item.data.length; offset += chunkBytes) {
-          const chunk = item.data.subarray(offset, Math.min(offset + chunkBytes, item.data.length));
-          await new Promise((resolve, reject) => {
-            this.writableStream.write(chunk, (error) => error ? reject(error) : resolve());
+      while (this.open && (this.outputQueue.length > 0 || this.binaryOutput !== null)) {
+        const control = this.outputQueue.shift() ?? null;
+        let output = control?.data ?? null;
+        let binaryChunk = false;
+        if (!output) {
+          const frame = this.binaryOutput;
+          const chunk = frame.data.subarray(
+            frame.offset,
+            Math.min(frame.offset + USB_BINARY_CHUNK_BYTES, frame.data.length),
+          );
+          output = encodeUsbBinaryChunk({
+            totalBytes: frame.data.length,
+            offset: frame.offset,
+            chunk,
           });
-          if (item.binary && this.binaryChunkDelayMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, this.binaryChunkDelayMs));
-          }
+          frame.offset += chunk.length;
+          binaryChunk = true;
         }
-        if (item.binary) this.emit("binaryWritten", item.frameId);
+        await new Promise((resolve, reject) => {
+          this.writableStream.write(output, (error) => error ? reject(error) : resolve());
+        });
+        if (binaryChunk && this.binaryChunkDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, this.binaryChunkDelayMs));
+        }
+        if (
+          this.binaryOutput &&
+          this.binaryOutput.offset === this.binaryOutput.data.length
+        ) {
+          const { frameId } = this.binaryOutput;
+          this.binaryOutput = null;
+          this.emit("binaryWritten", frameId);
+        }
       }
     } catch (error) {
       if (this.open) this.emit("error", error);
     } finally {
       this.outputPumping = false;
-      if (this.open && this.outputQueue.length > 0) void this.#pumpOutput();
+      if (this.open && (this.outputQueue.length > 0 || this.binaryOutput !== null)) {
+        void this.#pumpOutput();
+      }
     }
   }
 
   close() {
     if (!this.open) return;
     this.outputQueue = [];
+    this.binaryOutput = null;
     this.awaitingBinaryFrameId = null;
     this.readableStream.on("error", () => {});
     this.writableStream.on("error", () => {});

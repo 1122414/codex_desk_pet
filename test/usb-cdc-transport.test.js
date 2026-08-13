@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { createEnvelope, DESKTOP_FRAME, serializeEnvelope } from "../src/shared/device-protocol.js";
 import {
-  encodeUsbBinaryFrame,
+  encodeUsbBinaryChunk,
   USB_CDC_BAUD_RATE,
   UsbCdcTransport,
   UsbDeviceManager,
@@ -144,20 +144,38 @@ test("USB transport chunks one desktop frame until the device acknowledges it", 
   const firstWritten = new Promise((resolve) => transport.once("binaryWritten", resolve));
   assert.equal(transport.sendBinary(payload), true);
   assert.equal(transport.sendBinary(payload), false);
+  transport.send(createEnvelope({
+    sequence: 7,
+    type: "heartbeat",
+    payload: { lastReceivedSequence: 0 },
+    id: "usb-control-between-chunks",
+  }));
   assert.equal(await firstWritten, 1);
-  const packet = Buffer.concat(packets);
+  const binaryPackets = packets.filter((packet) => packet.subarray(0, 4).toString("ascii") === "CDUC");
+  const reconstructed = Buffer.concat(binaryPackets.map((packet) => packet.subarray(16)));
   assert.ok(packets.length >= 3);
-  assert.ok(packets.every((chunk) => chunk.length <= 1_024));
-  assert.equal(packet.subarray(0, 4).toString("ascii"), "CDUB");
-  assert.equal(packet.readUInt32BE(4), payload.length);
-  assert.deepEqual(packet.subarray(8), payload);
+  const controlIndex = packets.findIndex((packet) => packet[0] === 0x7b);
+  assert.ok(controlIndex > 0 && controlIndex < packets.length - 1);
+  let offset = 0;
+  for (const packet of binaryPackets) {
+    assert.ok(packet.length <= 1_040);
+    assert.equal(packet.readUInt32BE(4), payload.length);
+    assert.equal(packet.readUInt32BE(8), offset);
+    assert.equal(packet.readUInt32BE(12), packet.length - 16);
+    offset += packet.length - 16;
+  }
+  assert.deepEqual(reconstructed, payload);
   assert.equal(transport.acknowledgeBinaryFrame(2), false);
   assert.equal(transport.acknowledgeBinaryFrame(1), true);
   const secondWritten = new Promise((resolve) => transport.once("binaryWritten", resolve));
   payload.writeUInt32BE(2, 16);
   assert.equal(transport.sendBinary(payload), true);
   assert.equal(await secondWritten, 2);
-  assert.throws(() => encodeUsbBinaryFrame(Buffer.alloc(512 * 1024 + 57)), /payload limit/);
+  assert.throws(() => encodeUsbBinaryChunk({
+    totalBytes: 512 * 1024 + 57,
+    offset: 0,
+    chunk: Buffer.alloc(1),
+  }), /frame boundary/);
   transport.close();
 });
 
