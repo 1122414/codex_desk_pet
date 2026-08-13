@@ -133,7 +133,10 @@ try {
     !tab5Ui.includes("drawNotificationsPage(snapshot)") ||
     !tab5Ui.includes("drawThemeCardFrame(track_card)") ||
     !tab5Ui.includes("drawThemeCardFrame(lyric_card)") ||
-    !tab5Ui.includes('drawPageHeader("剪贴板中转站"') ||
+    !tab5Ui.includes('"剪贴板中转站"') ||
+    !tab5Ui.includes('clipboard.source == "tiez"') ||
+    !tab5Ui.includes("kClipboardListArea") ||
+    !tab5Ui.includes("clipboard_thumbnail_transfer_") ||
     !tab5Ui.includes('drawPageHeader("Mac 状态面板"') ||
     !tab5Ui.includes('drawPageHeader("通知摘要"')
   ) {

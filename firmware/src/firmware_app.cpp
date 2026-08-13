@@ -662,8 +662,11 @@ void FirmwareApp::handleProtocolEvent(
         payload["y"].as<int>() >= 720 ||
         !payload["buttons"].is<int>() || payload["buttons"].as<int>() < 0 ||
         payload["buttons"].as<int>() > 1 ||
+        (payload["scroll"].is<int>() &&
+         (payload["scroll"].as<int>() < -32 || payload["scroll"].as<int>() > 32)) ||
         !payload["inside"].is<bool>() ||
-        (!payload["inside"].as<bool>() && payload["buttons"].as<int>() != 0)) {
+        (!payload["inside"].as<bool>() &&
+         (payload["buttons"].as<int>() != 0 || (payload["scroll"] | 0) != 0))) {
       return;
     }
     ui_.acceptRemotePointer(
@@ -671,7 +674,56 @@ void FirmwareApp::handleProtocolEvent(
          static_cast<std::int16_t>(payload["y"].as<int>())},
         payload["buttons"].as<int>() == 1,
         payload["inside"].as<bool>(),
+        static_cast<std::int8_t>(payload["scroll"] | 0),
         millis());
+    return;
+  }
+  const String event = payload["event"] | "";
+  if (event == "clipboard.thumbnail.begin") {
+    String error;
+    if (!ui_.beginClipboardThumbnail(
+            payload["clipboardId"] | "",
+            payload["sha256"] | "",
+            payload["totalBytes"].as<std::size_t>(),
+            payload["width"].as<std::uint16_t>(),
+            payload["height"].as<std::uint16_t>(),
+            error)) {
+      connection_detail_ = "TieZ 图片同步失败";
+    }
+    return;
+  }
+  if (event == "clipboard.thumbnail.chunk") {
+    static std::array<std::uint8_t, 2'048> decoded{};
+    const String encoded = payload["data"] | "";
+    std::size_t decoded_bytes = 0;
+    String error;
+    if (
+        encoded.isEmpty() || encoded.length() > 2'736 ||
+        mbedtls_base64_decode(
+            decoded.data(),
+            decoded.size(),
+            &decoded_bytes,
+            reinterpret_cast<const std::uint8_t*>(encoded.c_str()),
+            encoded.length()) != 0 ||
+        !ui_.acceptClipboardThumbnailChunk(
+            payload["clipboardId"] | "",
+            payload["sha256"] | "",
+            payload["offset"].as<std::size_t>(),
+            decoded.data(),
+            decoded_bytes,
+            error)) {
+      connection_detail_ = "TieZ 图片分块无效";
+    }
+    return;
+  }
+  if (event == "clipboard.thumbnail.end") {
+    String error;
+    if (!ui_.commitClipboardThumbnail(
+            payload["clipboardId"] | "",
+            payload["sha256"] | "",
+            error)) {
+      connection_detail_ = "TieZ 图片校验失败";
+    }
     return;
   }
   if (type.startsWith("resource.")) {
@@ -695,7 +747,6 @@ void FirmwareApp::handleProtocolEvent(
     }
     return;
   }
-  const String event = payload["event"] | "";
   if (event == "resource.error") {
     connection_detail_ = String("Pet同步失败: ") + (payload["error"] | "unknown");
   } else if (event == "voice.reply") {

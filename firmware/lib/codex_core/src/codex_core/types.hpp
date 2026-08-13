@@ -270,6 +270,7 @@ struct ClipboardItemSummary {
 
 struct ClipboardSummary {
   std::string status = "unavailable";
+  std::string source = "system";
   std::vector<ClipboardItemSummary> items;
   bool sensitive_hidden = false;
   std::uint64_t updated_at = 0;

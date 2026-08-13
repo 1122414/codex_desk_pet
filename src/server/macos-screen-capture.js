@@ -449,12 +449,16 @@ class MacPointerProcess extends EventEmitter {
       }
       if (
         message?.type !== "pointer" || !this.#ready ||
-        Object.keys(message).some((key) => !["type", "x", "y", "buttons", "inside"].includes(key)) ||
-        Object.keys(message).length !== 5 ||
+        Object.keys(message).some((key) => !["type", "x", "y", "buttons", "inside", "scroll"].includes(key)) ||
+        ![5, 6].includes(Object.keys(message).length) ||
         !Number.isInteger(message.x) || message.x < 0 || message.x >= DESKTOP_FRAME.width ||
         !Number.isInteger(message.y) || message.y < 0 || message.y >= DESKTOP_FRAME.height ||
         !Number.isInteger(message.buttons) || message.buttons < 0 || message.buttons > 1 ||
-        typeof message.inside !== "boolean" || (!message.inside && message.buttons !== 0)
+        (message.scroll !== undefined && (
+          !Number.isInteger(message.scroll) || message.scroll < -32 || message.scroll > 32
+        )) ||
+        typeof message.inside !== "boolean" ||
+        (!message.inside && (message.buttons !== 0 || (message.scroll ?? 0) !== 0))
       ) {
         this.#fail(new Error("Mac 鼠标辅助程序返回了无效坐标"));
         return;
@@ -464,6 +468,7 @@ class MacPointerProcess extends EventEmitter {
         y: message.y,
         buttons: message.buttons,
         inside: message.inside,
+        ...(message.scroll ? { scroll: message.scroll } : {}),
       });
     }
   }

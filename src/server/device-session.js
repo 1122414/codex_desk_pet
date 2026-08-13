@@ -255,7 +255,7 @@ export class DeviceSession extends EventEmitter {
     return this.#send("command", { command, commandId, ...args });
   }
 
-  sendPointer({ streamId, x, y, buttons = 0, inside = true } = {}) {
+  sendPointer({ streamId, x, y, buttons = 0, inside = true, scroll = 0 } = {}) {
     if (this.role !== "bridge" || !this.ready) {
       throw new Error("Only an authenticated bridge can send pointer input");
     }
@@ -264,13 +264,14 @@ export class DeviceSession extends EventEmitter {
       !Number.isInteger(x) || x < 0 || x >= DESKTOP_FRAME.width ||
       !Number.isInteger(y) || y < 0 || y >= DESKTOP_FRAME.height ||
       !Number.isInteger(buttons) || buttons < 0 || buttons > 1 ||
-      typeof inside !== "boolean" || (!inside && buttons !== 0)
+      !Number.isInteger(scroll) || scroll < -32 || scroll > 32 ||
+      typeof inside !== "boolean" || (!inside && (buttons !== 0 || scroll !== 0))
     ) {
       throw new TypeError("Pointer input is invalid");
     }
     return this.#send("heartbeat", {
       lastReceivedSequence: this.#receiveWindow.lastAccepted,
-      pointer: { streamId, x, y, buttons, inside },
+      pointer: { streamId, x, y, buttons, inside, ...(scroll ? { scroll } : {}) },
     }, false);
   }
 

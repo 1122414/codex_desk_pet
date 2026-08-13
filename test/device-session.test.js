@@ -156,6 +156,7 @@ test("authenticated pointer input uses encrypted non-reliable heartbeats", async
     y: 360,
     buttons: 1,
     inside: true,
+    scroll: -2,
   });
   assert.deepEqual((await received).pointer, {
     streamId: "1234567890abcdef",
@@ -163,6 +164,7 @@ test("authenticated pointer input uses encrypted non-reliable heartbeats", async
     y: 360,
     buttons: 1,
     inside: true,
+    scroll: -2,
   });
   assert.equal(bridge.pendingAcknowledgements, 0);
   assert.throws(() => bridge.sendPointer({

@@ -1471,6 +1471,8 @@ void DeviceProtocolClient::handleSnapshot(const JsonObjectConst payload) {
           clipboard["status"] | "unavailable", 16);
       snapshot.assistant.clipboard.status =
           status == "ready" || status == "failed" ? status : "unavailable";
+      const auto source = boundedString(clipboard["source"] | "system", 8);
+      snapshot.assistant.clipboard.source = source == "tiez" ? source : "system";
       snapshot.assistant.clipboard.sensitive_hidden =
           clipboard["sensitiveHidden"] | false;
       snapshot.assistant.clipboard.updated_at =
@@ -1479,7 +1481,7 @@ void DeviceProtocolClient::handleSnapshot(const JsonObjectConst payload) {
           boundedString(clipboard["error"] | "", 240);
       if (clipboard["items"].is<JsonArrayConst>()) {
         const auto items = clipboard["items"].as<JsonArrayConst>();
-        const auto count = std::min<std::size_t>(items.size(), 4);
+        const auto count = std::min<std::size_t>(items.size(), 10);
         snapshot.assistant.clipboard.items.reserve(count);
         for (std::size_t index = 0; index < count; ++index) {
           const auto value = items[index].as<JsonObjectConst>();
@@ -1487,7 +1489,9 @@ void DeviceProtocolClient::handleSnapshot(const JsonObjectConst payload) {
           item.id = boundedString(value["id"] | "", 16);
           item.preview = boundedString(value["preview"] | "", 540);
           const auto kind = boundedString(value["kind"] | "text", 8);
-          item.kind = kind == "link" || kind == "code" ? kind : "text";
+          item.kind = kind == "link" || kind == "code" || kind == "image"
+              ? kind
+              : "text";
           item.captured_at = value["capturedAt"].as<std::uint64_t>();
           auto valid_id = item.id.size() == 16;
           for (const auto byte : item.id) {

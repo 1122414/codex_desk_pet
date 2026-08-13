@@ -352,6 +352,7 @@ test("protocol rejects malformed command payloads before they reach the Bridge",
         y: 360,
         buttons: 1,
         inside: true,
+        scroll: -3,
       },
     },
   }));
@@ -366,6 +367,21 @@ test("protocol rejects malformed command payloads before they reach the Bridge",
         y: 360,
         buttons: 0,
         inside: true,
+      },
+    },
+  }), /heartbeat pointer/);
+  assert.throws(() => createEnvelope({
+    sequence: 26,
+    type: "heartbeat",
+    payload: {
+      lastReceivedSequence: 25,
+      pointer: {
+        streamId: "1234567890abcdef",
+        x: 640,
+        y: 360,
+        buttons: 0,
+        inside: true,
+        scroll: 40,
       },
     },
   }), /heartbeat pointer/);

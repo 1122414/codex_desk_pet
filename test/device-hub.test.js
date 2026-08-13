@@ -125,6 +125,7 @@ test("USB pairing provisions a secret and authenticated device commands update t
     },
   };
   const desktopCommands = [];
+  const thumbnailData = Buffer.from([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
   const desktopInformationService = {
     available: true,
     mediaControl: async (action) => {
@@ -135,6 +136,13 @@ test("USB pairing provisions a secret and authenticated device commands update t
       desktopCommands.push({ type: "clipboard", clipboardId });
       return { ok: true };
     },
+    clipboardThumbnail: async (clipboardId) => ({
+      clipboardId,
+      data: thumbnailData,
+      width: 176,
+      height: 72,
+      sha256: "b".repeat(64),
+    }),
   };
   const hub = new DeviceHub({
     store,
@@ -164,8 +172,12 @@ test("USB pairing provisions a secret and authenticated device commands update t
   t.after(() => device.close());
   let provisionedSecret = null;
   let lastDeviceSnapshot = null;
+  const thumbnailEvents = [];
   device.on("paired", ({ secret }) => { provisionedSecret = secret; });
   device.on("snapshot", (snapshot) => { lastDeviceSnapshot = snapshot; });
+  device.on("event", (event) => {
+    if (event.event?.startsWith("clipboard.thumbnail.")) thumbnailEvents.push(event);
+  });
   device.start();
   await waitFor(() => bridgeSession.ready && device.ready && provisionedSecret !== null);
 
@@ -198,10 +210,11 @@ test("USB pairing provisions a secret and authenticated device commands update t
     },
     clipboard: {
       status: "ready",
-      items: Array.from({ length: 4 }, (_, index) => ({
+      source: "tiez",
+      items: Array.from({ length: 10 }, (_, index) => ({
         id: `${index}`.padStart(16, "0"),
         preview: "剪贴板".repeat(80),
-        kind: "text",
+        kind: index === 0 ? "image" : "text",
         capturedAt: Date.now(),
       })),
     },
@@ -219,7 +232,17 @@ test("USB pairing provisions a secret and authenticated device commands update t
   await waitFor(() => lastDeviceSnapshot?.assistant?.notifications?.length === 3, 2_000);
   assert.equal(Array.from(lastDeviceSnapshot.assistant.media.title).length, 32);
   assert.equal(Array.from(lastDeviceSnapshot.assistant.media.lyricLines[0].text).length, 72);
-  assert.equal(Array.from(lastDeviceSnapshot.assistant.clipboard.items[0].preview).length, 32);
+  assert.equal(lastDeviceSnapshot.assistant.clipboard.source, "tiez");
+  assert.equal(lastDeviceSnapshot.assistant.clipboard.items.length, 10);
+  assert.equal(lastDeviceSnapshot.assistant.clipboard.items[0].kind, "image");
+  assert.equal(Array.from(lastDeviceSnapshot.assistant.clipboard.items[0].preview).length, 64);
+  await waitFor(() => thumbnailEvents.at(-1)?.event === "clipboard.thumbnail.end");
+  assert.deepEqual(thumbnailEvents.map((event) => event.event), [
+    "clipboard.thumbnail.begin",
+    "clipboard.thumbnail.chunk",
+    "clipboard.thumbnail.end",
+  ]);
+  assert.equal(thumbnailEvents[1].data, thumbnailData.toString("base64"));
   assert.equal(Array.from(lastDeviceSnapshot.assistant.notifications[0].detail).length, 36);
   assert.equal(lastDeviceSnapshot.assistant.notifications.some(
     ({ id }) => id === lastDeviceSnapshot.assistant.event.id,

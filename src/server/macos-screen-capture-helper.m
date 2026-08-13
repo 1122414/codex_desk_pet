@@ -103,6 +103,7 @@ static CFRunLoopSourceRef activePointerEventSource = NULL;
 static CGRect activePointerQuartzBounds = {{0, 0}, {0, 0}};
 static BOOL activePointerButtonCaptured = NO;
 static NSInteger activePointerButtons = 0;
+static NSInteger activePointerScroll = 0;
 
 @implementation CaptureOutput
 
@@ -261,16 +262,18 @@ static BOOL WritePointerMessage(
     NSInteger x,
     NSInteger y,
     NSInteger buttons,
-    BOOL inside) {
+    BOOL inside,
+    NSInteger scroll) {
   char message[160];
   const int length = snprintf(
       message,
       sizeof(message),
-      "{\"type\":\"pointer\",\"x\":%ld,\"y\":%ld,\"buttons\":%ld,\"inside\":%s}\n",
+      "{\"type\":\"pointer\",\"x\":%ld,\"y\":%ld,\"buttons\":%ld,\"inside\":%s,\"scroll\":%ld}\n",
       (long)x,
       (long)y,
       (long)buttons,
-      inside ? "true" : "false");
+      inside ? "true" : "false",
+      (long)scroll);
   return length > 0 && (size_t)length < sizeof(message) &&
       WriteAll(message, (size_t)length);
 }
@@ -335,6 +338,14 @@ static CGEventRef FilterPointerClick(
     activePointerButtons = 0;
     return NULL;
   }
+  if (type == kCGEventScrollWheel && inside) {
+    const int64_t delta = CGEventGetIntegerValueField(
+        event, kCGScrollWheelEventDeltaAxis1);
+    activePointerScroll = MAX(
+        -32,
+        MIN(32, activePointerScroll + (NSInteger)delta));
+    return NULL;
+  }
   return event;
 }
 
@@ -348,7 +359,8 @@ static BOOL InstallPointerEventFilter(NSScreen *screen) {
       NSHeight(screen.frame));
   const CGEventMask mask =
       CGEventMaskBit(kCGEventLeftMouseDown) |
-      CGEventMaskBit(kCGEventLeftMouseUp);
+      CGEventMaskBit(kCGEventLeftMouseUp) |
+      CGEventMaskBit(kCGEventScrollWheel);
   activePointerEventTap = CGEventTapCreate(
       kCGSessionEventTap,
       kCGHeadInsertEventTap,
@@ -409,6 +421,8 @@ static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
     NSInteger x = lastX;
     NSInteger y = lastY;
     NSInteger buttons = 0;
+    if (!inside) activePointerScroll = 0;
+    const NSInteger scroll = inside ? activePointerScroll : 0;
     if (inside) {
       x = (NSInteger)floor(location.x - NSMinX(bounds));
       y = (NSInteger)floor(NSMaxY(bounds) - location.y);
@@ -420,8 +434,8 @@ static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
     const BOOL keepAlive = inside && now - lastSentAt >= 0.25;
     if (
         !hasLast || x != lastX || y != lastY || buttons != lastButtons ||
-        inside != lastInside || keepAlive) {
-      if (!WritePointerMessage(x, y, buttons, inside)) {
+        inside != lastInside || scroll != 0 || keepAlive) {
+      if (!WritePointerMessage(x, y, buttons, inside, scroll)) {
         if (errno == EPIPE) exit(0);
         WriteError(@"无法输出鼠标坐标");
         exit(1);
@@ -432,6 +446,7 @@ static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
       lastInside = inside;
       hasLast = YES;
       lastSentAt = now;
+      activePointerScroll = 0;
     }
   });
   dispatch_resume(activePointerTimer);

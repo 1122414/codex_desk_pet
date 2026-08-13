@@ -78,7 +78,26 @@ class Tab5Ui {
       Point point,
       bool down,
       bool inside,
+      std::int8_t scroll,
       std::uint64_t now_ms);
+  bool beginClipboardThumbnail(
+      const String& clipboard_id,
+      const String& sha256,
+      std::size_t total_bytes,
+      std::uint16_t width,
+      std::uint16_t height,
+      String& error);
+  bool acceptClipboardThumbnailChunk(
+      const String& clipboard_id,
+      const String& sha256,
+      std::size_t offset,
+      const std::uint8_t* data,
+      std::size_t byte_count,
+      String& error);
+  bool commitClipboardThumbnail(
+      const String& clipboard_id,
+      const String& sha256,
+      String& error);
   void clearRemotePointer();
   void renderRemotePointer(std::uint64_t now_ms);
   void invalidate();
@@ -91,6 +110,12 @@ class Tab5Ui {
     Point point{};
     bool down = false;
     bool inside = false;
+    std::int8_t scroll = 0;
+  };
+  struct ClipboardThumbnail {
+    String clipboard_id;
+    String sha256;
+    std::vector<std::uint8_t> jpeg;
   };
 
   UiAction pollTouch(const Snapshot& snapshot, std::uint64_t now_ms, bool paired);
@@ -215,6 +240,8 @@ class Tab5Ui {
   static constexpr Rect kMediaPreviousButton{470, 590, 190, 68};
   static constexpr Rect kMediaPlayButton{678, 590, 310, 68};
   static constexpr Rect kMediaNextButton{1006, 590, 190, 68};
+  static constexpr Rect kClipboardListArea{160, 176, 960, 440};
+  static constexpr std::int16_t kClipboardRowStride = 112;
   static constexpr Rect kEventCard{48, 100, 1184, 584};
   static constexpr Rect kTaskListArea{464, 288, 758, 390};
   static constexpr Rect kDeclineButton{540, 554, 292, 104};
@@ -279,6 +306,14 @@ class Tab5Ui {
   std::int16_t task_scroll_pixels_ = 0;
   std::int16_t rendered_task_scroll_pixels_ = -1;
   std::uint64_t last_task_scroll_render_at_ms_ = 0;
+  bool clipboard_touch_active_ = false;
+  std::int16_t clipboard_touch_start_y_ = 0;
+  std::int16_t clipboard_scroll_start_pixels_ = 0;
+  std::int16_t clipboard_scroll_pixels_ = 0;
+  std::array<ClipboardThumbnail, 10> clipboard_thumbnails_{};
+  std::size_t clipboard_thumbnail_count_ = 0;
+  ClipboardThumbnail clipboard_thumbnail_transfer_{};
+  std::size_t clipboard_thumbnail_expected_bytes_ = 0;
   bool pairing_touch_latched_ = false;
   std::uint64_t pairing_released_at_ = 0;
   std::uint64_t clock_received_at_ms_ = 0;

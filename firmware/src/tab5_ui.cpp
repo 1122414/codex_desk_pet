@@ -3,6 +3,7 @@
 #include <esp_heap_caps.h>
 #include <SPIFFS.h>
 #include <lgfx/utility/lgfx_miniz.h>
+#include <mbedtls/sha256.h>
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +40,29 @@ constexpr std::uint16_t kBundledPetHeight = 208;
 constexpr std::uint8_t kDefaultSpeakerVolume = 102;
 constexpr std::size_t kBundledPetPixels =
     static_cast<std::size_t>(kBundledPetWidth) * kBundledPetHeight;
+
+bool lowercaseHex(const String& value, const std::size_t length) {
+  if (value.length() != length) return false;
+  for (std::size_t index = 0; index < value.length(); ++index) {
+    const auto character = value[index];
+    if (!isDigit(character) && (character < 'a' || character > 'f')) return false;
+  }
+  return true;
+}
+
+String sha256Hex(const std::uint8_t* data, const std::size_t length) {
+  if (data == nullptr || length == 0) return {};
+  std::array<std::uint8_t, 32> digest{};
+  if (mbedtls_sha256(data, length, digest.data(), 0) != 0) return {};
+  static constexpr char kHex[] = "0123456789abcdef";
+  String result;
+  if (!result.reserve(64)) return {};
+  for (const auto byte : digest) {
+    result += kHex[byte >> 4U];
+    result += kHex[byte & 0x0fU];
+  }
+  return result;
+}
 
 std::uint16_t bundledPetColor(
     const std::uint8_t* pixels,
@@ -261,6 +285,7 @@ std::uint64_t renderFingerprint(
     const bool phone_call_active,
     const bool camera_busy,
     const UiPage page,
+    const std::int16_t clipboard_scroll_pixels,
     const std::uint64_t minute_bucket) {
   std::uint64_t hash = 1469598103934665603ULL;
   hashValue(hash, snapshot.bridge_connected);
@@ -405,9 +430,11 @@ std::uint64_t renderFingerprint(
   }
   if (page == UiPage::More || page == UiPage::Clipboard) {
     hashString(hash, snapshot.assistant.clipboard.status);
+    hashString(hash, snapshot.assistant.clipboard.source);
     hashValue(hash, snapshot.assistant.clipboard.sensitive_hidden);
     hashValue(hash, snapshot.assistant.clipboard.items.size());
     if (page == UiPage::Clipboard) {
+      hashValue(hash, clipboard_scroll_pixels);
       hashString(hash, snapshot.assistant.clipboard.error);
       for (const auto& item : snapshot.assistant.clipboard.items) {
         hashString(hash, item.id);
@@ -563,6 +590,7 @@ void Tab5Ui::render(
         phone_call_active_,
         camera_busy_,
         page_,
+        clipboard_scroll_pixels_,
         minute_bucket);
     if (normal_screen_rendered_ && fingerprint == rendered_fingerprint_) {
       if (!snapshot.approval.present &&
@@ -666,6 +694,7 @@ void Tab5Ui::acceptRemotePointer(
     Point point,
     bool down,
     const bool inside,
+    const std::int8_t scroll,
     const std::uint64_t now_ms) {
   point.x = std::clamp<std::int16_t>(point.x, 0, kScreenWidth - 1);
   point.y = std::clamp<std::int16_t>(point.y, 0, kScreenHeight - 1);
@@ -676,13 +705,20 @@ void Tab5Ui::acceptRemotePointer(
   remote_pointer_received_at_ms_ = now_ms;
   remote_pointer_dirty_ = true;
 
-  const RemotePointerEvent event{point, down, inside};
+  const RemotePointerEvent event{
+      point,
+      down,
+      inside,
+      static_cast<std::int8_t>(inside ? scroll : 0)};
   if (remote_pointer_queue_size_ > 0) {
     const auto tail = (remote_pointer_queue_head_ + remote_pointer_queue_size_ - 1) %
         kRemotePointerQueueCapacity;
     const auto& pending = remote_pointer_queue_[tail];
     if (pending.down == event.down && pending.inside == event.inside) {
-      remote_pointer_queue_[tail] = event;
+      auto merged = event;
+      merged.scroll = static_cast<std::int8_t>(std::clamp<int>(
+          static_cast<int>(pending.scroll) + event.scroll, -32, 32));
+      remote_pointer_queue_[tail] = merged;
       return;
     }
   }
@@ -695,6 +731,92 @@ void Tab5Ui::acceptRemotePointer(
       kRemotePointerQueueCapacity;
   remote_pointer_queue_[index] = event;
   ++remote_pointer_queue_size_;
+}
+
+bool Tab5Ui::beginClipboardThumbnail(
+    const String& clipboard_id,
+    const String& sha256,
+    const std::size_t total_bytes,
+    const std::uint16_t width,
+    const std::uint16_t height,
+    String& error) {
+  if (
+      !lowercaseHex(clipboard_id, 16) || !lowercaseHex(sha256, 64) ||
+      total_bytes < 4 || total_bytes > 24U * 1024U ||
+      width != 176 || height != 72) {
+    error = "INVALID_CLIPBOARD_THUMBNAIL";
+    return false;
+  }
+  clipboard_thumbnail_transfer_ = {};
+  clipboard_thumbnail_transfer_.clipboard_id = clipboard_id;
+  clipboard_thumbnail_transfer_.sha256 = sha256;
+  clipboard_thumbnail_transfer_.jpeg.reserve(total_bytes);
+  clipboard_thumbnail_expected_bytes_ = total_bytes;
+  error = "";
+  return true;
+}
+
+bool Tab5Ui::acceptClipboardThumbnailChunk(
+    const String& clipboard_id,
+    const String& sha256,
+    const std::size_t offset,
+    const std::uint8_t* data,
+    const std::size_t byte_count,
+    String& error) {
+  if (
+      clipboard_thumbnail_expected_bytes_ == 0 ||
+      clipboard_thumbnail_transfer_.clipboard_id != clipboard_id ||
+      clipboard_thumbnail_transfer_.sha256 != sha256 ||
+      data == nullptr || byte_count == 0 || byte_count > 2'048 ||
+      offset != clipboard_thumbnail_transfer_.jpeg.size() ||
+      offset + byte_count > clipboard_thumbnail_expected_bytes_) {
+    error = "INVALID_CLIPBOARD_THUMBNAIL_CHUNK";
+    return false;
+  }
+  clipboard_thumbnail_transfer_.jpeg.insert(
+      clipboard_thumbnail_transfer_.jpeg.end(), data, data + byte_count);
+  error = "";
+  return true;
+}
+
+bool Tab5Ui::commitClipboardThumbnail(
+    const String& clipboard_id,
+    const String& sha256,
+    String& error) {
+  auto& transfer = clipboard_thumbnail_transfer_;
+  const auto valid = clipboard_thumbnail_expected_bytes_ > 0 &&
+      transfer.clipboard_id == clipboard_id && transfer.sha256 == sha256 &&
+      transfer.jpeg.size() == clipboard_thumbnail_expected_bytes_ &&
+      transfer.jpeg.front() == 0xff && transfer.jpeg[1] == 0xd8 &&
+      transfer.jpeg[transfer.jpeg.size() - 2] == 0xff &&
+      transfer.jpeg.back() == 0xd9 &&
+      sha256Hex(transfer.jpeg.data(), transfer.jpeg.size()) == sha256;
+  clipboard_thumbnail_expected_bytes_ = 0;
+  if (!valid) {
+    transfer = {};
+    error = "CLIPBOARD_THUMBNAIL_CHECKSUM_FAILED";
+    return false;
+  }
+  std::size_t destination = clipboard_thumbnail_count_;
+  for (std::size_t index = 0; index < clipboard_thumbnail_count_; ++index) {
+    if (clipboard_thumbnails_[index].clipboard_id == clipboard_id) {
+      destination = index;
+      break;
+    }
+  }
+  if (destination == clipboard_thumbnails_.size()) {
+    for (std::size_t index = 1; index < clipboard_thumbnails_.size(); ++index) {
+      clipboard_thumbnails_[index - 1] = std::move(clipboard_thumbnails_[index]);
+    }
+    destination = clipboard_thumbnails_.size() - 1;
+  } else if (destination == clipboard_thumbnail_count_) {
+    ++clipboard_thumbnail_count_;
+  }
+  clipboard_thumbnails_[destination] = std::move(transfer);
+  transfer = {};
+  normal_screen_rendered_ = false;
+  error = "";
+  return true;
 }
 
 void Tab5Ui::clearRemotePointer() {
@@ -800,6 +922,20 @@ UiAction Tab5Ui::pollTouch(
     remote_pointer_queue_head_ =
         (remote_pointer_queue_head_ + 1) % kRemotePointerQueueCapacity;
     --remote_pointer_queue_size_;
+    if (event.scroll != 0 && event.inside && page_ == UiPage::Clipboard) {
+      const auto maximum_scroll = std::max<std::int32_t>(
+          0,
+          static_cast<std::int32_t>(snapshot.assistant.clipboard.items.size()) *
+                  kClipboardRowStride -
+              kClipboardListArea.height);
+      clipboard_scroll_pixels_ = static_cast<std::int16_t>(std::clamp<std::int32_t>(
+          static_cast<std::int32_t>(clipboard_scroll_pixels_) -
+              static_cast<std::int32_t>(event.scroll) * 32,
+          0,
+          maximum_scroll));
+      normal_screen_rendered_ = false;
+      if (!event.down && !remote_pointer_input_down_) return {};
+    }
     if (!event.inside) {
       if (!remote_pointer_input_down_) return {};
       remote_pointer_input_down_ = false;
@@ -906,6 +1042,44 @@ UiAction Tab5Ui::pageTouch(
     const Point point,
     const TouchPhase phase,
     const std::uint64_t) {
+  if (page_ == UiPage::Clipboard && !snapshot.assistant.event.present) {
+    const auto maximum_scroll = std::max<std::int32_t>(
+        0,
+        static_cast<std::int32_t>(snapshot.assistant.clipboard.items.size()) *
+                kClipboardRowStride -
+            kClipboardListArea.height);
+    if (phase == TouchPhase::Pressed && kClipboardListArea.contains(point)) {
+      clipboard_touch_active_ = true;
+      clipboard_touch_start_y_ = point.y;
+      clipboard_scroll_start_pixels_ = clipboard_scroll_pixels_;
+      page_touch_active_ = false;
+      return {};
+    }
+    if (phase == TouchPhase::Moved && clipboard_touch_active_) {
+      clipboard_scroll_pixels_ = static_cast<std::int16_t>(std::clamp<std::int32_t>(
+          static_cast<std::int32_t>(clipboard_scroll_start_pixels_) +
+              clipboard_touch_start_y_ - point.y,
+          0,
+          maximum_scroll));
+      normal_screen_rendered_ = false;
+      return {};
+    }
+    if (phase == TouchPhase::Released && clipboard_touch_active_) {
+      clipboard_touch_active_ = false;
+      if (touch_moved_ || !kClipboardListArea.contains(point)) return {};
+      const auto content_y = point.y - kClipboardListArea.y + clipboard_scroll_pixels_;
+      const auto index = static_cast<std::size_t>(content_y / kClipboardRowStride);
+      const auto row_y = content_y % kClipboardRowStride;
+      if (
+          row_y < 100 &&
+          index < snapshot.assistant.clipboard.items.size()) {
+        return {
+            UiActionType::ClipboardCopy,
+            String(snapshot.assistant.clipboard.items[index].id.c_str())};
+      }
+      return {};
+    }
+  }
   if (phase == TouchPhase::Moved) return {};
   if (phase == TouchPhase::Released) {
     if (!page_touch_active_) return {};
@@ -1063,24 +1237,6 @@ UiAction Tab5Ui::pageTouch(
       latch(kMediaNextButton, {UiActionType::MediaControl, "next"});
     }
     return {};
-  }
-  if (page_ == UiPage::Clipboard) {
-    const auto count = std::min<std::size_t>(
-        snapshot.assistant.clipboard.items.size(), 4);
-    for (std::size_t index = 0; index < count; ++index) {
-      const Rect bounds{
-          170,
-          static_cast<std::int16_t>(184 + index * 108),
-          940,
-          92};
-      if (bounds.contains(point)) {
-        latch(
-            bounds,
-            {UiActionType::ClipboardCopy,
-             String(snapshot.assistant.clipboard.items[index].id.c_str())});
-        return {};
-      }
-    }
   }
   return {};
 }
@@ -2061,7 +2217,10 @@ void Tab5Ui::drawMorePage(const Snapshot& snapshot) {
       "剪贴板中转站",
       snapshot.assistant.clipboard.sensitive_hidden
           ? "已自动隐藏敏感内容"
-          : String(clipboard_count) + " 条可复制文本",
+          : String(clipboard_count) +
+              (snapshot.assistant.clipboard.source == "tiez"
+                   ? " 条 TieZ 记录"
+                   : " 条可复制内容"),
       kGreen,
       1);
   const auto& status = snapshot.assistant.mac_status;
@@ -2281,14 +2440,24 @@ void Tab5Ui::drawMusicPage(
 }
 
 void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
-  drawPageHeader("剪贴板中转站", "安全文本临时中转 · 点击即可复制回 Mac");
+  const auto& clipboard = snapshot.assistant.clipboard;
+  drawPageHeader(
+      "剪贴板中转站",
+      clipboard.source == "tiez"
+          ? "TieZ 最近 10 条 · 文本与图片 · 点击复制回 Mac"
+          : "系统剪贴板临时中转 · 点击复制回 Mac");
   const auto background = themeBackground(active_theme_);
   const auto panel = themePanel(active_theme_);
   const auto panel_light = themePanelLight(active_theme_);
   const auto border = themeBorder(active_theme_);
   const auto accent = themeAccent(active_theme_);
-  const auto& clipboard = snapshot.assistant.clipboard;
-  const auto count = std::min<std::size_t>(clipboard.items.size(), 4);
+  const auto count = std::min<std::size_t>(clipboard.items.size(), 10);
+  const auto maximum_scroll = std::max<std::int32_t>(
+      0,
+      static_cast<std::int32_t>(count) * kClipboardRowStride -
+          kClipboardListArea.height);
+  clipboard_scroll_pixels_ = static_cast<std::int16_t>(
+      std::min<std::int32_t>(clipboard_scroll_pixels_, maximum_scroll));
   if (count == 0) {
     const Rect empty{210, 246, 860, 230};
     drawThemeCardFrame(empty);
@@ -2300,7 +2469,7 @@ void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
     canvas_.setTextColor(kText, panel);
     canvas_.setTextSize(1);
     canvas_.drawString(
-        clipboard.status == "failed" ? "暂时无法读取 Mac 剪贴板" : "复制一段文字后会出现在这里",
+        clipboard.status == "failed" ? "暂时无法读取 Mac 剪贴板" : "复制文字或图片后会出现在这里",
         640,
         390);
     canvas_.setFont(&fonts::efontCN_16);
@@ -2309,13 +2478,24 @@ void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
     canvas_.setTextSize(1);
     canvas_.setTextDatum(top_left);
   }
-  for (std::size_t index = 0; index < count; ++index) {
+  const auto first_index = static_cast<std::size_t>(
+      clipboard_scroll_pixels_ / kClipboardRowStride);
+  const auto pixel_offset = clipboard_scroll_pixels_ % kClipboardRowStride;
+  const auto end = std::min<std::size_t>(count, first_index + 5);
+  canvas_.setClipRect(
+      kClipboardListArea.x,
+      kClipboardListArea.y,
+      kClipboardListArea.width,
+      kClipboardListArea.height);
+  for (std::size_t index = first_index; index < end; ++index) {
     const auto& item = clipboard.items[index];
+    const auto row = static_cast<std::int16_t>(index - first_index);
     const Rect bounds{
         160,
-        static_cast<std::int16_t>(184 + index * 108),
+        static_cast<std::int16_t>(
+            kClipboardListArea.y + row * kClipboardRowStride - pixel_offset),
         960,
-        92};
+        100};
     drawThemeCardFrame(bounds);
     String kind = "文本";
     auto kind_color = accent;
@@ -2325,27 +2505,94 @@ void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
     } else if (item.kind == "code") {
       kind = "代码";
       kind_color = kGreen;
+    } else if (item.kind == "image") {
+      kind = "图片";
+      kind_color = kOrange;
     }
-    canvas_.fillRoundRect(bounds.x + 12, bounds.y + 14, 5, 64, 2, kind_color);
-    canvas_.fillCircle(bounds.x + 56, bounds.y + 46, 26, panel_light);
-    canvas_.drawCircle(bounds.x + 56, bounds.y + 46, 26, kind_color);
-    canvas_.setTextDatum(middle_center);
-    canvas_.setTextColor(kind_color, panel_light);
-    canvas_.drawString(kind, bounds.x + 56, bounds.y + 46);
-    canvas_.setTextDatum(top_left);
-    canvas_.setTextColor(kText, panel);
-    drawWrapped(String(item.preview.c_str()), bounds.x + 104, bounds.y + 17, 650, 2, 30);
-    canvas_.drawFastVLine(bounds.x + 790, bounds.y + 20, 52, panel_light);
-    canvas_.drawRoundRect(bounds.x + 822, bounds.y + 30, 20, 20, 3, kind_color);
-    canvas_.drawRoundRect(bounds.x + 829, bounds.y + 37, 20, 20, 3, kind_color);
+    canvas_.fillRoundRect(bounds.x + 12, bounds.y + 14, 5, 72, 2, kind_color);
+    if (item.kind == "image") {
+      canvas_.fillRoundRect(bounds.x + 28, bounds.y + 14, 176, 72, 10, panel_light);
+      const ClipboardThumbnail* thumbnail = nullptr;
+      for (std::size_t cache_index = 0;
+           cache_index < clipboard_thumbnail_count_;
+           ++cache_index) {
+        if (clipboard_thumbnails_[cache_index].clipboard_id == item.id.c_str()) {
+          thumbnail = &clipboard_thumbnails_[cache_index];
+          break;
+        }
+      }
+      if (thumbnail != nullptr && !thumbnail->jpeg.empty()) {
+        canvas_.drawJpg(
+            thumbnail->jpeg.data(),
+            thumbnail->jpeg.size(),
+            bounds.x + 28,
+            bounds.y + 14,
+            176,
+            72);
+      } else {
+        canvas_.drawRoundRect(bounds.x + 84, bounds.y + 31, 58, 38, 6, kind_color);
+        canvas_.fillCircle(bounds.x + 128, bounds.y + 42, 5, kind_color);
+        canvas_.drawLine(
+            bounds.x + 90, bounds.y + 64,
+            bounds.x + 108, bounds.y + 48,
+            kind_color);
+        canvas_.drawLine(
+            bounds.x + 108, bounds.y + 48,
+            bounds.x + 136, bounds.y + 66,
+            kind_color);
+      }
+      canvas_.setFont(&fonts::efontCN_24);
+      canvas_.setTextSize(1);
+      canvas_.setTextColor(kText, panel);
+      canvas_.drawString("图片", bounds.x + 226, bounds.y + 19);
+      canvas_.setFont(&fonts::efontCN_16);
+      canvas_.setTextColor(kMuted, panel);
+      canvas_.drawString("来自 TieZ · 点击复制", bounds.x + 226, bounds.y + 57);
+    } else {
+      canvas_.fillCircle(bounds.x + 56, bounds.y + 50, 28, panel_light);
+      canvas_.drawCircle(bounds.x + 56, bounds.y + 50, 28, kind_color);
+      canvas_.setFont(&fonts::efontCN_16);
+      canvas_.setTextDatum(middle_center);
+      canvas_.setTextColor(kind_color, panel_light);
+      canvas_.drawString(kind, bounds.x + 56, bounds.y + 50);
+      canvas_.setFont(&fonts::efontCN_24);
+      canvas_.setTextDatum(top_left);
+      canvas_.setTextColor(kText, panel);
+      drawWrapped(
+          String(item.preview.c_str()),
+          bounds.x + 104,
+          bounds.y + 15,
+          650,
+          2,
+          34);
+    }
+    canvas_.drawFastVLine(bounds.x + 790, bounds.y + 20, 60, panel_light);
+    canvas_.drawRoundRect(bounds.x + 824, bounds.y + 30, 22, 22, 3, kind_color);
+    canvas_.drawRoundRect(bounds.x + 832, bounds.y + 38, 22, 22, 3, kind_color);
+    canvas_.setFont(&fonts::efontCN_24);
     canvas_.setTextDatum(middle_center);
     canvas_.setTextColor(kind_color, panel);
-    canvas_.drawString("复制", bounds.x + 894, bounds.y + 46);
+    canvas_.drawString("复制", bounds.x + 904, bounds.y + 50);
+    canvas_.setFont(&fonts::efontCN_16);
     canvas_.setTextDatum(top_left);
   }
+  canvas_.clearClipRect();
+  if (maximum_scroll > 0) {
+    const auto thumb_height = std::max<std::int16_t>(
+        56,
+        kClipboardListArea.height * kClipboardListArea.height /
+            (count * kClipboardRowStride));
+    const auto travel = kClipboardListArea.height - thumb_height;
+    const auto thumb_y = kClipboardListArea.y +
+        travel * clipboard_scroll_pixels_ /
+            std::max<std::int32_t>(maximum_scroll, 1);
+    canvas_.fillRoundRect(1134, kClipboardListArea.y, 7, kClipboardListArea.height, 3, panel_light);
+    canvas_.fillRoundRect(1134, thumb_y, 7, thumb_height, 3, accent);
+  }
+  canvas_.setFont(&fonts::efontCN_16);
   if (clipboard.sensitive_hidden) {
-    canvas_.fillRoundRect(280, 632, 720, 42, 12, panel_light);
-    canvas_.drawRoundRect(280, 632, 720, 42, 12, border);
+    canvas_.fillRoundRect(300, 632, 680, 42, 12, panel_light);
+    canvas_.drawRoundRect(300, 632, 680, 42, 12, border);
     canvas_.drawRoundRect(472, 642, 18, 20, 4, accent);
     canvas_.drawArc(481, 643, 8, 6, 180, 360, accent);
     canvas_.setTextDatum(middle_center);
@@ -2355,7 +2602,12 @@ void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
   } else if (count > 0) {
     canvas_.setTextDatum(middle_center);
     canvas_.setTextColor(kMuted, background);
-    canvas_.drawString("仅显示通过安全检查的文本", 640, 654);
+    canvas_.drawString(
+        maximum_scroll > 0
+            ? "滚轮或拖动查看更多 · 仅显示通过安全检查的内容"
+            : "仅显示通过安全检查的内容",
+        640,
+        654);
     canvas_.setTextDatum(top_left);
   }
 }

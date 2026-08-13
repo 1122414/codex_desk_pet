@@ -140,9 +140,10 @@ export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}
     },
     clipboard: {
       status: assistant.clipboard?.status,
-      items: (assistant.clipboard?.items ?? []).slice(0, 4).map((item) => ({
+      source: assistant.clipboard?.source === "tiez" ? "tiez" : "system",
+      items: (assistant.clipboard?.items ?? []).slice(0, 10).map((item) => ({
         id: item.id,
-        preview: compactDeviceText(item.preview, 32),
+        preview: compactDeviceText(item.preview, 64),
         kind: item.kind,
         capturedAt: item.capturedAt,
       })),
@@ -211,6 +212,7 @@ export class DeviceHub extends EventEmitter {
   #pendingDesktopCommands = new Map();
   #desktopStreams = new Map();
   #pointerInputs = new Map();
+  #clipboardThumbnailSyncs = new WeakMap();
   #started = false;
 
   constructor({
@@ -568,6 +570,7 @@ export class DeviceHub extends EventEmitter {
       this.credentials.touch(deviceId, Date.now(), deviceInfo)
         .catch((error) => this.emit("diagnostic", error.message));
       this.emit("deviceConnected", { deviceId, transport: transport.kind });
+      this.#scheduleClipboardThumbnails(session, this.store.snapshot());
     });
     session.on("paired", ({ deviceId }) => this.emit("devicePaired", { deviceId, transport: transport.kind }));
     session.on("desktopFrameDiagnostic", ({ streamId, frameId, bytes, sha256 }) => {
@@ -1063,6 +1066,84 @@ export class DeviceHub extends EventEmitter {
       const hasFasterLink = (highestPriorities.get(session.deviceId) ?? -1) > priority;
       if (session.transport.kind === "ble" && hasFasterLink) continue;
       session.sendSnapshot(this.#deviceSnapshot(snapshot, session));
+      this.#scheduleClipboardThumbnails(session, snapshot);
+    }
+  }
+
+  #scheduleClipboardThumbnails(session, snapshot) {
+    if (
+      !session.ready ||
+      !["usb", "wifi"].includes(session.transport.kind) ||
+      typeof this.desktopInformationService?.clipboardThumbnail !== "function"
+    ) return;
+    const ids = (snapshot.assistant?.clipboard?.items ?? [])
+      .filter((item) => item?.kind === "image" && /^[a-f0-9]{16}$/u.test(item.id))
+      .slice(0, 10)
+      .map((item) => item.id);
+    const signature = ids.join(",");
+    let state = this.#clipboardThumbnailSyncs.get(session);
+    if (!state) {
+      state = { signature: null, pending: null, running: false, sent: new Set() };
+      this.#clipboardThumbnailSyncs.set(session, state);
+    }
+    if (state.signature === signature) return;
+    state.signature = signature;
+    state.pending = ids;
+    if (state.running) return;
+    state.running = true;
+    void this.#runClipboardThumbnailSync(session, state).finally(() => {
+      state.running = false;
+      if (state.pending && session.ready) this.#scheduleClipboardThumbnails(session, this.store.snapshot());
+    });
+  }
+
+  async #runClipboardThumbnailSync(session, state) {
+    try {
+      while (state.pending && session.ready) {
+        const ids = state.pending;
+        state.pending = null;
+        const wanted = new Set(ids);
+        for (const sentId of state.sent) {
+          if (!wanted.has(sentId)) state.sent.delete(sentId);
+        }
+        for (const clipboardId of ids) {
+          if (!session.ready || state.sent.has(clipboardId)) continue;
+          const thumbnail = await this.desktopInformationService.clipboardThumbnail(clipboardId);
+          await session.sendEventTracked({
+            event: "clipboard.thumbnail.begin",
+            clipboardId,
+            sha256: thumbnail.sha256,
+            totalBytes: thumbnail.data.length,
+            width: thumbnail.width,
+            height: thumbnail.height,
+          });
+          for (let offset = 0; offset < thumbnail.data.length; offset += 2_048) {
+            const chunk = thumbnail.data.subarray(offset, offset + 2_048);
+            await session.sendEventTracked({
+              event: "clipboard.thumbnail.chunk",
+              clipboardId,
+              sha256: thumbnail.sha256,
+              offset,
+              data: chunk.toString("base64"),
+            });
+          }
+          await session.sendEventTracked({
+            event: "clipboard.thumbnail.end",
+            clipboardId,
+            sha256: thumbnail.sha256,
+          });
+          state.sent.add(clipboardId);
+        }
+      }
+    } catch (error) {
+      state.signature = null;
+      state.pending = null;
+      if (session.ready) {
+        this.emit(
+          "diagnostic",
+          `TieZ 图片缩略图同步失败（${session.transport.kind}）：${String(error.message || error).slice(0, 300)}`,
+        );
+      }
     }
   }
 

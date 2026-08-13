@@ -569,7 +569,7 @@ function validatePayload(type, payload) {
       const pointer = payload.pointer;
       if (
         !isPlainObject(pointer) ||
-        Object.keys(pointer).some((key) => !["streamId", "x", "y", "buttons", "inside"].includes(key))
+        Object.keys(pointer).some((key) => !["streamId", "x", "y", "buttons", "inside", "scroll"].includes(key))
       ) {
         throw new ProtocolError("heartbeat pointer is invalid");
       }
@@ -578,8 +578,11 @@ function validatePayload(type, payload) {
         !Number.isInteger(pointer.x) || pointer.x < 0 || pointer.x >= DESKTOP_FRAME.width ||
         !Number.isInteger(pointer.y) || pointer.y < 0 || pointer.y >= DESKTOP_FRAME.height ||
         !Number.isInteger(pointer.buttons) || pointer.buttons < 0 || pointer.buttons > 1 ||
+        (pointer.scroll !== undefined && (
+          !Number.isInteger(pointer.scroll) || pointer.scroll < -32 || pointer.scroll > 32
+        )) ||
         typeof pointer.inside !== "boolean" ||
-        (!pointer.inside && pointer.buttons !== 0)
+        (!pointer.inside && (pointer.buttons !== 0 || (pointer.scroll ?? 0) !== 0))
       ) {
         throw new ProtocolError("heartbeat pointer is invalid");
       }

@@ -117,9 +117,9 @@ test("macOS mouse helper parses bounded pointer events without capturing frames"
   assert.deepEqual(actualArgs, ["--pointer", "7", "45"]);
   const eventPromise = once(pointer, "pointer");
   child.stdout.write('{"type":"pointer","x":63,"y":');
-  child.stdout.write('127,"buttons":1,"inside":true}\n');
+  child.stdout.write('127,"buttons":1,"inside":true,"scroll":-2}\n');
   const [event] = await eventPromise;
-  assert.deepEqual(event, { x: 63, y: 127, buttons: 1, inside: true });
+  assert.deepEqual(event, { x: 63, y: 127, buttons: 1, inside: true, scroll: -2 });
   const closePromise = once(pointer, "close");
   pointer.stop();
   await closePromise;
