@@ -12,7 +12,10 @@ export const USB_CDC_BAUD_RATE = 921_600;
 const USB_BINARY_MAGIC = "CDUC";
 const USB_BINARY_HEADER_BYTES = 16;
 const USB_BINARY_CHUNK_BYTES = 1_024;
-const USB_BINARY_CHUNK_DELAY_MS = 2;
+// At 921600 baud, 1 KiB takes about 11.1 ms including start/stop bits. Pace
+// chunks just below the physical CDC line rate so the Tab5 RX ring cannot be
+// overrun even when macOS accepts writes into its kernel buffer immediately.
+const USB_BINARY_CHUNK_DELAY_MS = 12;
 const MAX_USB_BINARY_BYTES = DESKTOP_FRAME.headerBytes + DESKTOP_FRAME.maximumPayloadBytes;
 
 export function encodeUsbBinaryChunk({ totalBytes, offset, chunk } = {}) {
