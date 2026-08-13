@@ -118,6 +118,9 @@ class DeviceProtocolClient {
       DesktopFrameMetadata& metadata,
       std::size_t& jpeg_bytes) const;
   void noteDesktopFrameAccepted(std::uint64_t now_ms);
+  void reportDesktopFrameRejected(
+      const String& reason,
+      std::uint64_t now_ms);
 
  private:
   struct Pending {
@@ -214,6 +217,7 @@ class DeviceProtocolClient {
   std::uint64_t connected_at_ = 0;
   std::uint64_t last_received_at_ = 0;
   std::uint64_t last_sent_at_ = 0;
+  std::uint64_t last_desktop_frame_error_at_ = 0;
   bool transport_was_connected_ = false;
   std::vector<Pending> pending_;
   SnapshotHandler snapshot_handler_;

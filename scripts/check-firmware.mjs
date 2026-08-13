@@ -295,9 +295,11 @@ try {
     !deviceProtocol.includes("void DeviceProtocolClient::noteDesktopFrameAccepted(") ||
     !deviceProtocol.includes("last_received_at_ = now_ms;") ||
     !deviceProtocol.includes("kDesktopFrameHeartbeatIntervalMs") ||
-    !firmwareAppSource.includes("client.noteDesktopFrameAccepted(millis());")
+    !firmwareAppSource.includes("client.noteDesktopFrameAccepted(millis());") ||
+    !firmwareAppSource.includes("client.reportDesktopFrameRejected(error, millis());") ||
+    !deviceProtocol.includes('payload["code"] = "DISPLAY_FRAME_REJECTED";')
   ) {
-    throw new Error("认证 USB 副屏帧必须刷新双向协议存活状态");
+    throw new Error("认证 USB 副屏帧必须刷新存活状态并回报受限的拒绝原因");
   }
   const voiceAudioStart = deviceProtocol.indexOf(
     "bool DeviceProtocolClient::sendVoiceAudio(",

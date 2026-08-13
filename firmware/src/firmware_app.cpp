@@ -559,6 +559,7 @@ void FirmwareApp::handleDesktopFrame(
   if (!desktop_display_.acceptFrame(
           client, frame, frame_bytes, error)) {
     log_e("desktop frame rejected: %s", error.c_str());
+    client.reportDesktopFrameRejected(error, millis());
     return;
   }
   client.noteDesktopFrameAccepted(millis());

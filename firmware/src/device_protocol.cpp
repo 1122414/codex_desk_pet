@@ -1855,6 +1855,27 @@ void DeviceProtocolClient::noteDesktopFrameAccepted(
   }
 }
 
+void DeviceProtocolClient::reportDesktopFrameRejected(
+    const String& reason,
+    const std::uint64_t now_ms) {
+  if (
+      state_ != State::Ready ||
+      (last_desktop_frame_error_at_ != 0 &&
+       now_ms >= last_desktop_frame_error_at_ &&
+       now_ms - last_desktop_frame_error_at_ <
+           kDesktopFrameHeartbeatIntervalMs)) {
+    return;
+  }
+  last_desktop_frame_error_at_ = now_ms;
+  sendEnvelope(
+      "error",
+      [&reason](JsonObject payload) {
+        payload["code"] = "DISPLAY_FRAME_REJECTED";
+        payload["message"] = reason;
+      },
+      false);
+}
+
 String DeviceProtocolClient::encryptionMaterial(const bool outgoing) const {
   String material;
   const auto direction =
