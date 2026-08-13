@@ -1832,8 +1832,12 @@ bool DeviceProtocolClient::decryptDesktopFrame(
             jpeg)
       : key_result;
   mbedtls_gcm_free(&context);
+  if (decrypt_result == MBEDTLS_ERR_GCM_AUTH_FAILED) {
+    error = "DISPLAY_FRAME_TAG_MISMATCH";
+    return false;
+  }
   if (decrypt_result != 0) {
-    error = "DISPLAY_FRAME_AUTHENTICATION_FAILED";
+    error = "DISPLAY_FRAME_DECRYPT_ENGINE_FAILED_" + String(decrypt_result);
     return false;
   }
   if (
