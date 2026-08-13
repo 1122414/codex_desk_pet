@@ -48,9 +48,10 @@ try {
   if (
     !usbTransport.includes('constexpr char kBinaryMagic[] = "CDUB";') ||
     !usbTransport.includes("binary_handler_(binary_buffer_, binary_expected_bytes_)") ||
-    !usbTransport.includes("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT")
+    !usbTransport.includes("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT") ||
+    !usbTransport.includes("cannot be starved by a")
   ) {
-    throw new Error("Tab5 USB 副屏必须使用有边界的 PSRAM 二进制接收缓冲");
+    throw new Error("Tab5 USB 副屏必须使用有边界的 PSRAM 缓冲并逐帧让出协议循环");
   }
   const tab5Ui = await readFile(
     path.join(root, "firmware", "src", "tab5_ui.cpp"),

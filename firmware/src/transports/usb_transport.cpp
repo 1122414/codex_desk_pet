@@ -70,6 +70,10 @@ void UsbTransport::poll(const MessageHandler& handler) {
         }
         binary_expected_bytes_ = 0;
         binary_received_bytes_ = 0;
+        // Return to DeviceProtocolClient after every video frame so its
+        // heartbeat and reliable control queue cannot be starved by a
+        // continuously backlogged USB stream.
+        return;
       }
       continue;
     }
