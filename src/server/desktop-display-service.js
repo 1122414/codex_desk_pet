@@ -101,7 +101,7 @@ export class DesktopDisplayService extends EventEmitter {
         width: DESKTOP_FRAME.width,
         height: DESKTOP_FRAME.height,
         fps,
-        quality: 0.65,
+        quality: 0.45,
       });
       const active = {
         capture,

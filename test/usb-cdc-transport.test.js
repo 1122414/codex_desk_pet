@@ -167,7 +167,7 @@ test("USB transport chunks one desktop frame until the device acknowledges it", 
   assert.ok(controlIndex > 0 && controlIndex < packets.length - 1);
   let offset = 0;
   for (const packet of binaryPackets) {
-    assert.ok(packet.length <= 8_208);
+    assert.ok(packet.length <= 4_112);
     assert.equal(packet.readUInt32BE(4), payload.length);
     assert.equal(packet.readUInt32BE(8), offset);
     assert.equal(packet.readUInt32BE(12), packet.length - 16);

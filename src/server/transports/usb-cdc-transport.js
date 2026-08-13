@@ -12,7 +12,7 @@ export const USB_CDC_BAUD_RATE = 921_600;
 const USB_BINARY_MAGIC = "CDUC";
 const USB_BINARY_ACK = /^CDUA([0-9a-fA-F]{8})$/;
 const USB_BINARY_HEADER_BYTES = 16;
-const USB_BINARY_CHUNK_BYTES = 8 * 1_024;
+const USB_BINARY_CHUNK_BYTES = 4 * 1_024;
 // Use this conservative delay only if a per-chunk device acknowledgement is
 // lost. Native USB CDC normally advances as soon as Tab5 consumes a chunk.
 const USB_BINARY_CHUNK_DELAY_MS = 12;
