@@ -312,14 +312,18 @@ export class DeviceHub extends EventEmitter {
       .some((pending) => pending.deviceId === deviceId)) {
       throw new Error("目标 Tab5 已在启动或运行副屏");
     }
-    const session = [...this.#sessions].find((candidate) =>
-      candidate.ready &&
-      candidate.deviceId === deviceId &&
-      candidate.transport.kind === "wifi" &&
-      candidate.deviceInfo?.capabilities?.desktopDisplay === true &&
-      typeof candidate.transport.sendBinary === "function",
-    );
-    if (!session) throw new Error("目标 Tab5 需要通过支持副屏的 Wi-Fi 固件连接");
+    const session = [...this.#sessions]
+      .filter((candidate) =>
+        candidate.ready &&
+        candidate.deviceId === deviceId &&
+        ["usb", "wifi"].includes(candidate.transport.kind) &&
+        candidate.deviceInfo?.capabilities?.desktopDisplay === true &&
+        typeof candidate.transport.sendBinary === "function",
+      )
+      .sort((left, right) =>
+        TRANSPORT_PRIORITY[right.transport.kind] - TRANSPORT_PRIORITY[left.transport.kind],
+      )[0];
+    if (!session) throw new Error("目标 Tab5 需要通过支持副屏的 USB 或 Wi-Fi 固件连接");
     await this.#requestDesktopCommand(session, deviceId, "display.stream.start", {
       streamId,
       codec: "jpeg",
@@ -336,7 +340,7 @@ export class DeviceHub extends EventEmitter {
       framesDropped: 0,
       startedAt: Date.now(),
     });
-    return { deviceId, streamId, transport: "wifi", width, height, fps };
+    return { deviceId, streamId, transport: session.transport.kind, width, height, fps };
   }
 
   sendDesktopFrame(deviceId, streamId, jpeg) {

@@ -2,11 +2,27 @@ import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { promisify } from "node:util";
+import { DESKTOP_FRAME } from "../../shared/device-protocol.js";
 import { JsonLineTransport } from "./json-line-transport.js";
 
 const execFileAsync = promisify(execFile);
 const USB_DEVICE_NAME = /^(?:cu\.usbmodem[a-zA-Z0-9._-]*|ttyACM[0-9]+|ttyUSB[0-9]+)$/;
 const USB_STARTUP_DRAIN_MS = 850;
+const USB_BINARY_MAGIC = "CDUB";
+const USB_BINARY_HEADER_BYTES = 8;
+const MAX_USB_BINARY_BYTES = DESKTOP_FRAME.headerBytes + DESKTOP_FRAME.maximumPayloadBytes;
+
+export function encodeUsbBinaryFrame(payload) {
+  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? []);
+  if (!data.length || data.length > MAX_USB_BINARY_BYTES) {
+    throw new Error("USB binary frame exceeds the payload limit");
+  }
+  const packet = Buffer.allocUnsafe(USB_BINARY_HEADER_BYTES + data.length);
+  packet.write(USB_BINARY_MAGIC, 0, 4, "ascii");
+  packet.writeUInt32BE(data.length, 4);
+  data.copy(packet, USB_BINARY_HEADER_BYTES);
+  return packet;
+}
 
 export async function listUsbCdcPorts() {
   const entries = await readdir("/dev", { withFileTypes: true });
@@ -44,6 +60,11 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.readableStream = readable;
     this.writableStream = writable;
     this.closeHandle = closeHandle;
+    this.binaryBackpressured = false;
+    this.onWritableDrain = () => {
+      this.binaryBackpressured = false;
+    };
+    writable.on?.("drain", this.onWritableDrain);
   }
 
   static async open(devicePath, { configure = configureRawTerminal } = {}) {
@@ -86,10 +107,27 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.writableStream.write("\n");
   }
 
+  sendBinary(payload) {
+    if (!this.open || this.writableStream.destroyed === true || this.writableStream.writable === false) {
+      throw new Error("USB transport is closed");
+    }
+    if (
+      this.binaryBackpressured ||
+      this.writableStream.writableNeedDrain === true ||
+      this.writableStream.writableLength > MAX_USB_BINARY_BYTES
+    ) {
+      return false;
+    }
+    const accepted = this.writableStream.write(encodeUsbBinaryFrame(payload));
+    if (!accepted) this.binaryBackpressured = true;
+    return true;
+  }
+
   close() {
     if (!this.open) return;
     this.readableStream.on("error", () => {});
     this.writableStream.on("error", () => {});
+    this.writableStream.off?.("drain", this.onWritableDrain);
     super.close();
     this.readableStream.destroy();
     this.writableStream.destroy();

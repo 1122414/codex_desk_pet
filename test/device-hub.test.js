@@ -387,7 +387,7 @@ test("Wi-Fi provisioning is sent only through an authenticated USB session", asy
   }), /Wi-Fi 配置无效/);
 });
 
-test("desktop display uses only a capable Wi-Fi session and correlates stream commands", async (t) => {
+test("desktop display prefers a capable USB session and correlates stream commands", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-display-"));
   const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));
   const secret = "7".repeat(64);
@@ -402,7 +402,7 @@ test("desktop display uses only a capable Wi-Fi session and correlates stream co
   await hub.start();
   t.after(() => hub.close());
 
-  const transports = createMemoryTransportPair({ kind: "wifi" });
+  const transports = createMemoryTransportPair({ kind: "usb" });
   const binaryFrames = [];
   transports.left.sendBinary = (frame) => {
     binaryFrames.push(frame);
@@ -428,7 +428,7 @@ test("desktop display uses only a capable Wi-Fi session and correlates stream co
   assert.deepEqual(await hub.startDesktopStream("tab5-display-1", { streamId, fps: 15 }), {
     deviceId: "tab5-display-1",
     streamId,
-    transport: "wifi",
+    transport: "usb",
     width: 1280,
     height: 720,
     fps: 15,

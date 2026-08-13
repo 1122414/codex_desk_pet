@@ -256,8 +256,8 @@ export class DeviceSession extends EventEmitter {
     if (this.role !== "bridge" || !this.ready) {
       throw new Error("Only an authenticated bridge can send desktop frames");
     }
-    if (this.transport.kind !== "wifi" || typeof this.transport.sendBinary !== "function") {
-      throw new Error("Desktop frames require an authenticated Wi-Fi binary transport");
+    if (!["usb", "wifi"].includes(this.transport.kind) || typeof this.transport.sendBinary !== "function") {
+      throw new Error("Desktop frames require an authenticated USB or Wi-Fi binary transport");
     }
     const frame = encryptDesktopFrame({
       jpeg,

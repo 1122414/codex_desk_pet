@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { createEnvelope, serializeEnvelope } from "../src/shared/device-protocol.js";
 import {
+  encodeUsbBinaryFrame,
   UsbCdcTransport,
   UsbDeviceManager,
 } from "../src/server/transports/usb-cdc-transport.js";
@@ -116,6 +117,29 @@ test("USB transport discards a partial startup frame and resumes at the next lin
 
   assert.deepEqual(await received, message);
   assert.equal(transport.open, true);
+});
+
+test("USB transport writes bounded binary desktop frames with an explicit boundary", () => {
+  const readable = new PassThrough();
+  const writable = new PassThrough();
+  const transport = new UsbCdcTransport({
+    handle: 123,
+    readable,
+    writable,
+    devicePath: "/dev/cu.usbmodem-test",
+    closeHandle: () => {},
+  });
+  const packets = [];
+  writable.on("data", (chunk) => packets.push(Buffer.from(chunk)));
+  const payload = Buffer.from([0x43, 0x44, 0x53, 0x46, 0x01]);
+
+  assert.equal(transport.sendBinary(payload), true);
+  const packet = Buffer.concat(packets);
+  assert.equal(packet.subarray(0, 4).toString("ascii"), "CDUB");
+  assert.equal(packet.readUInt32BE(4), payload.length);
+  assert.deepEqual(packet.subarray(8), payload);
+  assert.throws(() => encodeUsbBinaryFrame(Buffer.alloc(512 * 1024 + 45)), /payload limit/);
+  transport.close();
 });
 
 test("USB device manager attaches each configured CDC port without sending a second wake", async (t) => {
