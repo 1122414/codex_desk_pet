@@ -603,9 +603,13 @@ void Tab5Ui::render(
     }
     rendered_fingerprint_ = fingerprint;
   }
+  const auto themed_page =
+      page_ == UiPage::Home || page_ == UiPage::More ||
+      page_ == UiPage::Music || page_ == UiPage::Clipboard ||
+      page_ == UiPage::MacStatus || page_ == UiPage::Notifications ||
+      page_ == UiPage::WorkStatus;
   canvas_.fillScreen(
-      paired && (page_ == UiPage::Home || page_ == UiPage::Music) &&
-              !phone_call_active_
+      paired && themed_page && !phone_call_active_
           ? themeBackground(active_theme_)
           : kBackground);
   if (paired) {
@@ -1949,33 +1953,108 @@ void Tab5Ui::drawScenesPage(const Snapshot& snapshot) {
 }
 
 void Tab5Ui::drawMorePage(const Snapshot& snapshot) {
-  drawPageHeader("更多", "Mac 桌面信息与设备工具");
-  const auto draw_tool = [this](
+  drawPageHeader("更多", "桌面信息与设备工具");
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
+
+  canvas_.drawFastVLine(640, 194, 406, border);
+  for (const auto y : {242, 398, 554}) {
+    canvas_.drawLine(634, y, 640, y - 8, border);
+    canvas_.drawLine(640, y - 8, 646, y, border);
+    canvas_.drawLine(646, y, 640, y + 8, border);
+    canvas_.drawLine(640, y + 8, 634, y, border);
+    canvas_.fillCircle(640, y, 2, accent);
+  }
+
+  const auto draw_icon = [this, panel_light, border](
+      const std::int16_t cx,
+      const std::int16_t cy,
+      const std::uint8_t kind,
+      const std::uint16_t color) {
+    canvas_.fillCircle(cx, cy, 34, panel_light);
+    canvas_.drawCircle(cx, cy, 34, border);
+    canvas_.drawCircle(cx, cy, 27, color);
+    switch (kind) {
+      case 0:
+        canvas_.drawFastVLine(cx + 8, cy - 17, 30, color);
+        canvas_.drawLine(cx + 8, cy - 17, cx + 21, cy - 21, color);
+        canvas_.fillCircle(cx, cy + 16, 8, color);
+        canvas_.fillCircle(cx + 14, cy + 11, 7, color);
+        break;
+      case 1:
+        canvas_.drawRoundRect(cx - 16, cy - 18, 32, 40, 4, color);
+        canvas_.drawRoundRect(cx - 8, cy - 23, 16, 9, 3, color);
+        canvas_.drawFastHLine(cx - 9, cy - 5, 18, color);
+        canvas_.drawFastHLine(cx - 9, cy + 5, 18, color);
+        break;
+      case 2:
+        canvas_.drawRoundRect(cx - 22, cy - 17, 44, 32, 4, color);
+        canvas_.drawLine(cx - 13, cy, cx - 6, cy, color);
+        canvas_.drawLine(cx - 6, cy, cx - 1, cy - 9, color);
+        canvas_.drawLine(cx - 1, cy - 9, cx + 6, cy + 9, color);
+        canvas_.drawLine(cx + 6, cy + 9, cx + 12, cy - 2, color);
+        canvas_.drawFastHLine(cx - 9, cy + 22, 18, color);
+        canvas_.drawFastVLine(cx, cy + 15, 7, color);
+        break;
+      case 3:
+        canvas_.drawArc(cx, cy + 4, 20, 17, 205, 335, color);
+        canvas_.drawFastVLine(cx - 20, cy - 1, 14, color);
+        canvas_.drawFastVLine(cx + 20, cy - 1, 14, color);
+        canvas_.drawFastHLine(cx - 20, cy + 13, 40, color);
+        canvas_.fillCircle(cx, cy + 20, 4, color);
+        break;
+      case 4:
+        canvas_.drawRoundRect(cx - 22, cy - 13, 44, 30, 4, color);
+        canvas_.drawRoundRect(cx - 9, cy - 21, 18, 10, 3, color);
+        canvas_.drawFastHLine(cx - 22, cy - 2, 44, color);
+        canvas_.fillCircle(cx, cy - 2, 3, color);
+        break;
+      default:
+        canvas_.drawRoundRect(cx - 23, cy - 15, 46, 32, 6, color);
+        canvas_.drawRoundRect(cx - 9, cy - 21, 18, 8, 3, color);
+        canvas_.drawCircle(cx, cy + 1, 10, color);
+        canvas_.fillCircle(cx, cy + 1, 3, color);
+        break;
+    }
+  };
+  const auto draw_tool = [this, panel, panel_light, border, &draw_icon](
       const Rect& bounds,
       const String& title,
       const String& subtitle,
-      const std::uint16_t accent) {
-    canvas_.fillRoundRect(
-        bounds.x, bounds.y, bounds.width, bounds.height, 18, kPanel);
-    canvas_.fillRoundRect(bounds.x + 20, bounds.y + 24, 8, 84, 4, accent);
+      const std::uint16_t color,
+      const std::uint8_t icon) {
+    drawThemeCardFrame(bounds);
+    canvas_.fillRoundRect(bounds.x + 14, bounds.y + 18, 5, 96, 2, color);
+    draw_icon(bounds.x + 62, bounds.y + bounds.height / 2, icon, color);
     canvas_.setTextDatum(top_left);
-    canvas_.setTextColor(kText, kPanel);
-    canvas_.setTextSize(2);
-    drawTruncated(title, bounds.x + 48, bounds.y + 28, bounds.width - 88);
+    canvas_.setFont(&fonts::efontCN_24);
+    canvas_.setTextColor(kText, panel);
     canvas_.setTextSize(1);
-    canvas_.setTextColor(kMuted, kPanel);
-    drawTruncated(subtitle, bounds.x + 50, bounds.y + 82, bounds.width - 96);
+    drawTruncated(title, bounds.x + 112, bounds.y + 30, bounds.width - 168);
+    canvas_.setFont(&fonts::efontCN_16);
+    canvas_.setTextSize(1);
+    canvas_.fillCircle(bounds.x + 114, bounds.y + 88, 4, color);
+    canvas_.setTextColor(kMuted, panel);
+    drawTruncated(subtitle, bounds.x + 128, bounds.y + 78, bounds.width - 184);
     drawChevron({
-        static_cast<std::int16_t>(bounds.x + bounds.width - 48),
-        static_cast<std::int16_t>(bounds.y + 48),
+        static_cast<std::int16_t>(bounds.x + bounds.width - 44),
+        static_cast<std::int16_t>(bounds.y + 46),
         28,
         36}, true);
+    canvas_.drawFastVLine(
+        bounds.x + bounds.width - 64,
+        bounds.y + 28,
+        bounds.height - 56,
+        panel_light);
+    canvas_.setFont(&fonts::efontCN_16);
   };
   const auto& media = snapshot.assistant.media;
   String media_subtitle = "Mac 暂无播放";
   if (!media.title.empty()) media_subtitle = String(media.title.c_str());
   else if (media.status == "failed") media_subtitle = "读取播放状态失败";
-  draw_tool(kMoreMusicButton, "音乐与歌词", media_subtitle, kBlue);
+  draw_tool(kMoreMusicButton, "音乐与歌词", media_subtitle, accent, 0);
   const auto clipboard_count = snapshot.assistant.clipboard.items.size();
   draw_tool(
       kMoreClipboardButton,
@@ -1983,24 +2062,38 @@ void Tab5Ui::drawMorePage(const Snapshot& snapshot) {
       snapshot.assistant.clipboard.sensitive_hidden
           ? "已自动隐藏敏感内容"
           : String(clipboard_count) + " 条可复制文本",
-      kGreen);
+      kGreen,
+      1);
   const auto& status = snapshot.assistant.mac_status;
   const auto status_text = status.cpu_percent >= 0 && status.memory_percent >= 0
       ? "CPU " + String(status.cpu_percent) + "% · 内存 " +
           String(status.memory_percent) + "%"
       : String("正在读取 Mac 状态");
-  draw_tool(kMoreMacStatusButton, "Mac 状态面板", status_text, kOrange);
+  draw_tool(kMoreMacStatusButton, "Mac 状态面板", status_text, kBlue, 2);
   draw_tool(
       kMoreNotificationsButton,
       "通知摘要",
       String(snapshot.assistant.notifications.size()) + " 条最近事件",
-      kBlue);
-  draw_tool(kMoreWorkButton, "工作状态", "Codex 额度、Token 与连接", kOrange);
+      accent,
+      3);
+  String connection = "Codex ";
+  connection += stateLabel(snapshot.state);
+  if (!snapshot.bridge_connected) {
+    if (snapshot.telemetry.transport == TransportKind::Usb) {
+      connection = "USB 在线 · Codex 重连中";
+    } else if (snapshot.telemetry.transport == TransportKind::Wifi) {
+      connection = "Wi-Fi 在线 · Codex 重连中";
+    } else {
+      connection = "Codex 正在重连";
+    }
+  }
+  draw_tool(kMoreWorkButton, "工作状态", connection, kGreen, 4);
   draw_tool(
       kMoreCameraButton,
       camera_busy_ ? "照片发送中" : "拍照",
       "加密发送到 Mac 后处理",
-      camera_busy_ ? kOrange : kGreen);
+      camera_busy_ ? kOrange : kBlue,
+      5);
 }
 
 void Tab5Ui::drawMusicPage(
@@ -2188,54 +2281,91 @@ void Tab5Ui::drawMusicPage(
 }
 
 void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
-  drawPageHeader("剪贴板中转站", "只保留当前运行期间的安全文本 · 点击复制回 Mac");
+  drawPageHeader("剪贴板中转站", "安全文本临时中转 · 点击即可复制回 Mac");
+  const auto background = themeBackground(active_theme_);
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
   const auto& clipboard = snapshot.assistant.clipboard;
   const auto count = std::min<std::size_t>(clipboard.items.size(), 4);
   if (count == 0) {
+    const Rect empty{210, 246, 860, 230};
+    drawThemeCardFrame(empty);
+    canvas_.drawCircle(640, 324, 34, border);
+    canvas_.drawRoundRect(625, 307, 30, 38, 4, accent);
+    canvas_.drawRoundRect(632, 302, 16, 9, 3, accent);
     canvas_.setTextDatum(middle_center);
-    canvas_.setTextColor(kMuted, kBackground);
-    canvas_.setTextSize(2);
+    canvas_.setFont(&fonts::efontCN_24);
+    canvas_.setTextColor(kText, panel);
+    canvas_.setTextSize(1);
     canvas_.drawString(
         clipboard.status == "failed" ? "暂时无法读取 Mac 剪贴板" : "复制一段文字后会出现在这里",
         640,
-        374);
+        390);
+    canvas_.setFont(&fonts::efontCN_16);
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.drawString("内容只在当前运行期间保留", 640, 430);
     canvas_.setTextSize(1);
+    canvas_.setTextDatum(top_left);
   }
   for (std::size_t index = 0; index < count; ++index) {
     const auto& item = clipboard.items[index];
     const Rect bounds{
-        170,
+        160,
         static_cast<std::int16_t>(184 + index * 108),
-        940,
+        960,
         92};
-    canvas_.fillRoundRect(
-        bounds.x, bounds.y, bounds.width, bounds.height, 16, kPanel);
+    drawThemeCardFrame(bounds);
     String kind = "文本";
-    if (item.kind == "link") kind = "链接";
-    else if (item.kind == "code") kind = "代码";
-    canvas_.fillRoundRect(bounds.x + 20, bounds.y + 20, 74, 52, 12, kPanelLight);
+    auto kind_color = accent;
+    if (item.kind == "link") {
+      kind = "链接";
+      kind_color = kBlue;
+    } else if (item.kind == "code") {
+      kind = "代码";
+      kind_color = kGreen;
+    }
+    canvas_.fillRoundRect(bounds.x + 12, bounds.y + 14, 5, 64, 2, kind_color);
+    canvas_.fillCircle(bounds.x + 56, bounds.y + 46, 26, panel_light);
+    canvas_.drawCircle(bounds.x + 56, bounds.y + 46, 26, kind_color);
     canvas_.setTextDatum(middle_center);
-    canvas_.setTextColor(kBlue, kPanelLight);
-    canvas_.drawString(kind, bounds.x + 57, bounds.y + 46);
+    canvas_.setTextColor(kind_color, panel_light);
+    canvas_.drawString(kind, bounds.x + 56, bounds.y + 46);
     canvas_.setTextDatum(top_left);
-    canvas_.setTextColor(kText, kPanel);
-    drawWrapped(String(item.preview.c_str()), bounds.x + 116, bounds.y + 18, 710, 2, 30);
+    canvas_.setTextColor(kText, panel);
+    drawWrapped(String(item.preview.c_str()), bounds.x + 104, bounds.y + 17, 650, 2, 30);
+    canvas_.drawFastVLine(bounds.x + 790, bounds.y + 20, 52, panel_light);
+    canvas_.drawRoundRect(bounds.x + 822, bounds.y + 30, 20, 20, 3, kind_color);
+    canvas_.drawRoundRect(bounds.x + 829, bounds.y + 37, 20, 20, 3, kind_color);
     canvas_.setTextDatum(middle_center);
-    canvas_.setTextColor(kMuted, kPanel);
-    canvas_.drawString("复制", bounds.x + 875, bounds.y + 46);
+    canvas_.setTextColor(kind_color, panel);
+    canvas_.drawString("复制", bounds.x + 894, bounds.y + 46);
     canvas_.setTextDatum(top_left);
   }
   if (clipboard.sensitive_hidden) {
-    canvas_.fillRoundRect(170, 632, 940, 42, 12, kPanelLight);
+    canvas_.fillRoundRect(280, 632, 720, 42, 12, panel_light);
+    canvas_.drawRoundRect(280, 632, 720, 42, 12, border);
+    canvas_.drawRoundRect(472, 642, 18, 20, 4, accent);
+    canvas_.drawArc(481, 643, 8, 6, 180, 360, accent);
     canvas_.setTextDatum(middle_center);
-    canvas_.setTextColor(kOrange, kPanelLight);
-    canvas_.drawString("已识别并隐藏疑似密钥、Token 或密码", 640, 653);
+    canvas_.setTextColor(accent, panel_light);
+    canvas_.drawString("敏感内容已自动隐藏", 650, 653);
+    canvas_.setTextDatum(top_left);
+  } else if (count > 0) {
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kMuted, background);
+    canvas_.drawString("仅显示通过安全检查的文本", 640, 654);
     canvas_.setTextDatum(top_left);
   }
 }
 
 void Tab5Ui::drawMacStatusPage(const Snapshot& snapshot) {
-  drawPageHeader("Mac 状态面板", "CPU、内存、磁盘、电池与当前网络");
+  drawPageHeader("Mac 状态面板", "性能、存储与连接概览");
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
   const auto& status = snapshot.assistant.mac_status;
   const auto percent_text = [](const std::int16_t value) {
     return value < 0 ? String("--") : String(value) + "%";
@@ -2245,35 +2375,52 @@ void Tab5Ui::drawMacStatusPage(const Snapshot& snapshot) {
       const String& label,
       const String& value,
       const String& detail,
-      const std::int16_t percent) {
-    canvas_.fillRoundRect(
-        bounds.x, bounds.y, bounds.width, bounds.height, 18, kPanel);
+      const std::int16_t percent,
+      const std::uint16_t color) {
+    const auto panel = themePanel(active_theme_);
+    const auto panel_light = themePanelLight(active_theme_);
+    const auto border = themeBorder(active_theme_);
+    drawThemeCardFrame(bounds);
+    canvas_.fillRoundRect(bounds.x + 14, bounds.y + 16, 5, 138, 2, color);
+    canvas_.fillCircle(bounds.x + 68, bounds.y + 84, 36, panel_light);
+    canvas_.drawCircle(bounds.x + 68, bounds.y + 84, 36, color);
     canvas_.setTextDatum(top_left);
-    canvas_.setTextColor(kMuted, kPanel);
+    canvas_.setTextColor(color, panel_light);
     canvas_.setTextSize(1);
-    canvas_.drawString(label, bounds.x + 28, bounds.y + 24);
-    canvas_.setTextColor(kText, kPanel);
+    canvas_.setTextDatum(middle_center);
+    canvas_.drawString(label, bounds.x + 68, bounds.y + 84);
+    canvas_.setTextDatum(top_left);
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.drawString(label, bounds.x + 126, bounds.y + 24);
+    canvas_.setTextColor(kText, panel);
     canvas_.setTextSize(3);
-    canvas_.drawString(value, bounds.x + 28, bounds.y + 58);
+    canvas_.drawString(value, bounds.x + 126, bounds.y + 54);
     canvas_.setTextSize(1);
-    canvas_.setTextColor(kMuted, kPanel);
-    drawTruncated(detail, bounds.x + 30, bounds.y + 124, bounds.width - 60);
-    canvas_.drawRoundRect(bounds.x + 248, bounds.y + 82, 170, 10, 5, kPanelLight);
+    canvas_.setTextColor(kMuted, panel);
+    drawTruncated(detail, bounds.x + 128, bounds.y + 126, bounds.width - 154);
+    canvas_.drawRoundRect(bounds.x + 286, bounds.y + 92, 136, 8, 4, border);
     if (percent >= 0) {
+      const auto bounded = std::clamp<std::int16_t>(percent, 0, 100);
       canvas_.fillRoundRect(
-          bounds.x + 250,
-          bounds.y + 84,
-          166 * percent / 100,
-          6,
-          3,
-          percent >= 90 ? kRed : kBlue);
+          bounds.x + 288,
+          bounds.y + 94,
+          132 * bounded / 100,
+          4,
+          2,
+          bounded >= 90 ? kRed : color);
     }
   };
   const Rect cpu{170, 184, 460, 170};
   const Rect memory{650, 184, 460, 170};
   const Rect disk{170, 374, 460, 170};
   const Rect battery{650, 374, 460, 170};
-  draw_metric(cpu, "CPU", percent_text(status.cpu_percent), "当前总体占用", status.cpu_percent);
+  draw_metric(
+      cpu,
+      "CPU",
+      percent_text(status.cpu_percent),
+      "当前总体占用",
+      status.cpu_percent,
+      kBlue);
   draw_metric(
       memory,
       "内存",
@@ -2281,13 +2428,15 @@ void Tab5Ui::drawMacStatusPage(const Snapshot& snapshot) {
       status.memory_total_bytes == 0
           ? "容量暂不可用"
           : compactBytes(status.memory_used_bytes) + " / " + compactBytes(status.memory_total_bytes),
-      status.memory_percent);
+      status.memory_percent,
+      accent);
   draw_metric(
       disk,
       "磁盘",
       percent_text(status.disk_percent),
       status.disk_free_bytes == 0 ? "剩余容量暂不可用" : "剩余 " + compactBytes(status.disk_free_bytes),
-      status.disk_percent);
+      status.disk_percent,
+      kOrange);
   draw_metric(
       battery,
       "电池",
@@ -2295,20 +2444,29 @@ void Tab5Ui::drawMacStatusPage(const Snapshot& snapshot) {
       status.charging_available
           ? (status.charging ? "正在充电" : "使用电池")
           : "电池状态暂不可用",
-      status.battery_percent);
-  canvas_.fillRoundRect(170, 566, 940, 106, 16, kPanel);
-  canvas_.setTextColor(kMuted, kPanel);
+      status.battery_percent,
+      kGreen);
+  const Rect network{170, 566, 940, 106};
+  drawThemeCardFrame(network);
+  canvas_.fillCircle(218, 619, 25, panel_light);
+  canvas_.drawCircle(218, 619, 25, kBlue);
+  canvas_.drawFastVLine(218, 603, 32, kBlue);
+  canvas_.drawFastHLine(202, 619, 32, kBlue);
+  canvas_.fillCircle(202, 619, 4, kBlue);
+  canvas_.fillCircle(218, 603, 4, kBlue);
+  canvas_.fillCircle(234, 619, 4, kBlue);
+  canvas_.drawFastVLine(640, 586, 66, border);
+  canvas_.setTextColor(kMuted, panel);
   canvas_.setTextSize(1);
-  canvas_.drawString("网络", 204, 588);
-  canvas_.setTextColor(kText, kPanel);
+  canvas_.drawString("局域网", 258, 588);
+  canvas_.setTextColor(kText, panel);
   canvas_.setTextSize(2);
   canvas_.drawString(
       status.ip_address.empty() ? "未取得局域网地址" : String(status.ip_address.c_str()),
-      204,
+      258,
       620);
-  canvas_.setTextDatum(top_right);
   canvas_.setTextSize(1);
-  canvas_.setTextColor(kMuted, kPanel);
+  canvas_.setTextColor(kMuted, panel);
   const auto hours = status.uptime_seconds / 3'600ULL;
   const auto days = hours / 24ULL;
   const auto uptime = status.uptime_seconds == 0
@@ -2317,119 +2475,231 @@ void Tab5Ui::drawMacStatusPage(const Snapshot& snapshot) {
           ? "已运行 " + String(static_cast<unsigned long long>(days)) + " 天 " +
               String(static_cast<unsigned long long>(hours % 24ULL)) + " 小时"
           : "已运行 " + String(static_cast<unsigned long long>(hours)) + " 小时";
-  canvas_.drawString(uptime, 1076, 622);
+  canvas_.drawString("运行时长", 692, 588);
+  canvas_.setTextColor(kText, panel);
+  canvas_.setTextSize(2);
+  canvas_.drawString(uptime, 692, 620);
   canvas_.setTextDatum(top_left);
+  canvas_.setTextSize(1);
 }
 
 void Tab5Ui::drawNotificationsPage(const Snapshot& snapshot) {
-  drawPageHeader("通知摘要", "最近的 Codex Desk 事件 · 系统通知不会被读取");
+  drawPageHeader("通知摘要", "最近的桌面事件 · 不读取系统通知");
+  const auto background = themeBackground(active_theme_);
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
   const auto count = std::min<std::size_t>(snapshot.assistant.notifications.size(), 5);
   if (count == 0) {
+    const Rect empty{230, 250, 820, 220};
+    drawThemeCardFrame(empty);
+    canvas_.drawFastVLine(640, 292, 54, border);
+    canvas_.fillCircle(640, 292, 7, accent);
+    canvas_.drawCircle(640, 346, 22, accent);
+    canvas_.fillCircle(640, 346, 5, accent);
     canvas_.setTextDatum(middle_center);
-    canvas_.setTextColor(kMuted, kBackground);
-    canvas_.setTextSize(2);
-    canvas_.drawString("还没有新的桌面事件", 640, 388);
+    canvas_.setFont(&fonts::efontCN_24);
+    canvas_.setTextColor(kText, panel);
+    canvas_.setTextSize(1);
+    canvas_.drawString("还没有新的桌面事件", 640, 402);
+    canvas_.setFont(&fonts::efontCN_16);
+    canvas_.setTextColor(kMuted, panel);
+    canvas_.drawString("完成、提醒与日程会按时间出现在这里", 640, 442);
     canvas_.setTextSize(1);
     canvas_.setTextDatum(top_left);
     return;
   }
+  canvas_.drawFastVLine(190, 190, 450, border);
   for (std::size_t index = 0; index < count; ++index) {
     const auto& notification = snapshot.assistant.notifications[index];
     const Rect bounds{
-        170,
+        222,
         static_cast<std::int16_t>(176 + index * 98),
-        940,
+        888,
         84};
+    const auto important =
+        notification.type == "codex.needs-input" ||
+        notification.type == "codex.blocked" ||
+        notification.type == "reminder.due";
+    const auto row_background = important ? panel_light : panel;
     canvas_.fillRoundRect(
-        bounds.x, bounds.y, bounds.width, bounds.height, 14, kPanel);
+        bounds.x, bounds.y, bounds.width, bounds.height, 14, row_background);
+    canvas_.drawRoundRect(
+        bounds.x, bounds.y, bounds.width, bounds.height, 14,
+        important ? accent : border);
     String kind = "桌面事件";
-    if (notification.type == "codex.completed") kind = "Codex 完成";
-    else if (notification.type == "codex.needs-input") kind = "需要处理";
-    else if (notification.type == "codex.blocked") kind = "执行受阻";
-    else if (notification.type == "reminder.due") kind = "提醒";
-    else if (notification.type == "calendar.upcoming") kind = "日程";
+    auto kind_color = accent;
+    if (notification.type == "codex.completed") {
+      kind = "Codex 完成";
+      kind_color = kGreen;
+    } else if (notification.type == "codex.needs-input") {
+      kind = "需要处理";
+      kind_color = kOrange;
+    } else if (notification.type == "codex.blocked") {
+      kind = "执行受阻";
+      kind_color = kRed;
+    } else if (notification.type == "reminder.due") {
+      kind = "提醒";
+      kind_color = accent;
+    } else if (notification.type == "calendar.upcoming") {
+      kind = "日程";
+      kind_color = kBlue;
+    }
+    const auto node_y = static_cast<std::int16_t>(bounds.y + bounds.height / 2);
+    canvas_.fillCircle(190, node_y, 17, background);
+    canvas_.drawCircle(190, node_y, 17, kind_color);
+    canvas_.drawCircle(190, node_y, 11, border);
+    canvas_.fillCircle(190, node_y, 4, kind_color);
+    canvas_.drawFastHLine(207, node_y, 15, kind_color);
+    canvas_.fillRoundRect(bounds.x + 12, bounds.y + 12, 4, 60, 2, kind_color);
     canvas_.setTextDatum(top_left);
-    canvas_.setTextColor(kBlue, kPanel);
+    canvas_.setTextColor(kind_color, row_background);
     canvas_.setTextSize(1);
-    canvas_.drawString(kind, bounds.x + 22, bounds.y + 16);
-    canvas_.setTextColor(kText, kPanel);
+    canvas_.drawString(kind, bounds.x + 30, bounds.y + 12);
+    canvas_.setTextColor(kText, row_background);
     drawTruncated(
         String(notification.title.c_str()),
-        bounds.x + 142,
-        bounds.y + 14,
-        560);
-    canvas_.setTextColor(kMuted, kPanel);
+        bounds.x + 154,
+        bounds.y + 12,
+        520);
+    canvas_.setTextColor(kMuted, row_background);
     drawTruncated(
         String(notification.detail.c_str()),
-        bounds.x + 142,
+        bounds.x + 30,
         bounds.y + 48,
-        650);
+        680);
     canvas_.setTextDatum(top_right);
+    canvas_.setTextColor(kind_color, row_background);
     canvas_.drawString(
         formatLocalTime(
             notification.occurred_at,
             snapshot.clock.utc_offset_minutes),
         bounds.x + bounds.width - 24,
-        bounds.y + 16);
+        bounds.y + 14);
     canvas_.setTextDatum(top_left);
   }
 }
 
 void Tab5Ui::drawWorkStatusPage(const Snapshot& snapshot) {
-  drawPageHeader("工作状态", "Codex 信息集中在这里，不打扰陪伴首页");
-  canvas_.fillRoundRect(190, 184, 900, 112, 18, kPanel);
-  canvas_.setTextColor(kMuted, kPanel);
-  canvas_.drawString("当前状态", 220, 208);
-  canvas_.setTextColor(stateColor(snapshot.state), kPanel);
-  canvas_.setTextSize(2);
-  canvas_.drawString(stateLabel(snapshot.state), 220, 244);
+  drawPageHeader("工作状态", "Codex 任务、额度与连接");
+  const auto panel = themePanel(active_theme_);
+  const auto panel_light = themePanelLight(active_theme_);
+  const auto border = themeBorder(active_theme_);
+  const auto accent = themeAccent(active_theme_);
+  const Rect status_card{170, 184, 940, 112};
+  drawThemeCardFrame(status_card);
+  const auto state_color = stateColor(snapshot.state);
+  canvas_.fillCircle(226, 240, 30, panel_light);
+  canvas_.drawCircle(226, 240, 30, state_color);
+  canvas_.drawLine(208, 240, 216, 240, state_color);
+  canvas_.drawLine(216, 240, 222, 229, state_color);
+  canvas_.drawLine(222, 229, 230, 251, state_color);
+  canvas_.drawLine(230, 251, 237, 237, state_color);
+  canvas_.drawFastHLine(237, 237, 10, state_color);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("当前状态", 278, 208);
+  canvas_.setFont(&fonts::efontCN_24);
+  canvas_.setTextColor(state_color, panel);
   canvas_.setTextSize(1);
-  canvas_.setTextDatum(top_right);
-  canvas_.setTextColor(snapshot.bridge_connected ? kGreen : kRed, kPanel);
-  canvas_.drawString(
-      snapshot.bridge_connected ? "Bridge 已连接" : "Bridge 离线",
-      1060,
-      240);
-  canvas_.setTextDatum(top_left);
+  canvas_.drawString(stateLabel(snapshot.state), 278, 242);
+  canvas_.setFont(&fonts::efontCN_16);
+  canvas_.setTextSize(1);
+  canvas_.drawFastVLine(690, 206, 68, border);
+  String transport = "设备在线";
+  if (snapshot.telemetry.transport == TransportKind::Usb) transport = "USB 在线";
+  else if (snapshot.telemetry.transport == TransportKind::Wifi) transport = "Wi-Fi 在线";
+  else if (snapshot.telemetry.transport == TransportKind::Ble) transport = "蓝牙在线";
+  else transport = "设备离线";
+  const auto physically_online = snapshot.telemetry.transport != TransportKind::Offline;
+  transport += snapshot.bridge_connected
+      ? " · Codex 已连接"
+      : (physically_online ? " · Codex 重连中" : "");
+  const auto connection_color = !physically_online
+      ? kRed
+      : (snapshot.bridge_connected ? kGreen : kOrange);
+  canvas_.fillCircle(734, 240, 22, panel_light);
+  canvas_.drawCircle(734, 240, 22, connection_color);
+  canvas_.fillCircle(734, 240, 5, connection_color);
+  canvas_.drawFastHLine(739, 240, 12, connection_color);
+  canvas_.setTextColor(connection_color, panel);
+  canvas_.setTextSize(1);
+  drawTruncated(transport, 774, 230, 302);
 
-  canvas_.fillRoundRect(190, 320, 430, 264, 18, kPanel);
-  canvas_.setTextColor(kMuted, kPanel);
-  canvas_.drawString("额度", 220, 348);
+  const Rect quota_card{170, 320, 460, 260};
+  const Rect token_card{650, 320, 460, 260};
+  drawThemeCardFrame(quota_card);
+  drawThemeCardFrame(token_card);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("本周额度", 204, 346);
   const auto used = snapshot.quota.available ? snapshot.quota.used_percent : 0;
-  canvas_.setTextColor(snapshot.quota.available ? kText : kMuted, kPanel);
+  const auto remaining = static_cast<std::uint8_t>(100 - used);
+  canvas_.setTextColor(snapshot.quota.available ? accent : kMuted, panel);
   canvas_.setTextSize(3);
   canvas_.drawString(
-      snapshot.quota.available ? String(100 - used) + "%" : "--",
-      220,
+      snapshot.quota.available ? String(remaining) + "%" : "--",
+      204,
       390);
   canvas_.setTextSize(1);
-  canvas_.setTextColor(kMuted, kPanel);
-  canvas_.drawString("剩余", 222, 472);
-  canvas_.drawRoundRect(220, 526, 360, 12, 6, kPanelLight);
-  canvas_.fillRoundRect(
-      222, 528, 356 * used / 100, 8, 4, used >= 90 ? kRed : kBlue);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("剩余", 206, 474);
+  canvas_.drawRoundRect(204, 524, 388, 10, 5, border);
+  if (snapshot.quota.available) {
+    canvas_.fillRoundRect(
+        206,
+        526,
+        384 * remaining / 100,
+        6,
+        3,
+        remaining <= 10 ? kRed : accent);
+  }
+  canvas_.setTextDatum(top_right);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString(snapshot.quota.available ? "100%" : "--", 592, 548);
+  canvas_.setTextDatum(top_left);
 
-  canvas_.fillRoundRect(660, 320, 430, 264, 18, kPanel);
-  canvas_.setTextColor(kMuted, kPanel);
-  canvas_.drawString("TOKEN", 690, 348);
-  canvas_.setTextColor(kText, kPanel);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("Token", 684, 346);
+  canvas_.setTextColor(kBlue, panel);
   canvas_.setTextSize(3);
-  canvas_.drawString(compactNumber(snapshot.tokens.total), 690, 390);
+  canvas_.drawString(compactNumber(snapshot.tokens.total), 684, 390);
   canvas_.setTextSize(1);
-  canvas_.setTextColor(kMuted, kPanel);
-  canvas_.drawString("当前任务", 692, 472);
+  canvas_.drawFastHLine(684, 474, 392, border);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("今日", 684, 496);
+  canvas_.drawString("累计", 890, 496);
+  canvas_.setTextColor(kText, panel);
   canvas_.drawString(
       snapshot.account_tokens.today_available
-          ? "今日 " + compactNumber(snapshot.account_tokens.today)
-          : "今日 --",
-      692,
-      526);
-  canvas_.setTextDatum(top_right);
+          ? compactNumber(snapshot.account_tokens.today)
+          : "--",
+      684,
+      530);
   canvas_.drawString(
-      "累计 " + compactNumber(snapshot.account_tokens.lifetime),
-      1060,
-      526);
+      compactNumber(snapshot.account_tokens.lifetime),
+      890,
+      530);
+
+  const Rect task_card{170, 604, 940, 72};
+  drawThemeCardFrame(task_card);
+  canvas_.fillCircle(208, 640, 18, panel_light);
+  canvas_.drawCircle(208, 640, 18, kBlue);
+  canvas_.drawRoundRect(201, 630, 14, 20, 2, kBlue);
+  canvas_.setTextColor(kMuted, panel);
+  canvas_.drawString("当前任务", 244, 618);
+  canvas_.setTextColor(kText, panel);
+  drawTruncated(
+      snapshot.task_title.empty()
+          ? "暂无活动任务"
+          : String(snapshot.task_title.c_str()),
+      244,
+      646,
+      650);
+  canvas_.setTextDatum(top_right);
+  canvas_.setTextColor(state_color, panel);
+  canvas_.drawString(shortStateLabel(snapshot.state), 1076, 632);
   canvas_.setTextDatum(top_left);
+  canvas_.setFont(&fonts::efontCN_16);
 }
 
 void Tab5Ui::drawAssistantEvent(const AssistantEvent& event) {
@@ -2480,14 +2750,46 @@ void Tab5Ui::drawAssistantEvent(const AssistantEvent& event) {
 }
 
 void Tab5Ui::drawPageHeader(const String& title, const String& subtitle) {
-  drawActionButton(kBackButton, "返回");
+  const auto themed_page =
+      page_ == UiPage::More || page_ == UiPage::Clipboard ||
+      page_ == UiPage::MacStatus || page_ == UiPage::Notifications ||
+      page_ == UiPage::WorkStatus;
+  const auto background = themed_page
+      ? themeBackground(active_theme_)
+      : kBackground;
+  const auto panel = themed_page
+      ? themePanel(active_theme_)
+      : kPanelLight;
+  const auto border = themed_page
+      ? themeBorder(active_theme_)
+      : kMuted;
+  const auto accent = themed_page
+      ? themeAccent(active_theme_)
+      : kBlue;
+  drawActionButton(kBackButton, "返回", panel);
+  if (themed_page) {
+    canvas_.drawRoundRect(
+        kBackButton.x, kBackButton.y,
+        kBackButton.width, kBackButton.height, 18, border);
+    canvas_.fillCircle(158, 112, 3, accent);
+    canvas_.drawFastHLine(166, 112, 20, border);
+  }
   canvas_.setTextDatum(top_left);
-  canvas_.setTextColor(kText, kBackground);
+  canvas_.setFont(&fonts::efontCN_24);
+  canvas_.setTextColor(kText, background);
   canvas_.setTextSize(2);
-  canvas_.drawString(title, 172, 102);
+  canvas_.drawString(title, 198, 92);
+  canvas_.setFont(&fonts::efontCN_16);
   canvas_.setTextSize(1);
-  canvas_.setTextColor(kMuted, kBackground);
-  if (!subtitle.isEmpty()) canvas_.drawString(subtitle, 172, 142);
+  canvas_.setTextColor(kMuted, background);
+  if (!subtitle.isEmpty()) canvas_.drawString(subtitle, 200, 146);
+  if (themed_page) {
+    const auto line_x = static_cast<std::int16_t>(
+        std::min<std::int32_t>(1080, 220 + canvas_.textWidth(subtitle)));
+    canvas_.drawFastHLine(line_x, 160, 1216 - line_x, border);
+    canvas_.fillCircle(1218, 160, 3, accent);
+  }
+  canvas_.setFont(&fonts::efontCN_16);
 }
 
 void Tab5Ui::drawActionButton(
@@ -2901,8 +3203,19 @@ void Tab5Ui::drawStatus(
     status_text = "通话中 · 请重试";
     status_color = kRed;
   } else if (!snapshot.bridge_connected) {
-    status_text = "暂时离线";
-    status_color = kRed;
+    if (snapshot.telemetry.transport == TransportKind::Usb) {
+      status_text = "USB在线 · 重连中";
+      status_color = kOrange;
+    } else if (snapshot.telemetry.transport == TransportKind::Wifi) {
+      status_text = "Wi-Fi在线 · 重连中";
+      status_color = kOrange;
+    } else if (snapshot.telemetry.transport == TransportKind::Ble) {
+      status_text = "蓝牙在线 · 重连中";
+      status_color = kOrange;
+    } else {
+      status_text = "设备离线";
+      status_color = kRed;
+    }
   }
   (void)connection_detail;
   canvas_.setTextColor(status_color, header);
