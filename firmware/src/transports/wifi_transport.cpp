@@ -103,7 +103,7 @@ void WifiTransport::onWebSocketEvent(
     return;
   }
   if (type == WStype_BIN) {
-    if (binary_handler_ && length >= 48U && length <= 512U * 1024U + 44U) {
+    if (binary_handler_ && length >= 60U && length <= 512U * 1024U + 56U) {
       binary_handler_(payload, length);
     }
     return;

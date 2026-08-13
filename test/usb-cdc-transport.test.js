@@ -143,7 +143,7 @@ test("USB transport writes bounded binary desktop frames with an explicit bounda
   assert.equal(packet.subarray(0, 4).toString("ascii"), "CDUB");
   assert.equal(packet.readUInt32BE(4), payload.length);
   assert.deepEqual(packet.subarray(8), payload);
-  assert.throws(() => encodeUsbBinaryFrame(Buffer.alloc(512 * 1024 + 45)), /payload limit/);
+  assert.throws(() => encodeUsbBinaryFrame(Buffer.alloc(512 * 1024 + 57)), /payload limit/);
   transport.close();
 });
 

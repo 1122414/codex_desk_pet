@@ -25,7 +25,9 @@ constexpr std::size_t kAeadNonceBytes = 12;
 constexpr std::size_t kAeadTagBytes = 16;
 constexpr const char* kAeadAlgorithm = "A256GCM";
 constexpr std::size_t kDesktopAuthenticatedHeaderBytes = 28;
-constexpr std::size_t kDesktopFrameHeaderBytes = 44;
+constexpr std::size_t kDesktopFrameNonceOffset = 28;
+constexpr std::size_t kDesktopFrameTagOffset = 40;
+constexpr std::size_t kDesktopFrameHeaderBytes = 56;
 constexpr std::size_t kMaximumDesktopJpegBytes = 512U * 1024U;
 
 std::uint16_t readBigEndian16(const std::uint8_t* value) {
@@ -1754,7 +1756,7 @@ bool DeviceProtocolClient::decryptDesktopFrame(
       jpeg == nullptr ||
       frame_bytes < kDesktopFrameHeaderBytes + 4U ||
       std::memcmp(frame, "CDSF", 4) != 0 ||
-      frame[4] != 1 ||
+      frame[4] != 2 ||
       frame[5] != 1) {
     error = "INVALID_DISPLAY_FRAME_HEADER";
     return false;
@@ -1785,28 +1787,6 @@ bool DeviceProtocolClient::decryptDesktopFrame(
     error = "DISPLAY_FRAME_KEY_DERIVATION_FAILED";
     return false;
   }
-  char stream_id_text[17]{};
-  std::snprintf(
-      stream_id_text,
-      sizeof(stream_id_text),
-      "%016llx",
-      static_cast<unsigned long long>(candidate.stream_id));
-  String nonce_material = "codex-desk-desktop-frame-v1\n";
-  nonce_material += stream_id_text;
-  nonce_material += '\n';
-  nonce_material += String(static_cast<unsigned long>(candidate.frame_id));
-  std::array<std::uint8_t, kAeadKeyBytes> nonce_digest{};
-  if (!hmacSha256Raw(
-          key.data(),
-          key.size(),
-          reinterpret_cast<const std::uint8_t*>(nonce_material.c_str()),
-          nonce_material.length(),
-          nonce_digest.data())) {
-    error = "DISPLAY_FRAME_NONCE_DERIVATION_FAILED";
-    return false;
-  }
-  std::array<std::uint8_t, kAeadNonceBytes> nonce{};
-  std::copy_n(nonce_digest.begin(), nonce.size(), nonce.begin());
   std::vector<std::uint8_t> aad(
       kDesktopAuthenticatedHeaderBytes + session_id_.length());
   std::memcpy(aad.data(), frame, kDesktopAuthenticatedHeaderBytes);
@@ -1822,11 +1802,11 @@ bool DeviceProtocolClient::decryptDesktopFrame(
       ? mbedtls_gcm_auth_decrypt(
             &context,
             payload_bytes,
-            nonce.data(),
-            nonce.size(),
+            frame + kDesktopFrameNonceOffset,
+            kAeadNonceBytes,
             aad.data(),
             aad.size(),
-            frame + kDesktopAuthenticatedHeaderBytes,
+            frame + kDesktopFrameTagOffset,
             kAeadTagBytes,
             frame + kDesktopFrameHeaderBytes,
             jpeg)

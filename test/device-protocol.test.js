@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   AtomicPetResourceCache,
   CommandDeduplicator,
+  DESKTOP_FRAME,
   DESK_BUDDY_VERSION,
   DEVICE_FIRMWARE_VERSION,
   ReliableOutbox,
@@ -541,6 +542,14 @@ test("desktop JPEG frames are independently authenticated and bound to the devic
     frameId: 42,
     sessionId,
   }, context);
+  assert.equal(encrypted.length, DESKTOP_FRAME.headerBytes + jpeg.length);
+  assert.equal(
+    encrypted.subarray(
+      DESKTOP_FRAME.nonceOffset,
+      DESKTOP_FRAME.nonceOffset + DESKTOP_FRAME.nonceBytes,
+    ).length,
+    12,
+  );
   const decoded = decryptDesktopFrame(encrypted, context, sessionId);
   assert.equal(decoded.streamId, "0123456789abcdef");
   assert.equal(decoded.frameId, 42);
@@ -552,6 +561,12 @@ test("desktop JPEG frames are independently authenticated and bound to the devic
   tampered[tampered.length - 1] ^= 0x01;
   assert.throws(
     () => decryptDesktopFrame(tampered, context, sessionId),
+    (error) => error instanceof ProtocolError && error.code === "DECRYPTION_FAILED",
+  );
+  const tamperedNonce = Buffer.from(encrypted);
+  tamperedNonce[DESKTOP_FRAME.nonceOffset] ^= 0x01;
+  assert.throws(
+    () => decryptDesktopFrame(tamperedNonce, context, sessionId),
     (error) => error instanceof ProtocolError && error.code === "DECRYPTION_FAILED",
   );
   assert.throws(

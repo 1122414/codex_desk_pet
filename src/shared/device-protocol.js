@@ -21,10 +21,14 @@ export const MAX_RESOURCE_BYTES = 32 * 1024 * 1024;
 export const DEVICE_ENCRYPTION_ALGORITHM = "A256GCM";
 export const DESKTOP_FRAME = Object.freeze({
   magic: "CDSF",
-  version: 1,
+  version: 2,
   codecJpeg: 1,
-  headerBytes: 44,
+  headerBytes: 56,
   authenticatedHeaderBytes: 28,
+  nonceOffset: 28,
+  nonceBytes: 12,
+  tagOffset: 40,
+  tagBytes: 16,
   maximumPayloadBytes: 512 * 1024,
   width: 1280,
   height: 720,
@@ -823,10 +827,11 @@ export function encryptDesktopFrame({
 
   const key = deriveEncryptionKey(context);
   const nonce = deriveDesktopFrameNonce(key, streamId, frameId);
+  nonce.copy(header, DESKTOP_FRAME.nonceOffset);
   const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
   cipher.setAAD(desktopFrameAdditionalData(header, sessionId));
   const ciphertext = Buffer.concat([cipher.update(payload), cipher.final()]);
-  cipher.getAuthTag().copy(header, DESKTOP_FRAME.authenticatedHeaderBytes);
+  cipher.getAuthTag().copy(header, DESKTOP_FRAME.tagOffset);
   return Buffer.concat([header, ciphertext]);
 }
 
@@ -857,12 +862,19 @@ export function decryptDesktopFrame(frame, context, sessionId) {
     throw new ProtocolError("Desktop frame metadata is invalid", "INVALID_DESKTOP_FRAME");
   }
   const key = deriveEncryptionKey(context);
-  const nonce = deriveDesktopFrameNonce(key, streamId, frameId);
+  const nonce = data.subarray(
+    DESKTOP_FRAME.nonceOffset,
+    DESKTOP_FRAME.nonceOffset + DESKTOP_FRAME.nonceBytes,
+  );
+  const expectedNonce = deriveDesktopFrameNonce(key, streamId, frameId);
+  if (!timingSafeEqual(nonce, expectedNonce)) {
+    throw new ProtocolError("Desktop frame nonce is invalid", "DECRYPTION_FAILED");
+  }
   try {
     const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
     decipher.setAAD(desktopFrameAdditionalData(data, sessionId));
     decipher.setAuthTag(data.subarray(
-      DESKTOP_FRAME.authenticatedHeaderBytes,
+      DESKTOP_FRAME.tagOffset,
       DESKTOP_FRAME.headerBytes,
     ));
     const jpeg = Buffer.concat([

@@ -101,12 +101,12 @@
 每个画面是一个独立认证的二进制消息，不进入可靠重试队列：
 
 ```text
-CDSF | v1 | JPEG | flags | streamId | frameId | 1280 | 720 | 密文长度 | GCM tag | JPEG 密文
- 4B    1B    1B     2B       8B        4B      2B     2B       4B        16B
+CDSF | v2 | JPEG | flags | streamId | frameId | 1280 | 720 | 密文长度 | nonce | GCM tag | JPEG 密文
+ 4B    1B    1B     2B       8B        4B      2B     2B       4B       12B      16B
 ```
 
-- 整数使用大端；固定头共 44 字节，JPEG 明文最大 512 KiB，必须包含合法 SOI/EOI 标记。
-- 每帧使用 Bridge→设备方向会话密钥。nonce 是该密钥对固定域、`streamId` 和 `frameId` 做 HMAC-SHA256 后的前 12 字节；前 28 字节头与 32 字符 `sessionId` 一起作为 GCM 附加认证数据。
+- 整数使用大端；固定头共 56 字节，JPEG 明文最大 512 KiB，必须包含合法 SOI/EOI 标记。
+- 每帧使用 Bridge→设备方向会话密钥。唯一 nonce 是该密钥对固定域、`streamId` 和 `frameId` 做 HMAC-SHA256 后的前 12 字节，并明确写入帧头；前 28 字节头与 32 字符 `sessionId` 一起作为 GCM 附加认证数据。
 - `frameId` 从 1 单调递增且同一流内不复用。认证、会话、尺寸、流 ID 或帧序号不匹配时固件拒绝该帧。
 - Wi‑Fi 使用 WebSocket 二进制消息；USB 在同一 CDC 字节流外包 `CDUB | 4 字节大端帧长 | CDSF 帧`，固件据长度读取完整帧后再解密。两种链路的发送缓冲区拥塞时 Bridge 都直接丢帧，不重试旧画面；状态命令、心跳和其他可靠消息不会被视频帧占用序号。
 - Tab5 先把完整 JPEG 放入 PSRAM，使用 ESP32-P4 JPEG 硬件解码为 1280×720 RGB565，再一次性推到屏幕；副屏运行时拒绝摄像头、语音和资源安装等会争用大块内存或媒体硬件的操作。
