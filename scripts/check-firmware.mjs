@@ -297,7 +297,9 @@ try {
     !deviceProtocol.includes("kDesktopFrameHeartbeatIntervalMs") ||
     !firmwareAppSource.includes("client.noteDesktopFrameAccepted(millis());") ||
     !firmwareAppSource.includes("client.reportDesktopFrameRejected(error, millis());") ||
-    !deviceProtocol.includes('payload["code"] = "DISPLAY_FRAME_REJECTED";')
+    !deviceProtocol.includes('payload["code"] = "DISPLAY_FRAME_REJECTED";') ||
+    !deviceProtocol.includes('error = "DISPLAY_FRAME_AUTHENTICATION_FAILED";') ||
+    !deviceProtocol.includes('error = "INVALID_DISPLAY_FRAME_METADATA";')
   ) {
     throw new Error("认证 USB 副屏帧必须刷新存活状态并回报受限的拒绝原因");
   }

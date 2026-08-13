@@ -1743,9 +1743,11 @@ bool DeviceProtocolClient::decryptDesktopFrame(
     std::uint8_t* jpeg,
     const std::size_t jpeg_capacity,
     DesktopFrameMetadata& metadata,
-    std::size_t& jpeg_bytes) const {
+    std::size_t& jpeg_bytes,
+    String& error) const {
   metadata = {};
   jpeg_bytes = 0;
+  error = "";
   if (
       state_ != State::Ready ||
       frame == nullptr ||
@@ -1754,6 +1756,7 @@ bool DeviceProtocolClient::decryptDesktopFrame(
       std::memcmp(frame, "CDSF", 4) != 0 ||
       frame[4] != 1 ||
       frame[5] != 1) {
+    error = "INVALID_DISPLAY_FRAME_HEADER";
     return false;
   }
   DesktopFrameMetadata candidate{
@@ -1774,10 +1777,14 @@ bool DeviceProtocolClient::decryptDesktopFrame(
       payload_bytes > kMaximumDesktopJpegBytes ||
       payload_bytes > jpeg_capacity ||
       frame_bytes != kDesktopFrameHeaderBytes + payload_bytes) {
+    error = "INVALID_DISPLAY_FRAME_METADATA";
     return false;
   }
   std::array<std::uint8_t, kAeadKeyBytes> key{};
-  if (!hmacSha256Bytes(secret_, encryptionMaterial(false), key)) return false;
+  if (!hmacSha256Bytes(secret_, encryptionMaterial(false), key)) {
+    error = "DISPLAY_FRAME_KEY_DERIVATION_FAILED";
+    return false;
+  }
   char stream_id_text[17]{};
   std::snprintf(
       stream_id_text,
@@ -1795,6 +1802,7 @@ bool DeviceProtocolClient::decryptDesktopFrame(
           reinterpret_cast<const std::uint8_t*>(nonce_material.c_str()),
           nonce_material.length(),
           nonce_digest.data())) {
+    error = "DISPLAY_FRAME_NONCE_DERIVATION_FAILED";
     return false;
   }
   std::array<std::uint8_t, kAeadNonceBytes> nonce{};
@@ -1824,12 +1832,16 @@ bool DeviceProtocolClient::decryptDesktopFrame(
             jpeg)
       : key_result;
   mbedtls_gcm_free(&context);
+  if (decrypt_result != 0) {
+    error = "DISPLAY_FRAME_AUTHENTICATION_FAILED";
+    return false;
+  }
   if (
-      decrypt_result != 0 ||
       jpeg[0] != 0xff ||
       jpeg[1] != 0xd8 ||
       jpeg[payload_bytes - 2] != 0xff ||
       jpeg[payload_bytes - 1] != 0xd9) {
+    error = "INVALID_DISPLAY_JPEG_BOUNDARY";
     return false;
   }
   metadata = candidate;

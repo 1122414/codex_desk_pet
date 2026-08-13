@@ -94,10 +94,8 @@ bool DeviceDesktopDisplay::acceptFrame(
           jpeg_,
           jpeg_capacity_,
           metadata,
-          jpeg_bytes)) {
-    error = "INVALID_DISPLAY_FRAME";
-    return false;
-  }
+          jpeg_bytes,
+          error)) return false;
   if (
       metadata.stream_id != stream_id_ ||
       metadata.frame_id <= last_frame_id_) {
