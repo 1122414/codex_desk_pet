@@ -170,6 +170,22 @@ String sha256Hex(const String& material) {
   return result;
 }
 
+String sha256Prefix(
+    const std::uint8_t* data,
+    const std::size_t length) {
+  if (data == nullptr || length == 0) return {};
+  std::array<std::uint8_t, 32> digest{};
+  if (mbedtls_sha256(data, length, digest.data(), 0) != 0) return {};
+  static constexpr char kHex[] = "0123456789abcdef";
+  String result;
+  if (!result.reserve(16)) return {};
+  for (std::size_t index = 0; index < 8; ++index) {
+    result += kHex[digest[index] >> 4U];
+    result += kHex[digest[index] & 0x0fU];
+  }
+  return result;
+}
+
 String encodeBase64(
     const std::uint8_t* data,
     const std::size_t length,
@@ -1893,7 +1909,10 @@ bool DeviceProtocolClient::decryptDesktopFrame(
       jpeg,
       decrypt_result);
   if (!decrypted && decrypt_result == MBEDTLS_ERR_GCM_AUTH_FAILED) {
-    error = "DISPLAY_FRAME_TAG_MISMATCH";
+    error = "DISPLAY_FRAME_TAG_MISMATCH_F";
+    error += String(static_cast<unsigned long>(candidate.frame_id));
+    error += "_";
+    error += sha256Prefix(frame, frame_bytes);
     return false;
   }
   if (!decrypted) {

@@ -298,7 +298,8 @@ try {
     !firmwareAppSource.includes("client.noteDesktopFrameAccepted(millis());") ||
     !firmwareAppSource.includes("client.reportDesktopFrameRejected(error, millis());") ||
     !deviceProtocol.includes('payload["code"] = "DISPLAY_FRAME_REJECTED";') ||
-    !deviceProtocol.includes('error = "DISPLAY_FRAME_TAG_MISMATCH";') ||
+    !deviceProtocol.includes('error = "DISPLAY_FRAME_TAG_MISMATCH_F";') ||
+    !deviceProtocol.includes("sha256Prefix(frame, frame_bytes)") ||
     !deviceProtocol.includes('error = "DISPLAY_FRAME_DECRYPT_ENGINE_FAILED_"') ||
     !deviceProtocol.includes('error = "INVALID_DISPLAY_FRAME_METADATA";') ||
     !deviceProtocol.includes("kDesktopFrameNonceOffset = 28") ||

@@ -476,6 +476,12 @@ export class DeviceHub extends EventEmitter {
       this.emit("deviceConnected", { deviceId, transport: transport.kind });
     });
     session.on("paired", ({ deviceId }) => this.emit("devicePaired", { deviceId, transport: transport.kind }));
+    session.on("desktopFrameDiagnostic", ({ streamId, frameId, bytes, sha256 }) => {
+      this.emit(
+        "diagnostic",
+        `Desktop frame sent (${transport.kind}, ${session.deviceId ?? "unknown"}): stream=${streamId} frame=${frameId} bytes=${bytes} sha256=${sha256}`,
+      );
+    });
     session.on("authenticationFailed", ({ deviceId, reason }) => {
       this.emit(
         "diagnostic",

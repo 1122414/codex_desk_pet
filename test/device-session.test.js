@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DeviceSession } from "../src/server/device-session.js";
 import { createMemoryTransportPair } from "../src/server/transports/memory-transport.js";
 import {
@@ -94,6 +94,10 @@ for (const transportKind of ["usb", "wifi"]) {
     device.start({ autoTick: false });
     await waitFor(() => bridge.ready && device.ready && bridge.pendingAcknowledgements === 0);
     const jpeg = Buffer.from([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
+    let diagnostic = null;
+    bridge.once("desktopFrameDiagnostic", (details) => {
+      diagnostic = details;
+    });
     assert.equal(bridge.sendDesktopFrame({
       jpeg,
       streamId: "1234567890abcdef",
@@ -102,6 +106,12 @@ for (const transportKind of ["usb", "wifi"]) {
       height: 720,
     }), true);
     assert.ok(binary);
+    assert.deepEqual(diagnostic, {
+      streamId: "1234567890abcdef",
+      frameId: 1,
+      bytes: binary.length,
+      sha256: createHash("sha256").update(binary).digest("hex").slice(0, 16),
+    });
     const decoded = decryptDesktopFrame(binary, {
       secret: SECRET,
       deviceId: "core-s3-1",

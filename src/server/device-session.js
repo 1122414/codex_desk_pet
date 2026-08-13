@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
 import {
   AtomicPetResourceCache,
   CommandDeduplicator,
@@ -50,6 +51,7 @@ export class DeviceSession extends EventEmitter {
   #resourceTransfers = [];
   #resourcePumpActive = false;
   #deliveryWaiters = new Map();
+  #desktopDiagnosticStreamId = null;
 
   constructor({
     role,
@@ -268,6 +270,15 @@ export class DeviceSession extends EventEmitter {
       flags,
       sessionId: this.sessionId,
     }, this.#encryptionContext("outgoing"));
+    if (this.#desktopDiagnosticStreamId !== streamId) {
+      this.#desktopDiagnosticStreamId = streamId;
+      this.emit("desktopFrameDiagnostic", {
+        streamId,
+        frameId,
+        bytes: frame.length,
+        sha256: createHash("sha256").update(frame).digest("hex").slice(0, 16),
+      });
+    }
     // Binary display frames are not part of the reliable protocol and the
     // device does not count them as connection heartbeats. Keep JSON
     // heartbeats running even while the display stream is continuously busy.
@@ -319,6 +330,7 @@ export class DeviceSession extends EventEmitter {
     this.#outbox.clear();
     this.#reliableQueue = [];
     this.#resourceTransfers = [];
+    this.#desktopDiagnosticStreamId = null;
     this.transport.off("message", this.onTransportMessage);
     this.transport.off("close", this.onTransportClose);
     this.transport.off("error", this.onTransportError);
