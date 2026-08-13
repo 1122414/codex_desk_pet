@@ -69,7 +69,35 @@ static SCStream *activeStream = nil;
 static CaptureOutput *activeOutput = nil;
 static dispatch_queue_t activeFrameQueue = nil;
 static dispatch_source_t activePointerTimer = nil;
-static NSPanel *activePointerPanel = nil;
+@interface PointerShieldPanel : NSPanel
+@end
+
+@interface PointerShieldView : NSView
+@end
+
+@implementation PointerShieldPanel
+- (BOOL)canBecomeKeyWindow {
+  return NO;
+}
+- (BOOL)canBecomeMainWindow {
+  return NO;
+}
+@end
+
+@implementation PointerShieldView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+  (void)event;
+  return YES;
+}
+- (void)mouseDown:(NSEvent *)event {
+  (void)event;
+}
+- (void)mouseUp:(NSEvent *)event {
+  (void)event;
+}
+@end
+
+static PointerShieldPanel *activePointerPanel = nil;
 
 @implementation CaptureOutput
 
@@ -245,14 +273,14 @@ static BOOL WritePointerMessage(
 static void InstallPointerShield(NSScreen *screen) {
   const NSWindowStyleMask style =
       NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
-  activePointerPanel = [[NSPanel alloc]
+  activePointerPanel = [[PointerShieldPanel alloc]
       initWithContentRect:screen.frame
       styleMask:style
       backing:NSBackingStoreBuffered
       defer:NO
       screen:screen];
-  activePointerPanel.opaque = NO;
-  activePointerPanel.backgroundColor = NSColor.clearColor;
+  activePointerPanel.opaque = YES;
+  activePointerPanel.backgroundColor = NSColor.blackColor;
   activePointerPanel.hasShadow = NO;
   activePointerPanel.hidesOnDeactivate = NO;
   activePointerPanel.worksWhenModal = YES;
@@ -260,14 +288,13 @@ static void InstallPointerShield(NSScreen *screen) {
   activePointerPanel.movableByWindowBackground = NO;
   activePointerPanel.ignoresMouseEvents = NO;
   activePointerPanel.acceptsMouseMovedEvents = NO;
-  activePointerPanel.level =
-      CGWindowLevelForKey(kCGDesktopIconWindowLevelKey) + 1;
+  activePointerPanel.level = NSStatusWindowLevel;
   activePointerPanel.collectionBehavior =
       NSWindowCollectionBehaviorCanJoinAllSpaces |
       NSWindowCollectionBehaviorStationary |
       NSWindowCollectionBehaviorIgnoresCycle |
       NSWindowCollectionBehaviorFullScreenAuxiliary;
-  activePointerPanel.contentView = [[NSView alloc] initWithFrame:(NSRect){
+  activePointerPanel.contentView = [[PointerShieldView alloc] initWithFrame:(NSRect){
     .origin = NSZeroPoint,
     .size = screen.frame.size,
   }];
