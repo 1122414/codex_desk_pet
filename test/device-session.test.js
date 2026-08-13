@@ -557,7 +557,7 @@ test("an unauthenticated error is not answered with another error", async (t) =>
   assert.deepEqual(replies, []);
 });
 
-test("an idle USB bridge keeps one transport open and periodically wakes the device", () => {
+test("an idle USB bridge wakes once and then releases the stale transport", () => {
   const clock = { value: 1_000 };
   const transports = createMemoryTransportPair({ kind: "usb" });
   let wakeCount = 0;
@@ -579,5 +579,35 @@ test("an idle USB bridge keeps one transport open and periodically wakes the dev
   assert.equal(transports.left.open, true);
   assert.equal(wakeCount, 1);
 
-  bridge.close();
+  clock.value += 1_001;
+  bridge.tick(clock.value);
+  assert.equal(bridge.state, "closed");
+  assert.equal(transports.left.open, false);
+  assert.equal(wakeCount, 1);
+});
+
+test("a USB bridge uses a shorter default handshake recovery window", () => {
+  const clock = { value: 1_000 };
+  const transports = createMemoryTransportPair({ kind: "usb" });
+  let wakeCount = 0;
+  transports.left.wakeDevice = () => {
+    wakeCount += 1;
+  };
+  const bridge = new DeviceSession({
+    role: "bridge",
+    transport: transports.left,
+    secretResolver: async () => null,
+    now: () => clock.value,
+  });
+  bridge.start({ autoTick: false });
+
+  clock.value += 10_001;
+  bridge.tick(clock.value);
+  assert.equal(wakeCount, 1);
+  assert.equal(bridge.state, "handshaking");
+
+  clock.value += 10_001;
+  bridge.tick(clock.value);
+  assert.equal(bridge.state, "closed");
+  assert.equal(transports.left.open, false);
 });

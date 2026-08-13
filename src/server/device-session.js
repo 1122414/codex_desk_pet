@@ -48,6 +48,7 @@ export class DeviceSession extends EventEmitter {
   #handshake = null;
   #started = false;
   #handshakeStartedAt = 0;
+  #usbHandshakeWakeAttempts = 0;
   #reliableQueue = [];
   #resourceTransfers = [];
   #resourcePumpActive = false;
@@ -70,7 +71,8 @@ export class DeviceSession extends EventEmitter {
     nonceFactory = createHandshakeNonce,
     heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
     connectionTimeoutMs = CONNECTION_TIMEOUT_MS,
-    handshakeTimeoutMs = 30_000,
+    handshakeTimeoutMs = role === "bridge" && transport?.kind === "usb" ? 10_000 : 30_000,
+    maxUsbHandshakeWakeAttempts = 1,
     maxReliableInFlight = DEFAULT_RELIABLE_WINDOWS[transport?.kind] ?? 16,
     maxQueuedReliable = 8_192,
     retry = {},
@@ -87,6 +89,9 @@ export class DeviceSession extends EventEmitter {
     if (connectionTimeoutMs <= heartbeatIntervalMs) throw new RangeError("Connection timeout must exceed heartbeat interval");
     if (!Number.isFinite(handshakeTimeoutMs) || handshakeTimeoutMs < 1_000) {
       throw new RangeError("Handshake timeout must be at least one second");
+    }
+    if (!Number.isInteger(maxUsbHandshakeWakeAttempts) || maxUsbHandshakeWakeAttempts < 0) {
+      throw new RangeError("USB handshake wake attempt limit cannot be negative");
     }
     if (!Number.isInteger(maxReliableInFlight) || maxReliableInFlight < 1) {
       throw new RangeError("Reliable in-flight limit must be positive");
@@ -113,6 +118,7 @@ export class DeviceSession extends EventEmitter {
     this.heartbeatIntervalMs = heartbeatIntervalMs;
     this.connectionTimeoutMs = connectionTimeoutMs;
     this.handshakeTimeoutMs = handshakeTimeoutMs;
+    this.maxUsbHandshakeWakeAttempts = maxUsbHandshakeWakeAttempts;
     this.maxReliableInFlight = maxReliableInFlight;
     this.maxQueuedReliable = maxQueuedReliable;
     this.state = "idle";
@@ -203,7 +209,12 @@ export class DeviceSession extends EventEmitter {
       return;
     }
     if (!this.ready && now - this.#handshakeStartedAt >= this.handshakeTimeoutMs) {
-      if (this.role === "bridge" && this.transport.kind === "usb") {
+      if (
+        this.role === "bridge" &&
+        this.transport.kind === "usb" &&
+        this.#usbHandshakeWakeAttempts < this.maxUsbHandshakeWakeAttempts
+      ) {
+        this.#usbHandshakeWakeAttempts += 1;
         this.#handshakeStartedAt = now;
         this.transport.wakeDevice?.();
         return;
