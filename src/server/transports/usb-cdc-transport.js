@@ -82,8 +82,15 @@ export class UsbCdcTransport extends JsonLineTransport {
     if (linkInfo.isSymbolicLink() || resolved !== devicePath) throw new Error("USB CDC device path must not be a symlink");
     const info = await stat(devicePath);
     if (!info.isCharacterDevice()) throw new Error("USB CDC path is not a character device");
-    await configure(devicePath);
     const handle = await open(devicePath, "r+");
+    try {
+      // macOS may restore the tty default when the device is opened. Keep the
+      // actual Bridge descriptor alive before applying the video-capable rate.
+      await configure(devicePath);
+    } catch (error) {
+      await handle.close().catch(() => {});
+      throw error;
+    }
     const readable = handle.createReadStream({ autoClose: false });
     const writable = handle.createWriteStream({ autoClose: false });
     const transport = new UsbCdcTransport({ handle, readable, writable, devicePath });
