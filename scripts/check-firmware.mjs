@@ -37,6 +37,16 @@ try {
       "ESP32-P4 USB 协议必须结合实际主机流量判断 CDC 已连接",
     );
   }
+  const firmwareAppSource = await readFile(
+    path.join(root, "firmware", "src", "firmware_app.cpp"),
+    "utf8",
+  );
+  if (
+    !firmwareAppSource.includes("kUsbCdcBaudRate = 921'600") ||
+    !firmwareAppSource.includes("Serial.begin(kUsbCdcBaudRate)")
+  ) {
+    throw new Error("Tab5 USB CDC 必须使用足以承载副屏 JPEG 的 921600 速率");
+  }
   if (
     !usbTransport.includes("wake_requested_ = true") ||
     !usbTransport.includes("consumeWakeRequest")

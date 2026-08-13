@@ -8,6 +8,7 @@ import { JsonLineTransport } from "./json-line-transport.js";
 const execFileAsync = promisify(execFile);
 const USB_DEVICE_NAME = /^(?:cu\.usbmodem[a-zA-Z0-9._-]*|ttyACM[0-9]+|ttyUSB[0-9]+)$/;
 const USB_STARTUP_DRAIN_MS = 850;
+export const USB_CDC_BAUD_RATE = 921_600;
 const USB_BINARY_MAGIC = "CDUB";
 const USB_BINARY_HEADER_BYTES = 8;
 const MAX_USB_BINARY_BYTES = DESKTOP_FRAME.headerBytes + DESKTOP_FRAME.maximumPayloadBytes;
@@ -35,7 +36,13 @@ export async function listUsbCdcPorts() {
 async function configureRawTerminal(devicePath) {
   if (!["darwin", "linux"].includes(process.platform)) return;
   const flag = process.platform === "darwin" ? "-f" : "-F";
-  await execFileAsync("stty", [flag, devicePath, "raw", "-echo", "115200"], {
+  await execFileAsync("stty", [
+    flag,
+    devicePath,
+    "raw",
+    "-echo",
+    String(USB_CDC_BAUD_RATE),
+  ], {
     timeout: 3_000,
     windowsHide: true,
   });

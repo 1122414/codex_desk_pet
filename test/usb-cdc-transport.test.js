@@ -5,9 +5,14 @@ import { PassThrough } from "node:stream";
 import { createEnvelope, serializeEnvelope } from "../src/shared/device-protocol.js";
 import {
   encodeUsbBinaryFrame,
+  USB_CDC_BAUD_RATE,
   UsbCdcTransport,
   UsbDeviceManager,
 } from "../src/server/transports/usb-cdc-transport.js";
+
+test("USB CDC uses a video-capable line rate", () => {
+  assert.equal(USB_CDC_BAUD_RATE, 921_600);
+});
 
 class FakeUsbTransport extends EventEmitter {
   constructor(devicePath) {

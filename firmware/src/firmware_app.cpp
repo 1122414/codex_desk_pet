@@ -18,6 +18,7 @@ constexpr std::uint64_t kTelemetryIntervalMs = 30'000;
 constexpr std::uint64_t kResourceRetryMs = 30'000;
 constexpr std::uint64_t kPetRequestSettlingMs = 500;
 constexpr std::uint64_t kWifiProvisioningRestartDelayMs = 750;
+constexpr std::uint32_t kUsbCdcBaudRate = 921'600;
 constexpr DeviceCapabilities kTab5Capabilities{
     true, true, true, true, true, false, true, true, true, true};
 
@@ -110,7 +111,7 @@ void FirmwareApp::setup() {
   esp_log_level_set("*", ESP_LOG_NONE);
   UsbTransport::prepareSerialBuffers();
   auto config = M5.config();
-  config.serial_baudrate = 115200;
+  config.serial_baudrate = kUsbCdcBaudRate;
   config.internal_spk = true;
   config.internal_mic = true;
   config.internal_rtc = true;
@@ -120,7 +121,7 @@ void FirmwareApp::setup() {
   setenv("TZ", "CST-8", 1);
   tzset();
   if (M5.Rtc.isEnabled()) M5.Rtc.setSystemTimeFromRtc();
-  Serial.begin(115200);
+  Serial.begin(kUsbCdcBaudRate);
 
   if (!config_store_.begin()) connection_detail_ = "配置存储初始化失败";
   pairing_secret_ = config_store_.config().pairing_secret;
