@@ -69,15 +69,16 @@ test("desktop display service starts a selected Mac display and reports sent and
   await service.close();
 });
 
-test("desktop display service tears down capture when the device stream is lost", async () => {
+test("desktop display service restores capture when the USB device reconnects", async () => {
   const hub = new FakeHub();
-  const capture = new FakeCapture();
+  const captures = [new FakeCapture(), new FakeCapture()];
+  let captureIndex = 0;
   const service = new DesktopDisplayService({
     hub,
     captureProvider: {
       enabled: true,
       listDisplays: async () => [{ id: "9", name: "Virtual", width: 1280, height: 720, x: 0, y: 0 }],
-      startCapture: async () => capture,
+      startCapture: async () => captures[captureIndex++],
       close() {},
     },
     streamIdFactory: () => "fedcba0987654321",
@@ -91,8 +92,34 @@ test("desktop display service tears down capture when the device stream is lost"
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(service.status().state, "failed");
   assert.equal(service.status().error, "USB 已断开");
-  assert.equal(capture.stopped, true);
+  assert.equal(captures[0].stopped, true);
   assert.equal(hub.stops.length, 0);
+  hub.emit("deviceConnected", { deviceId: "tab5-desk-2", transport: "usb" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(service.status().state, "running");
+  assert.equal(hub.starts.length, 2);
+  assert.equal(captures[1].stopped, false);
+  await service.close();
+});
+
+test("explicitly stopping a desktop display disables reconnect restoration", async () => {
+  const hub = new FakeHub();
+  const service = new DesktopDisplayService({
+    hub,
+    captureProvider: {
+      enabled: true,
+      listDisplays: async () => [{ id: "9", name: "Virtual", width: 1280, height: 720, x: 0, y: 0 }],
+      startCapture: async () => new FakeCapture(),
+      close() {},
+    },
+    streamIdFactory: () => "abcdef1234567890",
+  });
+  await service.start({ deviceId: "tab5-desk-2", displayId: "9" });
+  await service.stop();
+  hub.emit("deviceConnected", { deviceId: "tab5-desk-2", transport: "usb" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(service.status().state, "idle");
+  assert.equal(hub.starts.length, 1);
   await service.close();
 });
 

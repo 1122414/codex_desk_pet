@@ -12,6 +12,8 @@ export class DesktopDisplayService extends EventEmitter {
   #active = null;
   #state = "idle";
   #error = null;
+  #desired = null;
+  #restarting = false;
 
   constructor({ hub, captureProvider, streamIdFactory = createStreamId, now = Date.now } = {}) {
     super();
@@ -30,7 +32,12 @@ export class DesktopDisplayService extends EventEmitter {
       ) return;
       void this.#fail(new Error(details.error || "副屏设备链路已断开"), { stopDevice: false });
     };
+    this.onDeviceConnected = (details) => {
+      if (!["usb", "wifi"].includes(details?.transport)) return;
+      void this.#restartDesired(details?.deviceId);
+    };
     this.hub.on("desktopStreamLost", this.onStreamLost);
+    this.hub.on("deviceConnected", this.onDeviceConnected);
   }
 
   status() {
@@ -68,6 +75,7 @@ export class DesktopDisplayService extends EventEmitter {
       error.code = "DISPLAY_STATE_CONFLICT";
       throw error;
     }
+    if (!this.#restarting) this.#desired = null;
     this.#state = "starting";
     this.#error = null;
     const streamId = this.streamIdFactory();
@@ -117,6 +125,7 @@ export class DesktopDisplayService extends EventEmitter {
       capture.on("captureError", active.onCaptureError);
       capture.once("close", active.onClose);
       this.#active = active;
+      this.#desired = { deviceId, displayId, fps };
       this.#state = "running";
       this.emit("change", this.status());
       return this.status();
@@ -132,6 +141,7 @@ export class DesktopDisplayService extends EventEmitter {
   }
 
   async stop() {
+    this.#desired = null;
     const active = this.#active;
     if (!active) {
       this.#state = "idle";
@@ -159,6 +169,7 @@ export class DesktopDisplayService extends EventEmitter {
   async close() {
     await this.stop().catch(() => {});
     this.hub.off("desktopStreamLost", this.onStreamLost);
+    this.hub.off("deviceConnected", this.onDeviceConnected);
     this.captureProvider.close();
   }
 
@@ -186,6 +197,29 @@ export class DesktopDisplayService extends EventEmitter {
     }
     this.emit("change", this.status());
     this.emit("diagnostic", this.#error);
+  }
+
+  async #restartDesired(deviceId) {
+    const desired = this.#desired;
+    if (
+      this.#restarting ||
+      !desired ||
+      desired.deviceId !== deviceId ||
+      this.#active ||
+      !["idle", "failed"].includes(this.#state)
+    ) return;
+    this.#restarting = true;
+    try {
+      await this.start(desired);
+      this.emit("diagnostic", "USB 副屏已在设备重连后自动恢复");
+    } catch (error) {
+      this.emit(
+        "diagnostic",
+        `副屏自动恢复失败：${String(error?.message || error).slice(0, 300)}`,
+      );
+    } finally {
+      this.#restarting = false;
+    }
   }
 
   #detachCapture(active) {
