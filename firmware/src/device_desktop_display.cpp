@@ -112,7 +112,7 @@ bool DeviceDesktopDisplay::acceptFrame(
   }
   const jpeg_decode_cfg_t decode_config{
       .output_format = JPEG_DECODE_OUT_FORMAT_RGB565,
-      .rgb_order = JPEG_DEC_RGB_ELEMENT_ORDER_BGR,
+      .rgb_order = JPEG_DEC_RGB_ELEMENT_ORDER_RGB,
       .conv_std = JPEG_YUV_RGB_CONV_STD_BT601,
   };
   std::uint32_t output_bytes = 0;
