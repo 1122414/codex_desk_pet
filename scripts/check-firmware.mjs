@@ -142,6 +142,15 @@ try {
   ) {
     throw new Error("Tab5 更多页必须提供音乐歌词、剪贴板、Mac 状态与通知摘要四项工具");
   }
+  if (
+    !tab5Ui.includes("kClipboardScrollFrameIntervalMs = 33") ||
+    !tab5Ui.includes("drawClipboardViewport(snapshot, false)") ||
+    !tab5Ui.includes("pushClipboardViewport()") ||
+    !tab5Ui.includes("pushCanvasRegion(kClipboardViewportLeft)") ||
+    !tab5Ui.includes("pushCanvasRegion(kClipboardViewportRight)")
+  ) {
+    throw new Error("Tab5 剪贴板滚动必须合并到 30 FPS 并仅提交列表区域");
+  }
   const homeSource = tab5Ui.slice(
     tab5Ui.indexOf("void Tab5Ui::drawHome("),
     tab5Ui.indexOf("void Tab5Ui::drawFocusPage("),

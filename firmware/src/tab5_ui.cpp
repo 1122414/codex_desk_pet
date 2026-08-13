@@ -35,6 +35,7 @@ constexpr const char* kQuotePauseMarks[] = {"，", "；", "。", "！", "？"};
 constexpr std::uint64_t kTaskScrollFrameIntervalMs = 33;
 constexpr std::uint64_t kRemotePointerTimeoutMs = 750;
 constexpr std::uint64_t kRemotePointerRenderIntervalMs = 16;
+constexpr std::uint64_t kClipboardScrollFrameIntervalMs = 33;
 constexpr std::uint16_t kBundledPetWidth = 192;
 constexpr std::uint16_t kBundledPetHeight = 208;
 constexpr std::uint8_t kDefaultSpeakerVolume = 102;
@@ -592,6 +593,35 @@ void Tab5Ui::render(
         page_,
         clipboard_scroll_pixels_,
         minute_bucket);
+    if (
+        normal_screen_rendered_ && page_ == UiPage::Clipboard &&
+        clipboard_scroll_pixels_ != rendered_clipboard_scroll_pixels_) {
+      const auto previous_fingerprint = renderFingerprint(
+          snapshot,
+          connection_detail,
+          transfer_progress,
+          voice_recording_,
+          voice_mode_,
+          phone_call_active_,
+          camera_busy_,
+          page_,
+          rendered_clipboard_scroll_pixels_,
+          minute_bucket);
+      if (previous_fingerprint == rendered_fingerprint_) {
+        if (
+            now_ms >= last_clipboard_scroll_render_at_ms_ &&
+            now_ms - last_clipboard_scroll_render_at_ms_ <
+                kClipboardScrollFrameIntervalMs) {
+          return;
+        }
+        drawClipboardViewport(snapshot, false);
+        pushClipboardViewport();
+        rendered_clipboard_scroll_pixels_ = clipboard_scroll_pixels_;
+        last_clipboard_scroll_render_at_ms_ = now_ms;
+        rendered_fingerprint_ = fingerprint;
+        return;
+      }
+    }
     if (normal_screen_rendered_ && fingerprint == rendered_fingerprint_) {
       if (!snapshot.approval.present &&
           !snapshot.companion.awaitingConfirmation() &&
@@ -646,6 +676,8 @@ void Tab5Ui::render(
     normal_screen_rendered_ = true;
     rendered_task_scroll_pixels_ = task_scroll_pixels_;
     last_task_scroll_render_at_ms_ = now_ms;
+    rendered_clipboard_scroll_pixels_ = clipboard_scroll_pixels_;
+    last_clipboard_scroll_render_at_ms_ = now_ms;
   } else {
     normal_screen_rendered_ = false;
     drawPairing(connection_detail);
@@ -2446,6 +2478,13 @@ void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
       clipboard.source == "tiez"
           ? "TieZ 最近 10 条 · 文本与图片 · 点击复制回 Mac"
           : "系统剪贴板临时中转 · 点击复制回 Mac");
+  drawClipboardViewport(snapshot, true);
+}
+
+void Tab5Ui::drawClipboardViewport(
+    const Snapshot& snapshot,
+    const bool draw_footer) {
+  const auto& clipboard = snapshot.assistant.clipboard;
   const auto background = themeBackground(active_theme_);
   const auto panel = themePanel(active_theme_);
   const auto panel_light = themePanelLight(active_theme_);
@@ -2458,6 +2497,12 @@ void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
           kClipboardListArea.height);
   clipboard_scroll_pixels_ = static_cast<std::int16_t>(
       std::min<std::int32_t>(clipboard_scroll_pixels_, maximum_scroll));
+  canvas_.fillRect(
+      kClipboardViewportLeft.x,
+      kClipboardViewportLeft.y,
+      kClipboardViewportLeft.width + kClipboardViewportRight.width,
+      kClipboardViewportLeft.height,
+      background);
   if (count == 0) {
     const Rect empty{210, 246, 860, 230};
     drawThemeCardFrame(empty);
@@ -2589,6 +2634,7 @@ void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
     canvas_.fillRoundRect(1134, kClipboardListArea.y, 7, kClipboardListArea.height, 3, panel_light);
     canvas_.fillRoundRect(1134, thumb_y, 7, thumb_height, 3, accent);
   }
+  if (!draw_footer) return;
   canvas_.setFont(&fonts::efontCN_16);
   if (clipboard.sensitive_hidden) {
     canvas_.fillRoundRect(300, 632, 680, 42, 12, panel_light);
@@ -2610,6 +2656,11 @@ void Tab5Ui::drawClipboardPage(const Snapshot& snapshot) {
         654);
     canvas_.setTextDatum(top_left);
   }
+}
+
+void Tab5Ui::pushClipboardViewport() {
+  pushCanvasRegion(kClipboardViewportLeft);
+  pushCanvasRegion(kClipboardViewportRight);
 }
 
 void Tab5Ui::drawMacStatusPage(const Snapshot& snapshot) {

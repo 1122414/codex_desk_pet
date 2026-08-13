@@ -166,6 +166,8 @@ class Tab5Ui {
   void drawMorePage(const Snapshot& snapshot);
   void drawMusicPage(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawClipboardPage(const Snapshot& snapshot);
+  void drawClipboardViewport(const Snapshot& snapshot, bool draw_footer);
+  void pushClipboardViewport();
   void drawMacStatusPage(const Snapshot& snapshot);
   void drawNotificationsPage(const Snapshot& snapshot);
   void drawWorkStatusPage(const Snapshot& snapshot);
@@ -241,6 +243,8 @@ class Tab5Ui {
   static constexpr Rect kMediaPlayButton{678, 590, 310, 68};
   static constexpr Rect kMediaNextButton{1006, 590, 190, 68};
   static constexpr Rect kClipboardListArea{160, 176, 960, 440};
+  static constexpr Rect kClipboardViewportLeft{160, 176, 490, 440};
+  static constexpr Rect kClipboardViewportRight{650, 176, 492, 440};
   static constexpr std::int16_t kClipboardRowStride = 112;
   static constexpr Rect kEventCard{48, 100, 1184, 584};
   static constexpr Rect kTaskListArea{464, 288, 758, 390};
@@ -310,6 +314,8 @@ class Tab5Ui {
   std::int16_t clipboard_touch_start_y_ = 0;
   std::int16_t clipboard_scroll_start_pixels_ = 0;
   std::int16_t clipboard_scroll_pixels_ = 0;
+  std::int16_t rendered_clipboard_scroll_pixels_ = -1;
+  std::uint64_t last_clipboard_scroll_render_at_ms_ = 0;
   std::array<ClipboardThumbnail, 10> clipboard_thumbnails_{};
   std::size_t clipboard_thumbnail_count_ = 0;
   ClipboardThumbnail clipboard_thumbnail_transfer_{};
