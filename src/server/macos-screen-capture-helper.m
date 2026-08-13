@@ -98,6 +98,11 @@ static dispatch_source_t activePointerTimer = nil;
 @end
 
 static PointerShieldPanel *activePointerPanel = nil;
+static CFMachPortRef activePointerEventTap = NULL;
+static CFRunLoopSourceRef activePointerEventSource = NULL;
+static CGRect activePointerQuartzBounds = {{0, 0}, {0, 0}};
+static BOOL activePointerButtonCaptured = NO;
+static NSInteger activePointerButtons = 0;
 
 @implementation CaptureOutput
 
@@ -301,6 +306,69 @@ static void InstallPointerShield(NSScreen *screen) {
   [activePointerPanel orderFrontRegardless];
 }
 
+static CGEventRef FilterPointerClick(
+    CGEventTapProxy proxy,
+    CGEventType type,
+    CGEventRef event,
+    void *userInfo) {
+  (void)proxy;
+  (void)userInfo;
+  if (
+      type == kCGEventTapDisabledByTimeout ||
+      type == kCGEventTapDisabledByUserInput) {
+    if (activePointerEventTap != NULL) {
+      CGEventTapEnable(activePointerEventTap, true);
+    }
+    return event;
+  }
+  const CGPoint location = CGEventGetLocation(event);
+  const BOOL inside = CGRectContainsPoint(activePointerQuartzBounds, location) &&
+      location.x < CGRectGetMaxX(activePointerQuartzBounds) &&
+      location.y < CGRectGetMaxY(activePointerQuartzBounds);
+  if (type == kCGEventLeftMouseDown && inside) {
+    activePointerButtonCaptured = YES;
+    activePointerButtons = 1;
+    return NULL;
+  }
+  if (type == kCGEventLeftMouseUp && activePointerButtonCaptured) {
+    activePointerButtonCaptured = NO;
+    activePointerButtons = 0;
+    return NULL;
+  }
+  return event;
+}
+
+static BOOL InstallPointerEventFilter(NSScreen *screen) {
+  NSScreen *main = NSScreen.screens.firstObject;
+  if (main == nil) return NO;
+  activePointerQuartzBounds = CGRectMake(
+      NSMinX(screen.frame),
+      NSMaxY(main.frame) - NSMaxY(screen.frame),
+      NSWidth(screen.frame),
+      NSHeight(screen.frame));
+  const CGEventMask mask =
+      CGEventMaskBit(kCGEventLeftMouseDown) |
+      CGEventMaskBit(kCGEventLeftMouseUp);
+  activePointerEventTap = CGEventTapCreate(
+      kCGSessionEventTap,
+      kCGHeadInsertEventTap,
+      kCGEventTapOptionDefault,
+      mask,
+      FilterPointerClick,
+      NULL);
+  if (activePointerEventTap == NULL) {
+    if (@available(macOS 10.15, *)) CGRequestListenEventAccess();
+    return NO;
+  }
+  activePointerEventSource = CFMachPortCreateRunLoopSource(
+      kCFAllocatorDefault, activePointerEventTap, 0);
+  if (activePointerEventSource == NULL) return NO;
+  CFRunLoopAddSource(
+      CFRunLoopGetMain(), activePointerEventSource, kCFRunLoopCommonModes);
+  CGEventTapEnable(activePointerEventTap, true);
+  return YES;
+}
+
 static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
   NSScreen *screen = ScreenForDisplayID(displayID);
   if (screen == nil) {
@@ -314,6 +382,10 @@ static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
     exit(1);
   }
   InstallPointerShield(screen);
+  if (!InstallPointerEventFilter(screen)) {
+    WriteError(@"请在 macOS 系统设置的输入监控中允许 Codex Desk 副屏，然后重新连接鼠标");
+    exit(1);
+  }
   if (!WriteAll("{\"type\":\"ready\"}\n", 17)) exit(0);
 
   __block NSInteger lastX = 0;
@@ -342,7 +414,7 @@ static void MonitorPointer(CGDirectDisplayID displayID, NSInteger fps) {
       y = (NSInteger)floor(NSMaxY(bounds) - location.y);
       x = MAX(0, MIN(1279, x));
       y = MAX(0, MIN(719, y));
-      buttons = ([NSEvent pressedMouseButtons] & 1U) != 0 ? 1 : 0;
+      buttons = activePointerButtons;
     }
     const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     const BOOL keepAlive = inside && now - lastSentAt >= 0.25;
