@@ -78,7 +78,7 @@ test("device and bridge mutually authenticate before the encrypted initial snaps
 
 for (const transportKind of ["usb", "wifi"]) {
   test(`authenticated ${transportKind} sessions send encrypted desktop frames outside the reliable JSON queue`, async (t) => {
-    const { bridge, device, transports } = createSessions({ transportKind });
+    const { bridge, device, transports, clock } = createSessions({ transportKind });
     t.after(() => {
       bridge.close();
       device.close();
@@ -88,6 +88,8 @@ for (const transportKind of ["usb", "wifi"]) {
       binary = Buffer.from(frame);
       return true;
     };
+    const wireTypes = [];
+    transports.right.on("message", (envelope) => wireTypes.push(envelope.type));
     bridge.start({ autoTick: false });
     device.start({ autoTick: false });
     await waitFor(() => bridge.ready && device.ready && bridge.pendingAcknowledgements === 0);
@@ -109,6 +111,21 @@ for (const transportKind of ["usb", "wifi"]) {
     }, bridge.sessionId);
     assert.deepEqual(decoded.jpeg, jpeg);
     assert.equal(bridge.pendingAcknowledgements, 0);
+
+    wireTypes.length = 0;
+    for (let second = 1; second <= 6; second += 1) {
+      clock.value += 1_000;
+      bridge.sendDesktopFrame({
+        jpeg,
+        streamId: "1234567890abcdef",
+        frameId: second + 1,
+        width: 1280,
+        height: 720,
+      });
+      bridge.tick(clock.value);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(wireTypes.includes("heartbeat"));
   });
 }
 

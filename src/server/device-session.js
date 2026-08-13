@@ -268,9 +268,10 @@ export class DeviceSession extends EventEmitter {
       flags,
       sessionId: this.sessionId,
     }, this.#encryptionContext("outgoing"));
-    const sent = this.transport.sendBinary(frame);
-    if (sent) this.lastSentAt = this.now();
-    return sent;
+    // Binary display frames are not part of the reliable protocol and the
+    // device does not count them as connection heartbeats. Keep JSON
+    // heartbeats running even while the display stream is continuously busy.
+    return this.transport.sendBinary(frame);
   }
 
   requestResource(petId, sha256 = null) {
