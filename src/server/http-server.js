@@ -320,6 +320,7 @@ export class DeskHttpServer {
           },
         },
         devices: this.deviceHub?.listDevices() ?? [],
+        deviceSessions: this.deviceHub?.sessionDiagnostics?.() ?? [],
       });
       return;
     }

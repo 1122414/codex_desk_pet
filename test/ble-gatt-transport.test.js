@@ -62,7 +62,7 @@ test("BLE GATT transport carries a complete protocol envelope across fragments",
   const received = new Promise((resolve) => right.once("message", resolve));
   left.send(message);
   assert.deepEqual(await received, message);
-  assert.ok(adapters.left.writes.every(({ options }) => options.withoutResponse === false));
+  assert.ok(adapters.left.writes.every(({ options }) => options.withoutResponse === true));
 
   const writeCount = adapters.left.writes.length;
   const heartbeat = createEnvelope({
@@ -77,4 +77,18 @@ test("BLE GATT transport carries a complete protocol envelope across fragments",
   assert.ok(adapters.left.writes
     .slice(writeCount)
     .every(({ options }) => options.withoutResponse === true));
+
+  const commandWriteCount = adapters.left.writes.length;
+  const command = createEnvelope({
+    sequence: 3,
+    type: "command",
+    payload: { command: "media.control", commandId: "ble-command-0001", action: "next" },
+    id: "ble-command-0001",
+  });
+  const commandReceived = new Promise((resolve) => right.once("message", resolve));
+  left.send(command);
+  assert.deepEqual(await commandReceived, command);
+  assert.ok(adapters.left.writes
+    .slice(commandWriteCount)
+    .every(({ options }) => options.withoutResponse === false));
 });

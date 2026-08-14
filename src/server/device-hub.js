@@ -307,6 +307,19 @@ export class DeviceHub extends EventEmitter {
     });
   }
 
+  sessionDiagnostics() {
+    return [...this.#sessions].map((session) => ({
+      deviceId: session.deviceId,
+      transport: session.transport.kind,
+      state: session.state,
+      ready: session.ready,
+      pendingAcknowledgements: session.pendingAcknowledgements,
+      queuedMessages: session.queuedMessages,
+      lastReceivedAt: session.lastReceivedAt,
+      lastSentAt: session.lastSentAt,
+    }));
+  }
+
   primaryCameraDeviceId() {
     return this.#cameraSessions()[0]?.deviceId ?? null;
   }
