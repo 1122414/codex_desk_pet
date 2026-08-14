@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   MacosScreenCapture,
   parseMacDisplayList,
+  spawnMacPointerThroughLaunchd,
 } from "../src/server/macos-screen-capture.js";
 
 class FakeCaptureChild extends EventEmitter {
@@ -124,6 +125,57 @@ test("macOS mouse helper parses bounded pointer events without capturing frames"
   pointer.stop();
   await closePromise;
   assert.equal(child.killed, true);
+});
+
+test("macOS mouse helper uses an independent launchd job and cleans it up", async () => {
+  const calls = [];
+  const streams = new Map();
+  const removed = [];
+  const child = await spawnMacPointerThroughLaunchd(
+    "/tmp/CodexDeskScreenCapture.app/Contents/MacOS/CodexDeskScreenCapture",
+    ["--pointer", "7", "45"],
+    {
+      label: "com.codex-desk.pointer.test",
+      uid: 501,
+      makeTempDirectory: async () => "/tmp/codex-desk-pointer-test",
+      makeFifos: async (paths) => calls.push(["mkfifo", ...paths]),
+      openReadStream: (file) => {
+        const stream = new PassThrough();
+        streams.set(file, stream);
+        return stream;
+      },
+      runLaunchctl: async (args) => {
+        calls.push(args);
+        if (args[0] === "print") return { stdout: "state = running\n\tpid = 4321\n" };
+        return { stdout: "" };
+      },
+      removeDirectory: async (directory) => removed.push(directory),
+      isProcessAlive: () => true,
+    },
+  );
+
+  assert.deepEqual(calls.slice(0, 4), [
+    ["mkfifo", "/tmp/codex-desk-pointer-test/stdout", "/tmp/codex-desk-pointer-test/stderr"],
+    ["remove", "com.codex-desk.pointer.test"],
+    [
+      "submit",
+      "-l", "com.codex-desk.pointer.test",
+      "-o", "/tmp/codex-desk-pointer-test/stdout",
+      "-e", "/tmp/codex-desk-pointer-test/stderr",
+      "--",
+      "/tmp/CodexDeskScreenCapture.app/Contents/MacOS/CodexDeskScreenCapture",
+      "--pointer", "7", "45",
+    ],
+    ["print", "gui/501/com.codex-desk.pointer.test"],
+  ]);
+  assert.equal(child.stdout, streams.get("/tmp/codex-desk-pointer-test/stdout"));
+  assert.equal(child.stderr, streams.get("/tmp/codex-desk-pointer-test/stderr"));
+
+  const exitPromise = once(child, "exit");
+  assert.equal(child.kill("SIGTERM"), true);
+  assert.deepEqual(await exitPromise, [null, "SIGTERM"]);
+  assert.deepEqual(calls.at(-1), ["remove", "com.codex-desk.pointer.test"]);
+  assert.deepEqual(removed, ["/tmp/codex-desk-pointer-test"]);
 });
 
 test("macOS screen capture rejects unsafe parameters before spawning", async () => {

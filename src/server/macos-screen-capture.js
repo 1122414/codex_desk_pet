@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { createReadStream } from "node:fs";
 import {
   access,
   chmod,
+  mkdtemp,
   mkdir,
   readFile,
   rename,
@@ -22,6 +24,7 @@ const helperSource = fileURLToPath(new URL("./macos-screen-capture-helper.m", im
 const helperBundleName = "CodexDeskScreenCapture.app";
 const helperExecutableName = "CodexDeskScreenCapture";
 const helperBundleIdentifier = "com.codex-desk.bridge.screen-capture";
+const pointerLaunchdLabel = "com.codex-desk.pointer";
 
 async function exists(file) {
   try {
@@ -193,6 +196,134 @@ function boundedText(value, fallback, maximum = 120) {
   const normalized = value.trim();
   if (!normalized || /[\u0000-\u001f\u007f]/.test(normalized)) return fallback;
   return Array.from(normalized).slice(0, maximum).join("");
+}
+
+class LaunchdPointerChild extends EventEmitter {
+  #closed = false;
+  #stopping = false;
+  #watchTimer = null;
+
+  constructor({
+    label,
+    pid,
+    stdout,
+    stderr,
+    directory,
+    runLaunchctl,
+    removeDirectory,
+    isProcessAlive,
+  }) {
+    super();
+    this.label = label;
+    this.pid = pid;
+    this.stdout = stdout;
+    this.stderr = stderr;
+    this.directory = directory;
+    this.runLaunchctl = runLaunchctl;
+    this.removeDirectory = removeDirectory;
+    this.isProcessAlive = isProcessAlive;
+    this.onStreamError = (error) => {
+      setImmediate(() => {
+        if (this.#closed) return;
+        this.emit("error", error);
+        void this.#remove(1, null);
+      });
+    };
+    stdout.once("error", this.onStreamError);
+    stderr.once("error", this.onStreamError);
+    this.#watchTimer = setInterval(() => {
+      if (this.#closed || this.#stopping) return;
+      if (!this.isProcessAlive(this.pid)) void this.#remove(1, null);
+    }, 500);
+    this.#watchTimer.unref?.();
+  }
+
+  kill(signal = "SIGTERM") {
+    if (this.#closed || this.#stopping) return false;
+    this.#stopping = true;
+    void this.#remove(null, signal);
+    return true;
+  }
+
+  async #remove(code, signal) {
+    if (this.#closed) return;
+    this.#closed = true;
+    clearInterval(this.#watchTimer);
+    await this.runLaunchctl(["remove", this.label]).catch(() => {});
+    this.stdout.off("error", this.onStreamError);
+    this.stderr.off("error", this.onStreamError);
+    this.stdout.destroy();
+    this.stderr.destroy();
+    await this.removeDirectory(this.directory).catch(() => {});
+    this.emit("exit", code, signal);
+  }
+}
+
+export async function spawnMacPointerThroughLaunchd(binary, args, {
+  label = pointerLaunchdLabel,
+  uid = process.getuid?.(),
+  makeTempDirectory = () => mkdtemp(path.join(os.tmpdir(), "codex-desk-pointer-")),
+  makeFifos = (paths) => execFileAsync("/usr/bin/mkfifo", paths),
+  openReadStream = (file) => createReadStream(file),
+  runLaunchctl = (launchctlArgs) => execFileAsync(
+    "/bin/launchctl",
+    launchctlArgs,
+    { encoding: "utf8", maxBuffer: 64 * 1024, timeout: 5_000 },
+  ),
+  removeDirectory = (directory) => rm(directory, { recursive: true, force: true }),
+  isProcessAlive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+} = {}) {
+  if (!Number.isInteger(uid) || uid < 0) {
+    throw new Error("无法确定 Mac 鼠标辅助程序的用户会话");
+  }
+  const directory = await makeTempDirectory();
+  const stdoutPath = path.join(directory, "stdout");
+  const stderrPath = path.join(directory, "stderr");
+  let stdout;
+  let stderr;
+  try {
+    await makeFifos([stdoutPath, stderrPath]);
+    stdout = openReadStream(stdoutPath);
+    stderr = openReadStream(stderrPath);
+    await runLaunchctl(["remove", label]).catch(() => {});
+    await runLaunchctl([
+      "submit",
+      "-l", label,
+      "-o", stdoutPath,
+      "-e", stderrPath,
+      "--",
+      binary,
+      ...args,
+    ]);
+    const result = await runLaunchctl(["print", `gui/${uid}/${label}`]);
+    const pid = Number(/^\s*pid = ([1-9][0-9]*)\s*$/m.exec(result.stdout)?.[1]);
+    if (!Number.isSafeInteger(pid)) {
+      throw new Error("无法读取 Mac 鼠标辅助程序进程");
+    }
+    return new LaunchdPointerChild({
+      label,
+      pid,
+      stdout,
+      stderr,
+      directory,
+      runLaunchctl,
+      removeDirectory,
+      isProcessAlive,
+    });
+  } catch (error) {
+    await runLaunchctl(["remove", label]).catch(() => {});
+    stdout?.destroy();
+    stderr?.destroy();
+    await removeDirectory(directory).catch(() => {});
+    throw error;
+  }
 }
 
 export function parseMacDisplayList(output) {
@@ -517,7 +648,7 @@ export class MacosScreenCapture {
     spawnCapture = (binary, args) => spawn(binary, args, {
       stdio: ["ignore", "pipe", "pipe"],
     }),
-    spawnPointer = null,
+    spawnPointer = process.platform === "darwin" ? spawnMacPointerThroughLaunchd : null,
   } = {}) {
     this.enabled = enabled;
     this.buildHelper = buildHelper;
@@ -586,7 +717,7 @@ export class MacosScreenCapture {
       throw new TypeError("鼠标接入参数无效");
     }
     const binary = await this.buildHelper();
-    const child = this.spawnPointer(binary, ["--pointer", displayId, String(fps)]);
+    const child = await this.spawnPointer(binary, ["--pointer", displayId, String(fps)]);
     const pointer = new MacPointerProcess(child);
     this.#pointers.add(pointer);
     pointer.once("close", () => this.#pointers.delete(pointer));
