@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { DeviceSession } from "../src/server/device-session.js";
-import { DeviceHub } from "../src/server/device-hub.js";
+import { compactDesktopAssistant, DeviceHub } from "../src/server/device-hub.js";
 import {
   DeviceCredentialRepository,
   PairingCodeManager,
@@ -25,6 +25,61 @@ const passthroughDeviceConverter = async ({ data }) => ({
   data: Buffer.from(data),
   sha256: "a".repeat(64),
   bytes: data.length,
+});
+
+test("BLE assistant snapshot keeps live data while removing low-priority payload", () => {
+  const assistant = {
+    weather: {
+      hourly: Array.from({ length: 4 }, (_, index) => ({
+        time: index,
+        temperatureC: 20 + index,
+        weatherCode: 1,
+      })),
+    },
+    media: {
+      album: "专辑",
+      lyricLines: Array.from({ length: 5 }, (_, index) => ({
+        startMs: index * 1_000,
+        text: "歌词".repeat(30),
+        active: index === 2,
+      })),
+    },
+    clipboard: {
+      items: Array.from({ length: 3 }, (_, index) => ({
+        id: String(index),
+        preview: `剪贴板 ${index}`,
+      })),
+    },
+    macStatus: {
+      cpuPercent: 12,
+      memoryPercent: 34,
+      memoryUsedBytes: 1_000,
+      memoryTotalBytes: 2_000,
+      diskPercent: 56,
+      diskFreeBytes: 3_000,
+      batteryPercent: 78,
+      charging: true,
+      ipAddress: "192.0.2.1",
+      uptimeSeconds: 4_000,
+    },
+    notifications: Array.from({ length: 3 }, (_, index) => ({
+      id: String(index),
+      title: `通知 ${index}`,
+      detail: "详情",
+    })),
+  };
+
+  const compacted = compactDesktopAssistant(assistant, { lowBandwidth: true });
+  assert.equal(compacted.weather.hourly.length, 2);
+  assert.equal(compacted.media.album, "");
+  assert.equal(compacted.media.lyricLines.length, 3);
+  assert.equal(Array.from(compacted.media.lyricLines[0].text).length, 36);
+  assert.equal(compacted.clipboard.items.length, 1);
+  assert.equal(compacted.notifications.length, 1);
+  assert.equal(compacted.notifications[0].detail, "");
+  assert.equal(compacted.macStatus.cpuPercent, 12);
+  assert.equal(Object.hasOwn(compacted.macStatus, "memoryUsedBytes"), false);
+  assert.equal(Object.hasOwn(compacted.macStatus, "ipAddress"), false);
 });
 
 test("legacy firmware keeps its task snapshot and does not receive v0.5 assistant fields", async (t) => {

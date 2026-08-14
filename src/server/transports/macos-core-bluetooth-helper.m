@@ -381,12 +381,18 @@ static int SendMediaCommand(NSString *action) {
     return;
   }
   if (![characteristic.UUID isEqual:TransmitUUID()] || !characteristic.isNotifying) return;
+  const BOOL supportsWriteWithoutResponse =
+      (self.receiveCharacteristic.properties & CBCharacteristicPropertyWriteWithoutResponse) != 0;
+  const CBCharacteristicWriteType writeType = supportsWriteWithoutResponse
+      ? CBCharacteristicWriteWithoutResponse
+      : CBCharacteristicWriteWithResponse;
   Emit(@{
     @"type" : @"connected",
     @"id" : peripheral.identifier.UUIDString,
     @"name" : peripheral.name ?: @"Codex Pet",
     @"maximumWriteBytes" :
-        @([peripheral maximumWriteValueLengthForType:CBCharacteristicWriteWithResponse]),
+        @([peripheral maximumWriteValueLengthForType:writeType]),
+    @"writeMode" : supportsWriteWithoutResponse ? @"without-response" : @"with-response",
   });
   [self pumpWrites];
 }
@@ -420,6 +426,11 @@ static int SendMediaCommand(NSString *action) {
           [NSString stringWithFormat:@"BLE write failed: %@", error.localizedDescription],
     });
   }
+  [self pumpWrites];
+}
+
+- (void)peripheralIsReadyToSendWriteWithoutResponse:(CBPeripheral *)peripheral {
+  if (peripheral != self.peripheral) return;
   [self pumpWrites];
 }
 
@@ -484,6 +495,38 @@ static int SendMediaCommand(NSString *action) {
       self.receiveCharacteristic == nil) {
     return;
   }
+
+  const BOOL supportsWriteWithoutResponse =
+      (self.receiveCharacteristic.properties & CBCharacteristicPropertyWriteWithoutResponse) != 0;
+  if (supportsWriteWithoutResponse) {
+    const NSUInteger maximum = [self.peripheral
+        maximumWriteValueLengthForType:CBCharacteristicWriteWithoutResponse];
+    NSUInteger writes = 0;
+    while (self.pendingWrites.count > 0 &&
+           self.peripheral.canSendWriteWithoutResponse &&
+           writes < 32) {
+      NSData *fragment = self.pendingWrites.firstObject;
+      [self.pendingWrites removeObjectAtIndex:0];
+      if (fragment.length > maximum) {
+        Emit(@{
+          @"type" : @"diagnostic",
+          @"message" : @"BLE fragment exceeds negotiated write size",
+        });
+        continue;
+      }
+      [self.peripheral writeValue:fragment
+                forCharacteristic:self.receiveCharacteristic
+                             type:CBCharacteristicWriteWithoutResponse];
+      writes += 1;
+    }
+    if (self.pendingWrites.count > 0 && self.peripheral.canSendWriteWithoutResponse) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self pumpWrites];
+      });
+    }
+    return;
+  }
+
   NSData *fragment = self.pendingWrites.firstObject;
   [self.pendingWrites removeObjectAtIndex:0];
   const NSUInteger maximum =

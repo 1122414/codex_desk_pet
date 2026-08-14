@@ -187,6 +187,10 @@ export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}
     } : null,
   };
   if (lowBandwidth) {
+    compacted.weather = {
+      ...compacted.weather,
+      hourly: compacted.weather.hourly.slice(0, 2),
+    };
     compacted.media = {
       ...compacted.media,
       album: "",
@@ -194,9 +198,19 @@ export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}
     };
     compacted.clipboard = {
       ...compacted.clipboard,
-      items: compacted.clipboard.items.slice(0, 2),
+      items: compacted.clipboard.items.slice(0, 1),
     };
-    compacted.notifications = compacted.notifications.slice(0, 2).map((notification) => ({
+    compacted.macStatus = {
+      status: compacted.macStatus.status,
+      cpuPercent: compacted.macStatus.cpuPercent,
+      memoryPercent: compacted.macStatus.memoryPercent,
+      diskPercent: compacted.macStatus.diskPercent,
+      batteryPercent: compacted.macStatus.batteryPercent,
+      charging: compacted.macStatus.charging,
+      updatedAt: compacted.macStatus.updatedAt,
+      error: compacted.macStatus.error,
+    };
+    compacted.notifications = compacted.notifications.slice(0, 1).map((notification) => ({
       ...notification,
       detail: "",
     }));
