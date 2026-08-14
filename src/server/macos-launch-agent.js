@@ -53,7 +53,7 @@ export function buildMacosLaunchAgent({
   logDirectory,
   homeDirectory = homedir(),
   path = servicePath(nodePath, codexPath),
-  bleEnabled = "0",
+  bleEnabled = "1",
   label = MACOS_LAUNCH_AGENT_LABEL,
 } = {}) {
   for (const [name, value] of Object.entries({
@@ -246,7 +246,7 @@ export async function installMacosLaunchAgent({
   launchctl = spawnSync,
   start = true,
   copyApplicationRuntime = true,
-  bleEnabled = process.env.CODEX_DESK_BLE ?? "0",
+  bleEnabled = process.env.CODEX_DESK_BLE ?? "1",
   platform = process.platform,
   buildHelper = buildMacBleHelper,
 } = {}) {
