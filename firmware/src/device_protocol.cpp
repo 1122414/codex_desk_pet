@@ -1,5 +1,6 @@
 #include "device_protocol.hpp"
 
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/gcm.h>
@@ -30,6 +31,29 @@ constexpr std::size_t kDesktopFrameTagOffset = 40;
 constexpr std::size_t kDesktopFrameHeaderBytes = 56;
 constexpr std::size_t kMaximumDesktopJpegBytes = 512U * 1024U;
 constexpr std::size_t kDesktopCryptoChunkBytes = 4U * 1024U;
+
+class ExternalRamJsonAllocator final : public ArduinoJson::Allocator {
+ public:
+  void* allocate(const std::size_t size) override {
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  }
+
+  void deallocate(void* pointer) override {
+    heap_caps_free(pointer);
+  }
+
+  void* reallocate(void* pointer, const std::size_t size) override {
+    return heap_caps_realloc(
+        pointer,
+        size,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  }
+};
+
+ArduinoJson::Allocator* externalRamJsonAllocator() {
+  static ExternalRamJsonAllocator allocator;
+  return &allocator;
+}
 
 std::uint16_t readBigEndian16(const std::uint8_t* value) {
   return static_cast<std::uint16_t>(
@@ -814,7 +838,10 @@ bool DeviceProtocolClient::requestResource(
 }
 
 void DeviceProtocolClient::onTransportMessage(const String& message) {
-  JsonDocument document;
+  // A valid USB snapshot can approach 12 KiB once TieZ contains ten entries.
+  // Keep the encrypted envelope and decrypted payload documents in PSRAM so
+  // they do not compete with the display stack for scarce internal RAM.
+  JsonDocument document(externalRamJsonAllocator());
   const auto error = deserializeJson(document, message);
   if (error || !document.is<JsonObject>()) {
     return;
@@ -846,7 +873,7 @@ void DeviceProtocolClient::onTransportMessage(const String& message) {
     sendError("INVALID_SESSION");
     return;
   }
-  JsonDocument plaintext_document;
+  JsonDocument plaintext_document(externalRamJsonAllocator());
   if (state_ == State::Ready && !handshake) {
     if (!encrypted) {
       sendError("ENCRYPTION_REQUIRED");

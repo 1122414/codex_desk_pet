@@ -18,18 +18,30 @@ static const char *MediaRemotePath =
 static volatile sig_atomic_t SupervisedChildPid = -1;
 static volatile sig_atomic_t PendingSignal = 0;
 
+static void ForceSupervisedChildExit(int signalNumber) {
+  (void)signalNumber;
+  if (SupervisedChildPid > 0) kill(SupervisedChildPid, SIGKILL);
+}
+
 static void ForwardSignal(int signalNumber) {
   PendingSignal = signalNumber;
-  if (SupervisedChildPid > 0) kill(SupervisedChildPid, signalNumber);
+  if (SupervisedChildPid > 0) {
+    kill(SupervisedChildPid, signalNumber);
+    alarm(3);
+  }
 }
 
 static int SuperviseBridge(const char *nodePath, const char *entryPath) {
   struct sigaction action = {};
   action.sa_handler = ForwardSignal;
   sigemptyset(&action.sa_mask);
+  struct sigaction forceAction = {};
+  forceAction.sa_handler = ForceSupervisedChildExit;
+  sigemptyset(&forceAction.sa_mask);
   if (sigaction(SIGINT, &action, NULL) != 0 ||
       sigaction(SIGTERM, &action, NULL) != 0 ||
-      sigaction(SIGHUP, &action, NULL) != 0) {
+      sigaction(SIGHUP, &action, NULL) != 0 ||
+      sigaction(SIGALRM, &forceAction, NULL) != 0) {
     fprintf(stderr, "Codex Desk signal setup failed: %s\n", strerror(errno));
     return EXIT_FAILURE;
   }
@@ -56,6 +68,7 @@ static int SuperviseBridge(const char *nodePath, const char *entryPath) {
     return EXIT_FAILURE;
   }
   SupervisedChildPid = -1;
+  alarm(0);
   if (WIFEXITED(status)) return WEXITSTATUS(status);
   if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
   return EXIT_FAILURE;
