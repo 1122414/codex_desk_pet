@@ -12,6 +12,7 @@ import { DeviceSession } from "./device-session.js";
 import { PairingCodeManager } from "./device-credential-repository.js";
 
 const TRANSPORT_PRIORITY = Object.freeze({ usb: 3, wifi: 2, ble: 1, memory: 0 });
+const BLE_MEDIA_PROGRESS_BUCKET_MS = 5_000;
 const CARE_PRESENTATIONS = Object.freeze({
   observing: { state: "reviewing", animation: "review" },
   thinking: { state: "reviewing", animation: "review" },
@@ -38,6 +39,38 @@ function compactDeviceMediaText(value, maximumLength) {
     .replace(/\s+/gu, " ")
     .trim();
   return Array.from(normalized).slice(0, maximumLength).join("");
+}
+
+function bleSnapshotSignature(snapshot) {
+  const assistant = snapshot.assistant ?? {};
+  const media = assistant.media ?? {};
+  const focus = assistant.focus ?? {};
+  const progressBucket = Number.isFinite(media.positionMs)
+    ? Math.floor(media.positionMs / BLE_MEDIA_PROGRESS_BUCKET_MS) * BLE_MEDIA_PROGRESS_BUCKET_MS
+    : media.positionMs;
+  const focusBucket = Number.isFinite(focus.remainingMs)
+    ? Math.floor(focus.remainingMs / BLE_MEDIA_PROGRESS_BUCKET_MS) * BLE_MEDIA_PROGRESS_BUCKET_MS
+    : focus.remainingMs;
+  return JSON.stringify({
+    ...snapshot,
+    revision: 0,
+    emittedAt: 0,
+    clock: snapshot.clock ? { ...snapshot.clock, unixMs: 0 } : snapshot.clock,
+    telemetry: snapshot.telemetry
+      ? { ...snapshot.telemetry, lastSeenAt: 0 }
+      : snapshot.telemetry,
+    assistant: {
+      ...assistant,
+      focus: { ...focus, remainingMs: focusBucket },
+      media: { ...media, positionMs: progressBucket, updatedAt: 0 },
+      clipboard: assistant.clipboard
+        ? { ...assistant.clipboard, updatedAt: 0 }
+        : assistant.clipboard,
+      macStatus: assistant.macStatus
+        ? { ...assistant.macStatus, updatedAt: 0 }
+        : assistant.macStatus,
+    },
+  });
 }
 
 export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}) {
@@ -227,6 +260,7 @@ export class DeviceHub extends EventEmitter {
   #desktopStreams = new Map();
   #pointerInputs = new Map();
   #clipboardThumbnailSyncs = new WeakMap();
+  #bleSnapshotSignatures = new WeakMap();
   #started = false;
 
   constructor({
@@ -604,6 +638,12 @@ export class DeviceHub extends EventEmitter {
       }
       this.credentials.touch(deviceId, Date.now(), deviceInfo)
         .catch((error) => this.emit("diagnostic", error.message));
+      if (session.transport.kind === "ble") {
+        this.#bleSnapshotSignatures.set(
+          session,
+          bleSnapshotSignature(this.#deviceSnapshot(this.store.snapshot(), session)),
+        );
+      }
       this.emit("deviceConnected", { deviceId, transport: transport.kind });
       this.#scheduleClipboardThumbnails(session, this.store.snapshot());
     });
@@ -686,6 +726,7 @@ export class DeviceHub extends EventEmitter {
     });
     session.on("closed", () => {
       this.#sessions.delete(session);
+      this.#bleSnapshotSignatures.delete(session);
       for (const [commandId, pending] of this.#pendingCameraCommands) {
         if (pending.session !== session) continue;
         this.#pendingCameraCommands.delete(commandId);
@@ -1100,7 +1141,13 @@ export class DeviceHub extends EventEmitter {
       const priority = TRANSPORT_PRIORITY[session.transport.kind] ?? -1;
       const hasFasterLink = (highestPriorities.get(session.deviceId) ?? -1) > priority;
       if (session.transport.kind === "ble" && hasFasterLink) continue;
-      session.sendSnapshot(this.#deviceSnapshot(snapshot, session));
+      const deviceSnapshot = this.#deviceSnapshot(snapshot, session);
+      if (session.transport.kind === "ble") {
+        const signature = bleSnapshotSignature(deviceSnapshot);
+        if (this.#bleSnapshotSignatures.get(session) === signature) continue;
+        this.#bleSnapshotSignatures.set(session, signature);
+      }
+      session.sendSnapshot(deviceSnapshot);
       this.#scheduleClipboardThumbnails(session, snapshot);
     }
   }

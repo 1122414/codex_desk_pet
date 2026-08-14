@@ -82,6 +82,73 @@ test("BLE assistant snapshot keeps live data while removing low-priority payload
   assert.equal(Object.hasOwn(compacted.macStatus, "ipAddress"), false);
 });
 
+test("BLE snapshots skip progress-only refreshes while keeping song and lyric changes immediate", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-ble-snapshot-"));
+  await mkdir(path.join(root, "pets"));
+  const secret = "7".repeat(64);
+  const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));
+  await credentials.pair({ deviceId: "tab5-ble-snapshot", secret });
+  const store = new DeskStore();
+  const hub = new DeviceHub({
+    store,
+    bridge: { decideApproval: async () => null },
+    catalog: new PetCatalog(path.join(root, "pets"), {
+      deviceAssetConverter: passthroughDeviceConverter,
+    }),
+    settings: new SettingsRepository(path.join(root, "settings.json")),
+    credentials,
+  });
+  await hub.start();
+  t.after(() => hub.close());
+
+  const transports = createMemoryTransportPair({ kind: "ble" });
+  const bridgeSession = hub.attachTransport(transports.left);
+  const device = new DeviceSession({
+    role: "device",
+    transport: transports.right,
+    deviceId: "tab5-ble-snapshot",
+    secret,
+    deviceInfo: createDeviceInfo({ firmwareVersion: "0.5.0" }),
+  });
+  t.after(() => device.close());
+  const snapshots = [];
+  device.on("snapshot", (snapshot) => snapshots.push(snapshot));
+  device.start();
+  await waitFor(() => bridgeSession.ready && device.ready && snapshots.length === 1);
+
+  store.setAssistant({
+    media: {
+      status: "playing",
+      title: "第一首歌",
+      artist: "歌手",
+      durationMs: 180_000,
+      positionMs: 1_000,
+      lyricsStatus: "synced",
+      lyricLines: [{ startMs: 0, text: "第一句", active: true }],
+      updatedAt: 1_000,
+    },
+  });
+  await waitFor(() => snapshots.at(-1)?.assistant?.media?.title === "第一首歌");
+  const afterSongChange = snapshots.length;
+
+  store.setAssistant({ media: { positionMs: 2_500, updatedAt: 2_500 } });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(snapshots.length, afterSongChange);
+
+  store.setAssistant({ media: { positionMs: 5_100, updatedAt: 5_100 } });
+  await waitFor(() => snapshots.length === afterSongChange + 1);
+  assert.equal(snapshots.at(-1).assistant.media.positionMs, 5_100);
+
+  store.setAssistant({
+    media: {
+      positionMs: 5_500,
+      lyricLines: [{ startMs: 5_000, text: "第二句", active: true }],
+      updatedAt: 5_500,
+    },
+  });
+  await waitFor(() => snapshots.at(-1)?.assistant?.media?.lyricLines?.[0]?.text === "第二句");
+});
+
 test("legacy firmware keeps its task snapshot and does not receive v0.5 assistant fields", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-legacy-"));
   await mkdir(path.join(root, "pets"));

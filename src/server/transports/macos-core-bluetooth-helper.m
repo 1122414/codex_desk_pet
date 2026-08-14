@@ -14,6 +14,8 @@ extern char **environ;
 
 static const char *MediaRemotePath =
     "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote";
+static const NSUInteger WriteWithoutResponseBurst = 4;
+static const int64_t WriteWithoutResponsePauseNanoseconds = 12 * NSEC_PER_MSEC;
 
 static volatile sig_atomic_t SupervisedChildPid = -1;
 static volatile sig_atomic_t PendingSignal = 0;
@@ -230,6 +232,7 @@ static int SendMediaCommand(NSString *action) {
 @property(nonatomic, strong) NSMutableArray<NSDictionary<NSString *, id> *> *pendingWrites;
 @property(nonatomic, strong) NSMutableData *inputBuffer;
 @property(nonatomic) BOOL writeInFlight;
+@property(nonatomic) BOOL writeWithoutResponsePacing;
 @property(nonatomic) BOOL shuttingDown;
 @end
 
@@ -496,6 +499,7 @@ static int SendMediaCommand(NSString *action) {
 
 - (void)pumpWrites {
   if (self.writeInFlight ||
+      self.writeWithoutResponsePacing ||
       self.pendingWrites.count == 0 ||
       self.peripheral.state != CBPeripheralStateConnected ||
       self.receiveCharacteristic == nil) {
@@ -513,7 +517,7 @@ static int SendMediaCommand(NSString *action) {
     NSUInteger writes = 0;
     while (self.pendingWrites.count > 0 &&
            self.peripheral.canSendWriteWithoutResponse &&
-           writes < 32) {
+           writes < WriteWithoutResponseBurst) {
       entry = self.pendingWrites.firstObject;
       if (![entry[@"withoutResponse"] boolValue]) break;
       NSData *fragment = entry[@"data"];
@@ -530,15 +534,15 @@ static int SendMediaCommand(NSString *action) {
                              type:CBCharacteristicWriteWithoutResponse];
       writes += 1;
     }
-    entry = self.pendingWrites.firstObject;
-    const BOOL nextUsesWriteWithoutResponse =
-        supportsWriteWithoutResponse && [entry[@"withoutResponse"] boolValue];
-    if (self.pendingWrites.count > 0 &&
-        (!nextUsesWriteWithoutResponse || self.peripheral.canSendWriteWithoutResponse)) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        [self pumpWrites];
-      });
-    }
+    self.writeWithoutResponsePacing = YES;
+    __weak CodexBluetoothBridge *weakSelf = self;
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, WriteWithoutResponsePauseNanoseconds),
+        dispatch_get_main_queue(),
+        ^{
+          weakSelf.writeWithoutResponsePacing = NO;
+          [weakSelf pumpWrites];
+        });
     return;
   }
 
@@ -575,6 +579,7 @@ static int SendMediaCommand(NSString *action) {
   self.transmitCharacteristic = nil;
   [self.pendingWrites removeAllObjects];
   self.writeInFlight = NO;
+  self.writeWithoutResponsePacing = NO;
   if (self.shuttingDown) return;
   dispatch_after(
       dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NSEC_PER_SEC)),
