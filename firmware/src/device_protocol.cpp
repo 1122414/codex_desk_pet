@@ -1876,13 +1876,24 @@ bool DeviceProtocolClient::decryptPayload(
   error = "";
   const String algorithm = input["algorithm"] | "";
   const String nonce_text = input["nonce"] | "";
-  const char* data_text = input["data"] | nullptr;
+  const char* data_text = input["data"].is<const char*>()
+      ? input["data"].as<const char*>()
+      : nullptr;
   const auto data_text_length = data_text == nullptr ? 0U : strlen(data_text);
   const String tag_text = input["tag"] | "";
   if (!(input["encrypted"] | false) || algorithm != kAeadAlgorithm ||
       nonce_text.length() != 16 || data_text_length == 0 ||
       tag_text.length() != 22) {
-    error = "envelope-fields";
+    error = "envelope-fields-e";
+    error += (input["encrypted"] | false) ? '1' : '0';
+    error += "-a";
+    error += String(algorithm.length());
+    error += "-n";
+    error += String(nonce_text.length());
+    error += "-d";
+    error += String(static_cast<unsigned long>(data_text_length));
+    error += "-t";
+    error += String(tag_text.length());
     return false;
   }
   std::vector<std::uint8_t> nonce_bytes;
