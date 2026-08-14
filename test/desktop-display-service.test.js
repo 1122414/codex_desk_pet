@@ -19,9 +19,14 @@ class FakeHub extends EventEmitter {
   transport = "usb";
   effectiveFps = null;
   devices = [];
+  startFailures = 0;
 
   async startPointerInput(deviceId, options) {
     this.starts.push({ deviceId, options });
+    if (this.startFailures > 0) {
+      this.startFailures -= 1;
+      throw new Error("POINTER_ALREADY_ACTIVE");
+    }
     return {
       deviceId,
       streamId: options.streamId,
@@ -134,6 +139,41 @@ test("desktop display service fails over an interrupted USB pointer to an online
   });
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(service.status().state, "running");
+  assert.equal(service.status().transport, "ble");
+  assert.equal(service.status().fps, 15);
+  assert.equal(pointers[0].stopped, true);
+  assert.equal(pointers[1].stopped, false);
+  await service.close();
+});
+
+test("desktop display service retries BLE failover while the device clears its stale USB pointer", async () => {
+  const hub = new FakeHub();
+  hub.devices = [{ deviceId: "tab5-desk-retry", connected: true, transports: ["ble"] }];
+  const pointers = [new FakePointer(), new FakePointer()];
+  let pointerIndex = 0;
+  const service = new DesktopDisplayService({
+    hub,
+    captureProvider: {
+      enabled: true,
+      listDisplays: async () => [{ id: "11", name: "Virtual", width: 1280, height: 720 }],
+      startPointer: async () => pointers[pointerIndex++],
+      close() {},
+    },
+    streamIdFactory: () => pointerIndex === 0 ? "5234567890abcdef" : "6234567890abcdef",
+    restartDelayMs: 5,
+  });
+  await service.start({ deviceId: "tab5-desk-retry", displayId: "11", fps: 45 });
+  hub.transport = "ble";
+  hub.effectiveFps = 15;
+  hub.startFailures = 1;
+  hub.emit("pointerInputLost", {
+    deviceId: "tab5-desk-retry",
+    streamId: "5234567890abcdef",
+    error: "USB 已断开",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(hub.starts.length, 3);
   assert.equal(service.status().state, "running");
   assert.equal(service.status().transport, "ble");
   assert.equal(service.status().fps, 15);

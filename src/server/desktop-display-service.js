@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { DESKTOP_FRAME } from "../shared/device-protocol.js";
 
+const MAX_RESTART_ATTEMPTS = 8;
+
 function createStreamId() {
   let value = "0000000000000000";
   while (value === "0000000000000000") value = randomBytes(8).toString("hex");
@@ -14,22 +16,32 @@ export class DesktopDisplayService extends EventEmitter {
   #error = null;
   #desired = null;
   #restarting = false;
+  #restartTimer = null;
+  #restartAttempts = 0;
 
-  constructor({ hub, captureProvider, streamIdFactory = createStreamId, now = Date.now } = {}) {
+  constructor({
+    hub,
+    captureProvider,
+    streamIdFactory = createStreamId,
+    now = Date.now,
+    restartDelayMs = 1_500,
+  } = {}) {
     super();
-    if (!hub || !captureProvider) {
+    if (!hub || !captureProvider || !Number.isInteger(restartDelayMs) || restartDelayMs < 1) {
       throw new TypeError("DesktopDisplayService requires a device hub and capture provider");
     }
     this.hub = hub;
     this.captureProvider = captureProvider;
     this.streamIdFactory = streamIdFactory;
     this.now = now;
+    this.restartDelayMs = restartDelayMs;
     this.onPointerLost = (details) => {
       if (
         !this.#active ||
         details.deviceId !== this.#active.deviceId ||
         details.streamId !== this.#active.streamId
       ) return;
+      this.#restartAttempts = 0;
       void this.#fail(
         new Error(details.error || "鼠标设备链路已断开"),
         { stopDevice: false },
@@ -42,6 +54,8 @@ export class DesktopDisplayService extends EventEmitter {
     };
     this.onDeviceConnected = (details) => {
       if (!["usb", "wifi", "ble"].includes(details?.transport)) return;
+      this.#clearRestartTimer();
+      this.#restartAttempts = 0;
       void this.#restartDesired(details?.deviceId);
     };
     this.hub.on("pointerInputLost", this.onPointerLost);
@@ -86,7 +100,11 @@ export class DesktopDisplayService extends EventEmitter {
       error.code = "DISPLAY_STATE_CONFLICT";
       throw error;
     }
-    if (!this.#restarting) this.#desired = null;
+    if (!this.#restarting) {
+      this.#clearRestartTimer();
+      this.#restartAttempts = 0;
+      this.#desired = null;
+    }
     this.#state = "starting";
     this.#error = null;
     const streamId = this.streamIdFactory();
@@ -138,6 +156,8 @@ export class DesktopDisplayService extends EventEmitter {
       pointer.once("close", active.onClose);
       this.#active = active;
       this.#desired = { deviceId, displayId, fps };
+      this.#clearRestartTimer();
+      this.#restartAttempts = 0;
       this.#state = "running";
       this.emit("change", this.status());
       return this.status();
@@ -153,6 +173,8 @@ export class DesktopDisplayService extends EventEmitter {
   }
 
   async stop() {
+    this.#clearRestartTimer();
+    this.#restartAttempts = 0;
     this.#desired = null;
     const active = this.#active;
     if (!active) {
@@ -229,9 +251,34 @@ export class DesktopDisplayService extends EventEmitter {
         "diagnostic",
         `鼠标接入自动恢复失败：${String(error?.message || error).slice(0, 300)}`,
       );
+      this.#scheduleRestart(deviceId);
     } finally {
       this.#restarting = false;
     }
+  }
+
+  #scheduleRestart(deviceId) {
+    const desired = this.#desired;
+    const connected = this.hub.listDevices?.()
+      .some((candidate) => candidate.deviceId === deviceId && candidate.connected);
+    if (
+      this.#restartTimer ||
+      !desired ||
+      desired.deviceId !== deviceId ||
+      !connected ||
+      this.#restartAttempts >= MAX_RESTART_ATTEMPTS
+    ) return;
+    this.#restartAttempts += 1;
+    this.#restartTimer = setTimeout(() => {
+      this.#restartTimer = null;
+      void this.#restartDesired(deviceId);
+    }, this.restartDelayMs);
+    this.#restartTimer.unref?.();
+  }
+
+  #clearRestartTimer() {
+    if (this.#restartTimer) clearTimeout(this.#restartTimer);
+    this.#restartTimer = null;
   }
 
   #detachPointer(active) {
