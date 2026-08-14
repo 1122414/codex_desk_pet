@@ -154,7 +154,7 @@ class DeviceProtocolClient {
   void handleReadyMessage(const String& type, JsonObjectConst payload);
   void handleSnapshot(JsonObjectConst payload);
   void sendAck(const String& id, std::uint64_t sequence);
-  void sendError(const String& code);
+  void sendError(const String& code, const String& message = "");
   bool sendEnvelope(
       const String& type,
       const std::function<void(JsonObject)>& payload_writer,
@@ -179,7 +179,8 @@ class DeviceProtocolClient {
       const String& type,
       std::uint64_t sent_at,
       const String& session_id,
-      JsonDocument& plaintext) const;
+      JsonDocument& plaintext,
+      String& error) const;
   String encryptionMaterial(bool outgoing) const;
   String envelopeAdditionalData(
       const String& id,

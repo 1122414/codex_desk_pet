@@ -922,6 +922,7 @@ void DeviceProtocolClient::onTransportMessage(const String& message) {
       startHandshake(millis(), true);
       return;
     }
+    String decryption_error;
     if (!decryptPayload(
             payload,
             id,
@@ -929,8 +930,9 @@ void DeviceProtocolClient::onTransportMessage(const String& message) {
             type,
             sent_at,
             message_session,
-            plaintext_document)) {
-      sendError("DECRYPTION_FAILED");
+            plaintext_document,
+            decryption_error)) {
+      sendError("DECRYPTION_FAILED", decryption_error);
       notifyState(false, "encrypted message rejected");
       startHandshake(millis(), true);
       return;
@@ -1694,10 +1696,15 @@ void DeviceProtocolClient::sendAck(
       false);
 }
 
-void DeviceProtocolClient::sendError(const String& code) {
+void DeviceProtocolClient::sendError(
+    const String& code,
+    const String& message) {
   sendEnvelope(
       "error",
-      [&code](JsonObject payload) { payload["code"] = code; },
+      [&code, &message](JsonObject payload) {
+        payload["code"] = code;
+        if (!message.isEmpty()) payload["message"] = message;
+      },
       false);
 }
 
@@ -1864,7 +1871,9 @@ bool DeviceProtocolClient::decryptPayload(
     const String& type,
     const std::uint64_t sent_at,
     const String& session_id,
-    JsonDocument& plaintext) const {
+    JsonDocument& plaintext,
+    String& error) const {
+  error = "";
   const String algorithm = input["algorithm"] | "";
   const String nonce_text = input["nonce"] | "";
   const char* data_text = input["data"] | nullptr;
@@ -1873,37 +1882,53 @@ bool DeviceProtocolClient::decryptPayload(
   if (!(input["encrypted"] | false) || algorithm != kAeadAlgorithm ||
       nonce_text.length() != 16 || data_text_length == 0 ||
       tag_text.length() != 22) {
+    error = "envelope-fields";
     return false;
   }
   std::vector<std::uint8_t> nonce_bytes;
   std::vector<std::uint8_t> tag;
   ExternalRamBuffer ciphertext;
   std::size_t ciphertext_size = 0;
-  if (!decodeBase64(nonce_text, true, nonce_bytes) ||
-      !decodeBase64ToExternalRam(
+  if (!decodeBase64(nonce_text, true, nonce_bytes)) {
+    error = "nonce-base64";
+    return false;
+  }
+  if (!decodeBase64ToExternalRam(
           data_text,
           data_text_length,
           ciphertext,
-          ciphertext_size) ||
-      !decodeBase64(tag_text, true, tag) ||
-      nonce_bytes.size() != kAeadNonceBytes ||
+          ciphertext_size)) {
+    error = "data-base64-or-psram";
+    return false;
+  }
+  if (!decodeBase64(tag_text, true, tag)) {
+    error = "tag-base64";
+    return false;
+  }
+  if (nonce_bytes.size() != kAeadNonceBytes ||
       tag.size() != kAeadTagBytes) {
+    error = "decoded-length";
     return false;
   }
   std::array<std::uint8_t, kAeadKeyBytes> key{};
   if (!hmacSha256Bytes(secret_, encryptionMaterial(false), key)) {
+    error = "key-derivation";
     return false;
   }
   std::array<std::uint8_t, kAeadNonceBytes> expected_nonce{};
   if (!deriveNonce(key, id, sequence, expected_nonce) ||
       !constantTimeEquals(
           nonce_bytes.data(), expected_nonce.data(), expected_nonce.size())) {
+    error = "nonce-mismatch";
     return false;
   }
   const auto aad = envelopeAdditionalData(
       id, sequence, type, sent_at, session_id);
   auto decrypted = allocateExternalRam(ciphertext_size + 1U);
-  if (!decrypted) return false;
+  if (!decrypted) {
+    error = "plaintext-psram";
+    return false;
+  }
   decrypted.get()[ciphertext_size] = 0;
   int decrypt_result = 0;
   if (!decryptDesktopCiphertext(
@@ -1916,8 +1941,15 @@ bool DeviceProtocolClient::decryptPayload(
           ciphertext_size,
           decrypted.get(),
           decrypt_result) ||
-      deserializeJson(plaintext, decrypted.get(), ciphertext_size) ||
-      !plaintext.is<JsonObject>()) {
+      decrypt_result != 0) {
+    error = "gcm-" + String(decrypt_result);
+    return false;
+  }
+  const auto json_error =
+      deserializeJson(plaintext, decrypted.get(), ciphertext_size);
+  if (json_error || !plaintext.is<JsonObject>()) {
+    error = "json-";
+    error += json_error.c_str();
     return false;
   }
   return true;
