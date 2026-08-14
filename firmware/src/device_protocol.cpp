@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -53,6 +54,21 @@ class ExternalRamJsonAllocator final : public ArduinoJson::Allocator {
 ArduinoJson::Allocator* externalRamJsonAllocator() {
   static ExternalRamJsonAllocator allocator;
   return &allocator;
+}
+
+struct ExternalRamDeleter {
+  void operator()(std::uint8_t* pointer) const {
+    heap_caps_free(pointer);
+  }
+};
+
+using ExternalRamBuffer =
+    std::unique_ptr<std::uint8_t, ExternalRamDeleter>;
+
+ExternalRamBuffer allocateExternalRam(const std::size_t size) {
+  return ExternalRamBuffer(static_cast<std::uint8_t*>(heap_caps_malloc(
+      size,
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
 }
 
 std::uint16_t readBigEndian16(const std::uint8_t* value) {
@@ -262,6 +278,31 @@ bool decodeBase64(
     return false;
   }
   decoded.resize(output_length);
+  return true;
+}
+
+bool decodeBase64ToExternalRam(
+    const char* encoded,
+    const std::size_t encoded_length,
+    ExternalRamBuffer& decoded,
+    std::size_t& decoded_length) {
+  decoded.reset();
+  decoded_length = 0;
+  if (encoded == nullptr || encoded_length == 0) return false;
+  const auto capacity = (encoded_length * 3U) / 4U + 3U;
+  decoded = allocateExternalRam(capacity);
+  if (!decoded) return false;
+  if (mbedtls_base64_decode(
+          decoded.get(),
+          capacity,
+          &decoded_length,
+          reinterpret_cast<const std::uint8_t*>(encoded),
+          encoded_length) != 0 ||
+      decoded_length == 0) {
+    decoded.reset();
+    decoded_length = 0;
+    return false;
+  }
   return true;
 }
 
@@ -878,7 +919,7 @@ void DeviceProtocolClient::onTransportMessage(const String& message) {
     if (!encrypted) {
       sendError("ENCRYPTION_REQUIRED");
       notifyState(false, "plaintext message rejected");
-      startHandshake(millis(), false);
+      startHandshake(millis(), true);
       return;
     }
     if (!decryptPayload(
@@ -891,7 +932,7 @@ void DeviceProtocolClient::onTransportMessage(const String& message) {
             plaintext_document)) {
       sendError("DECRYPTION_FAILED");
       notifyState(false, "encrypted message rejected");
-      startHandshake(millis(), false);
+      startHandshake(millis(), true);
       return;
     }
     payload = plaintext_document.as<JsonObjectConst>();
@@ -1826,18 +1867,24 @@ bool DeviceProtocolClient::decryptPayload(
     JsonDocument& plaintext) const {
   const String algorithm = input["algorithm"] | "";
   const String nonce_text = input["nonce"] | "";
-  const String data_text = input["data"] | "";
+  const char* data_text = input["data"] | nullptr;
+  const auto data_text_length = data_text == nullptr ? 0U : strlen(data_text);
   const String tag_text = input["tag"] | "";
   if (!(input["encrypted"] | false) || algorithm != kAeadAlgorithm ||
-      nonce_text.length() != 16 || data_text.isEmpty() ||
+      nonce_text.length() != 16 || data_text_length == 0 ||
       tag_text.length() != 22) {
     return false;
   }
   std::vector<std::uint8_t> nonce_bytes;
-  std::vector<std::uint8_t> ciphertext;
   std::vector<std::uint8_t> tag;
+  ExternalRamBuffer ciphertext;
+  std::size_t ciphertext_size = 0;
   if (!decodeBase64(nonce_text, true, nonce_bytes) ||
-      !decodeBase64(data_text, false, ciphertext) ||
+      !decodeBase64ToExternalRam(
+          data_text,
+          data_text_length,
+          ciphertext,
+          ciphertext_size) ||
       !decodeBase64(tag_text, true, tag) ||
       nonce_bytes.size() != kAeadNonceBytes ||
       tag.size() != kAeadTagBytes) {
@@ -1855,27 +1902,21 @@ bool DeviceProtocolClient::decryptPayload(
   }
   const auto aad = envelopeAdditionalData(
       id, sequence, type, sent_at, session_id);
-  std::vector<std::uint8_t> decrypted(ciphertext.size() + 1U, 0);
-  mbedtls_gcm_context context;
-  mbedtls_gcm_init(&context);
-  const auto key_result = mbedtls_gcm_setkey(
-      &context, MBEDTLS_CIPHER_ID_AES, key.data(), key.size() * 8U);
-  const auto decrypt_result = key_result == 0
-      ? mbedtls_gcm_auth_decrypt(
-            &context,
-            ciphertext.size(),
-            nonce_bytes.data(),
-            nonce_bytes.size(),
-            reinterpret_cast<const std::uint8_t*>(aad.c_str()),
-            aad.length(),
-            tag.data(),
-            tag.size(),
-            ciphertext.data(),
-            decrypted.data())
-      : key_result;
-  mbedtls_gcm_free(&context);
-  if (decrypt_result != 0 ||
-      deserializeJson(plaintext, decrypted.data(), ciphertext.size()) ||
+  auto decrypted = allocateExternalRam(ciphertext_size + 1U);
+  if (!decrypted) return false;
+  decrypted.get()[ciphertext_size] = 0;
+  int decrypt_result = 0;
+  if (!decryptDesktopCiphertext(
+          key,
+          nonce_bytes.data(),
+          reinterpret_cast<const std::uint8_t*>(aad.c_str()),
+          aad.length(),
+          tag.data(),
+          ciphertext.get(),
+          ciphertext_size,
+          decrypted.get(),
+          decrypt_result) ||
+      deserializeJson(plaintext, decrypted.get(), ciphertext_size) ||
       !plaintext.is<JsonObject>()) {
     return false;
   }
