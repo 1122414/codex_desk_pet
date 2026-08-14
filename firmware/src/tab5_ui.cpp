@@ -3507,14 +3507,14 @@ void Tab5Ui::drawStatus(
     status_color = kRed;
   } else if (!snapshot.bridge_connected) {
     if (snapshot.telemetry.transport == TransportKind::Usb) {
-      status_text = "USB在线 · 重连中";
-      status_color = kOrange;
+      status_text = "USB 在线";
+      status_color = kGreen;
     } else if (snapshot.telemetry.transport == TransportKind::Wifi) {
-      status_text = "Wi-Fi在线 · 重连中";
-      status_color = kOrange;
+      status_text = "Wi-Fi 在线";
+      status_color = kGreen;
     } else if (snapshot.telemetry.transport == TransportKind::Ble) {
-      status_text = "蓝牙在线 · 重连中";
-      status_color = kOrange;
+      status_text = "蓝牙在线";
+      status_color = kGreen;
     } else {
       status_text = "设备离线";
       status_color = kRed;

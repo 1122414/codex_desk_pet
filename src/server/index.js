@@ -368,6 +368,9 @@ bleManager.on("state", (state) => {
 bleManager.on("attached", ({ id, name }) => {
   console.log(`[ble] attached ${name} (${id})`);
 });
+bleManager.on("detached", ({ id, reason }) => {
+  console.warn(`[ble] detached ${id ?? "unknown"}: ${reason ?? "disconnected"}`);
+});
 await bleManager.start();
 
 const server = new DeskHttpServer({

@@ -537,6 +537,51 @@ test("native Tab5 pointer input uses authenticated control events instead of des
   ]);
 });
 
+test("native Tab5 pointer input falls back to BLE at a bounded rate", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-pointer-ble-"));
+  const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));
+  const secret = "6".repeat(64);
+  await credentials.pair({ deviceId: "tab5-pointer-ble", secret });
+  const hub = new DeviceHub({
+    store: new DeskStore(),
+    bridge: { decideApproval: async () => null },
+    catalog: new PetCatalog(path.join(root, "pets"), { deviceAssetConverter: passthroughDeviceConverter }),
+    settings: new SettingsRepository(path.join(root, "settings.json")),
+    credentials,
+  });
+  await hub.start();
+  t.after(() => hub.close());
+
+  const transports = createMemoryTransportPair({ kind: "ble" });
+  const bridgeSession = hub.attachTransport(transports.left);
+  const commands = [];
+  const device = new DeviceSession({
+    role: "device",
+    transport: transports.right,
+    deviceId: "tab5-pointer-ble",
+    secret,
+    commandHandler: async (command) => {
+      commands.push(command);
+      return { streamId: command.streamId, fps: command.fps };
+    },
+  });
+  t.after(() => device.close());
+  device.start();
+  await waitFor(() => bridgeSession.ready && device.ready);
+
+  const streamId = "2123456789abcdef";
+  assert.deepEqual(await hub.startPointerInput("tab5-pointer-ble", { streamId, fps: 45 }), {
+    deviceId: "tab5-pointer-ble",
+    streamId,
+    transport: "ble",
+    width: 1280,
+    height: 720,
+    fps: 15,
+  });
+  assert.equal(commands[0].fps, 15);
+  assert.equal((await hub.stopPointerInput("tab5-pointer-ble", streamId)).stopped, true);
+});
+
 test("care device controls are correlated, bounded, and return previous values", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-care-"));
   const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));

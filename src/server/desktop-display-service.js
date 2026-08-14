@@ -30,10 +30,18 @@ export class DesktopDisplayService extends EventEmitter {
         details.deviceId !== this.#active.deviceId ||
         details.streamId !== this.#active.streamId
       ) return;
-      void this.#fail(new Error(details.error || "鼠标设备链路已断开"), { stopDevice: false });
+      void this.#fail(
+        new Error(details.error || "鼠标设备链路已断开"),
+        { stopDevice: false },
+      ).then(() => {
+        const device = this.hub.listDevices?.()
+          .find((candidate) => candidate.deviceId === details.deviceId);
+        if (device?.connected) return this.#restartDesired(details.deviceId);
+        return undefined;
+      });
     };
     this.onDeviceConnected = (details) => {
-      if (!["usb", "wifi"].includes(details?.transport)) return;
+      if (!["usb", "wifi", "ble"].includes(details?.transport)) return;
       void this.#restartDesired(details?.deviceId);
     };
     this.hub.on("pointerInputLost", this.onPointerLost);
@@ -102,15 +110,16 @@ export class DesktopDisplayService extends EventEmitter {
         height: DESKTOP_FRAME.height,
       });
       deviceStarted = true;
+      const effectiveFps = deviceStream?.fps ?? fps;
       const pointer = await this.captureProvider.startPointer({
         displayId,
-        fps,
+        fps: effectiveFps,
       });
       const active = {
         pointer,
         deviceId,
         display,
-        fps,
+        fps: effectiveFps,
         streamId,
         transport: deviceStream?.transport ?? null,
         eventsSent: 0,
@@ -214,7 +223,7 @@ export class DesktopDisplayService extends EventEmitter {
     this.#restarting = true;
     try {
       await this.start(desired);
-      this.emit("diagnostic", "USB 鼠标接入已在设备重连后自动恢复");
+      this.emit("diagnostic", "鼠标接入已在设备重连后自动恢复");
     } catch (error) {
       this.emit(
         "diagnostic",

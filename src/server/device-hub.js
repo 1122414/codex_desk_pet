@@ -414,17 +414,18 @@ export class DeviceHub extends EventEmitter {
       .filter((candidate) =>
         candidate.ready &&
         candidate.deviceId === deviceId &&
-        ["usb", "wifi"].includes(candidate.transport.kind) &&
+        ["usb", "wifi", "ble"].includes(candidate.transport.kind) &&
         candidate.deviceInfo?.capabilities?.touch === true)
       .sort((left, right) =>
         TRANSPORT_PRIORITY[right.transport.kind] - TRANSPORT_PRIORITY[left.transport.kind],
       )[0];
-    if (!session) throw new Error("目标 Tab5 需要通过支持触控的 USB 或 Wi-Fi 固件连接");
+    if (!session) throw new Error("目标 Tab5 需要通过支持触控的 USB、Wi-Fi 或蓝牙固件连接");
+    const effectiveFps = session.transport.kind === "ble" ? 15 : fps;
     await this.#requestDesktopCommand(session, deviceId, "pointer.input.start", {
       streamId,
       width,
       height,
-      fps,
+      fps: effectiveFps,
     });
     if (!session.ready) throw new Error("鼠标接入启动时设备连接已断开");
     this.#pointerInputs.set(deviceId, {
@@ -434,7 +435,14 @@ export class DeviceHub extends EventEmitter {
       eventsSent: 0,
       startedAt: Date.now(),
     });
-    return { deviceId, streamId, transport: session.transport.kind, width, height, fps };
+    return {
+      deviceId,
+      streamId,
+      transport: session.transport.kind,
+      width,
+      height,
+      fps: effectiveFps,
+    };
   }
 
   sendPointerInput(deviceId, streamId, pointer) {

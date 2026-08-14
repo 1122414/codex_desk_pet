@@ -355,14 +355,17 @@ bool FirmwareApp::handleDeviceCommand(
   if (command == "pointer.input.start") {
     const String stream_text = payload["streamId"] | "";
     std::uint64_t stream_id = 0;
+    const auto* transport_kind = client.transportKind();
+    const auto pointer_fps = payload["fps"] | 0;
     if (
-        (strcmp(client.transportKind(), "usb") != 0 &&
-         strcmp(client.transportKind(), "wifi") != 0) ||
+        (strcmp(transport_kind, "usb") != 0 &&
+         strcmp(transport_kind, "wifi") != 0 &&
+         strcmp(transport_kind, "ble") != 0) ||
         !parseDesktopStreamId(stream_text, stream_id) ||
         !payload["width"].is<int>() || payload["width"].as<int>() != 1280 ||
         !payload["height"].is<int>() || payload["height"].as<int>() != 720 ||
-        !payload["fps"].is<int>() || payload["fps"].as<int>() < 15 ||
-        payload["fps"].as<int>() > 60) {
+        !payload["fps"].is<int>() || pointer_fps < 15 || pointer_fps > 60 ||
+        (strcmp(transport_kind, "ble") == 0 && pointer_fps != 15)) {
       error = "INVALID_POINTER_INPUT";
       return false;
     }
@@ -382,7 +385,7 @@ bool FirmwareApp::handleDeviceCommand(
     result["streamId"] = stream_text;
     result["width"] = 1280;
     result["height"] = 720;
-    result["fps"] = payload["fps"].as<int>();
+    result["fps"] = pointer_fps;
     connection_detail_ = "Mac 鼠标已连接";
     return true;
   }

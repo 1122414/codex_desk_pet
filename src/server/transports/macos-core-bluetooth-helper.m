@@ -292,8 +292,9 @@ static int SendMediaCommand(NSString *action) {
     @"name" : peripheral.name ?: @"Codex Pet",
     @"rssi" : RSSI,
   });
-  [central connectPeripheral:peripheral
-                     options:@{CBConnectPeripheralOptionNotifyOnDisconnectionKey : @YES}];
+  // The Bridge performs its own reconnect. A system disconnect notification
+  // makes every transient BLE retry play the macOS alert sound.
+  [central connectPeripheral:peripheral options:nil];
 }
 
 - (void)centralManager:(CBCentralManager *)central

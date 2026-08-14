@@ -16,10 +16,22 @@ class FakeHub extends EventEmitter {
   stops = [];
   pointers = [];
   sendResult = true;
+  transport = "usb";
+  effectiveFps = null;
+  devices = [];
 
   async startPointerInput(deviceId, options) {
     this.starts.push({ deviceId, options });
-    return { deviceId, streamId: options.streamId, transport: "usb" };
+    return {
+      deviceId,
+      streamId: options.streamId,
+      transport: this.transport,
+      fps: this.effectiveFps ?? options.fps,
+    };
+  }
+
+  listDevices() {
+    return this.devices;
   }
 
   sendPointerInput(deviceId, streamId, pointer) {
@@ -68,6 +80,65 @@ test("desktop display service routes Mac pointer events to the native Tab5 UI", 
   assert.equal(stopped.stopped, true);
   assert.equal(pointer.stopped, true);
   assert.deepEqual(hub.stops, [{ deviceId: "tab5-desk-1", streamId: "1234567890abcdef" }]);
+  await service.close();
+});
+
+test("desktop display service uses the BLE rate selected by the device hub", async () => {
+  const hub = new FakeHub();
+  hub.transport = "ble";
+  hub.effectiveFps = 15;
+  let captureFps = null;
+  const service = new DesktopDisplayService({
+    hub,
+    captureProvider: {
+      enabled: true,
+      listDisplays: async () => [{ id: "8", name: "Tab5 BLE", width: 1280, height: 720 }],
+      startPointer: async ({ fps }) => {
+        captureFps = fps;
+        return new FakePointer();
+      },
+      close() {},
+    },
+    streamIdFactory: () => "2234567890abcdef",
+  });
+
+  const started = await service.start({ deviceId: "tab5-ble", displayId: "8", fps: 45 });
+  assert.equal(started.transport, "ble");
+  assert.equal(started.fps, 15);
+  assert.equal(captureFps, 15);
+  await service.close();
+});
+
+test("desktop display service fails over an interrupted USB pointer to an online BLE device", async () => {
+  const hub = new FakeHub();
+  hub.devices = [{ deviceId: "tab5-desk-ble", connected: true, transports: ["ble"] }];
+  const pointers = [new FakePointer(), new FakePointer()];
+  let pointerIndex = 0;
+  const service = new DesktopDisplayService({
+    hub,
+    captureProvider: {
+      enabled: true,
+      listDisplays: async () => [{ id: "10", name: "Virtual", width: 1280, height: 720 }],
+      startPointer: async () => pointers[pointerIndex++],
+      close() {},
+    },
+    streamIdFactory: () => pointerIndex === 0 ? "3234567890abcdef" : "4234567890abcdef",
+  });
+  await service.start({ deviceId: "tab5-desk-ble", displayId: "10", fps: 45 });
+  hub.transport = "ble";
+  hub.effectiveFps = 15;
+  hub.emit("pointerInputLost", {
+    deviceId: "tab5-desk-ble",
+    streamId: "3234567890abcdef",
+    error: "USB 已断开",
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(service.status().state, "running");
+  assert.equal(service.status().transport, "ble");
+  assert.equal(service.status().fps, 15);
+  assert.equal(pointers[0].stopped, true);
+  assert.equal(pointers[1].stopped, false);
   await service.close();
 });
 

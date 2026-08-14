@@ -174,6 +174,37 @@ test("authenticated pointer input uses encrypted non-reliable heartbeats", async
   }), /invalid/);
 });
 
+test("BLE sends one reliable envelope at a time and waits for its slower acknowledgement", async (t) => {
+  const { bridge, device, transports, clock } = createSessions({
+    transportKind: "ble",
+    sessionOptions: { retry: undefined },
+  });
+  t.after(() => {
+    bridge.close();
+    device.close();
+  });
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.ready && device.ready && bridge.pendingAcknowledgements === 0);
+
+  transports.right.holdNext();
+  bridge.sendEvent({ event: "first" });
+  bridge.sendEvent({ event: "second" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(bridge.pendingAcknowledgements, 1);
+  assert.equal(bridge.queuedMessages, 1);
+
+  let retries = 0;
+  bridge.on("retry", () => { retries += 1; });
+  clock.value += 1_000;
+  bridge.tick(clock.value);
+  assert.equal(retries, 0);
+  clock.value += 500;
+  bridge.tick(clock.value);
+  assert.equal(retries, 1);
+  await waitFor(() => bridge.pendingAcknowledgements === 0 && bridge.queuedMessages === 0);
+});
+
 test("an authenticated session rejects a plaintext downgrade and closes the link", async (t) => {
   const { bridge, device, transports } = createSessions();
   t.after(() => {

@@ -35,8 +35,12 @@ const HANDSHAKE_TYPES = new Set(HANDSHAKE_MESSAGE_TYPES);
 const DEFAULT_RELIABLE_WINDOWS = Object.freeze({
   usb: 1,
   wifi: 24,
-  ble: 4,
+  ble: 1,
   memory: 64,
+});
+
+const DEFAULT_RETRY_OPTIONS = Object.freeze({
+  ble: Object.freeze({ baseRetryMs: 1_500, maxRetryMs: 8_000, maxAttempts: 6 }),
 });
 
 export class DeviceSession extends EventEmitter {
@@ -75,7 +79,7 @@ export class DeviceSession extends EventEmitter {
     maxUsbHandshakeWakeAttempts = 1,
     maxReliableInFlight = DEFAULT_RELIABLE_WINDOWS[transport?.kind] ?? 16,
     maxQueuedReliable = 8_192,
-    retry = {},
+    retry = DEFAULT_RETRY_OPTIONS[transport?.kind] ?? {},
   } = {}) {
     super();
     if (!["bridge", "device"].includes(role)) throw new TypeError("DeviceSession role must be bridge or device");
