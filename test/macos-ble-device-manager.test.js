@@ -99,6 +99,16 @@ test("MacBleDeviceManager attaches a BLE transport and forwards fragments", asyn
   assert.deepEqual(JSON.parse(written), {
     type: "write",
     data: fragment.toString("base64"),
+    writeMode: "with-response",
+  });
+
+  const heartbeatWritePromise = new Promise((resolve) => child.stdin.once("data", resolve));
+  transports[0].adapter.writeFragment(fragment, { withoutResponse: true });
+  const heartbeatWrite = await heartbeatWritePromise;
+  assert.deepEqual(JSON.parse(heartbeatWrite), {
+    type: "write",
+    data: fragment.toString("base64"),
+    writeMode: "without-response",
   });
   await manager.close();
 });

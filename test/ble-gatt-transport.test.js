@@ -9,11 +9,14 @@ import {
 } from "../src/server/transports/ble-gatt-transport.js";
 
 class FakeGattAdapter extends EventEmitter {
+  writes = [];
+
   connect(peer) {
     this.peer = peer;
   }
 
-  writeFragment(fragment) {
+  writeFragment(fragment, options) {
+    this.writes.push({ fragment: Buffer.from(fragment), options });
     queueMicrotask(() => this.peer.emit("fragment", Buffer.from(fragment)));
   }
 }
@@ -59,4 +62,19 @@ test("BLE GATT transport carries a complete protocol envelope across fragments",
   const received = new Promise((resolve) => right.once("message", resolve));
   left.send(message);
   assert.deepEqual(await received, message);
+  assert.ok(adapters.left.writes.every(({ options }) => options.withoutResponse === false));
+
+  const writeCount = adapters.left.writes.length;
+  const heartbeat = createEnvelope({
+    sequence: 2,
+    type: "heartbeat",
+    payload: { lastReceivedSequence: 1 },
+    id: "ble-heartbeat-0001",
+  });
+  const heartbeatReceived = new Promise((resolve) => right.once("message", resolve));
+  left.send(heartbeat);
+  assert.deepEqual(await heartbeatReceived, heartbeat);
+  assert.ok(adapters.left.writes
+    .slice(writeCount)
+    .every(({ options }) => options.withoutResponse === true));
 });

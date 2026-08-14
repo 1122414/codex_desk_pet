@@ -221,11 +221,12 @@ export class MacBleGattAdapter extends EventEmitter {
     this.peripheralId = peripheralId;
   }
 
-  writeFragment(fragment) {
+  writeFragment(fragment, { withoutResponse = false } = {}) {
     if (this.#closed) throw new Error("BLE adapter is closed");
     this.manager.write({
       type: "write",
       data: Buffer.from(fragment).toString("base64"),
+      writeMode: withoutResponse ? "without-response" : "with-response",
     });
   }
 

@@ -130,8 +130,9 @@ export class BleGattTransport extends EventEmitter {
   send(envelope) {
     if (this.#closed) throw new Error("BLE transport is closed");
     const serialized = serializeEnvelope(envelope, "ble");
+    const writeOptions = { withoutResponse: envelope.type === "heartbeat" };
     for (const fragment of BleFragmentCodec.fragment(serialized, this.mtuBytes)) {
-      this.adapter.writeFragment(fragment);
+      this.adapter.writeFragment(fragment, writeOptions);
     }
   }
 

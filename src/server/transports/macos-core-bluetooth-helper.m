@@ -227,7 +227,7 @@ static int SendMediaCommand(NSString *action) {
 @property(nonatomic, strong, nullable) CBPeripheral *peripheral;
 @property(nonatomic, strong, nullable) CBCharacteristic *receiveCharacteristic;
 @property(nonatomic, strong, nullable) CBCharacteristic *transmitCharacteristic;
-@property(nonatomic, strong) NSMutableArray<NSData *> *pendingWrites;
+@property(nonatomic, strong) NSMutableArray<NSDictionary<NSString *, id> *> *pendingWrites;
 @property(nonatomic, strong) NSMutableData *inputBuffer;
 @property(nonatomic) BOOL writeInFlight;
 @property(nonatomic) BOOL shuttingDown;
@@ -392,7 +392,7 @@ static int SendMediaCommand(NSString *action) {
     @"name" : peripheral.name ?: @"Codex Pet",
     @"maximumWriteBytes" :
         @([peripheral maximumWriteValueLengthForType:writeType]),
-    @"writeMode" : supportsWriteWithoutResponse ? @"without-response" : @"with-response",
+    @"writeMode" : supportsWriteWithoutResponse ? @"hybrid" : @"with-response",
   });
   [self pumpWrites];
 }
@@ -476,7 +476,13 @@ static int SendMediaCommand(NSString *action) {
         Emit(@{@"type" : @"diagnostic", @"message" : @"BLE write payload is invalid"});
         continue;
       }
-      [self.pendingWrites addObject:fragment];
+      NSString *writeMode = [value[@"writeMode"] isKindOfClass:NSString.class]
+          ? value[@"writeMode"]
+          : @"with-response";
+      [self.pendingWrites addObject:@{
+        @"data" : fragment,
+        @"withoutResponse" : @([writeMode isEqualToString:@"without-response"]),
+      }];
       [self pumpWrites];
     } else if ([type isEqualToString:@"disconnect"]) {
       if (self.peripheral != nil) {
@@ -496,16 +502,21 @@ static int SendMediaCommand(NSString *action) {
     return;
   }
 
+  NSDictionary<NSString *, id> *entry = self.pendingWrites.firstObject;
   const BOOL supportsWriteWithoutResponse =
       (self.receiveCharacteristic.properties & CBCharacteristicPropertyWriteWithoutResponse) != 0;
-  if (supportsWriteWithoutResponse) {
+  const BOOL useWriteWithoutResponse =
+      supportsWriteWithoutResponse && [entry[@"withoutResponse"] boolValue];
+  if (useWriteWithoutResponse) {
     const NSUInteger maximum = [self.peripheral
         maximumWriteValueLengthForType:CBCharacteristicWriteWithoutResponse];
     NSUInteger writes = 0;
     while (self.pendingWrites.count > 0 &&
            self.peripheral.canSendWriteWithoutResponse &&
            writes < 32) {
-      NSData *fragment = self.pendingWrites.firstObject;
+      entry = self.pendingWrites.firstObject;
+      if (![entry[@"withoutResponse"] boolValue]) break;
+      NSData *fragment = entry[@"data"];
       [self.pendingWrites removeObjectAtIndex:0];
       if (fragment.length > maximum) {
         Emit(@{
@@ -519,7 +530,11 @@ static int SendMediaCommand(NSString *action) {
                              type:CBCharacteristicWriteWithoutResponse];
       writes += 1;
     }
-    if (self.pendingWrites.count > 0 && self.peripheral.canSendWriteWithoutResponse) {
+    entry = self.pendingWrites.firstObject;
+    const BOOL nextUsesWriteWithoutResponse =
+        supportsWriteWithoutResponse && [entry[@"withoutResponse"] boolValue];
+    if (self.pendingWrites.count > 0 &&
+        (!nextUsesWriteWithoutResponse || self.peripheral.canSendWriteWithoutResponse)) {
       dispatch_async(dispatch_get_main_queue(), ^{
         [self pumpWrites];
       });
@@ -527,7 +542,7 @@ static int SendMediaCommand(NSString *action) {
     return;
   }
 
-  NSData *fragment = self.pendingWrites.firstObject;
+  NSData *fragment = entry[@"data"];
   [self.pendingWrites removeObjectAtIndex:0];
   const NSUInteger maximum =
       [self.peripheral maximumWriteValueLengthForType:CBCharacteristicWriteWithResponse];
