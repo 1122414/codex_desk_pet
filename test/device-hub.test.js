@@ -445,7 +445,7 @@ test("USB pairing provisions a secret and authenticated device commands update t
   }, reminderCommandId);
   const sceneCommandId = randomUUID();
   device.sendCommand("scene.run", { sceneId: "start-work" }, sceneCommandId);
-  device.sendCommand("media.control", { action: "play-pause" }, randomUUID());
+  device.sendCommand("media.control", { action: "play" }, randomUUID());
   device.sendCommand("clipboard.copy", { clipboardId: "0123456789abcdef" }, randomUUID());
   await waitFor(() => store.snapshot().telemetry.batteryPercent === 63);
   await waitFor(() => focusCommands.length === 1);
@@ -467,7 +467,7 @@ test("USB pairing provisions a secret and authenticated device commands update t
     options: { commandId: sceneCommandId, deviceId: "core-s3-1" },
   });
   assert.deepEqual(desktopCommands, [
-    { type: "media", action: "play-pause" },
+    { type: "media", action: "play" },
     { type: "clipboard", clipboardId: "0123456789abcdef" },
   ]);
   assert.equal(store.snapshot().telemetry.transport, "usb");

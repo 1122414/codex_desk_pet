@@ -105,8 +105,6 @@ typedef void (*MediaRemoteGetNowPlayingInfo)(
 typedef void (*MediaRemoteGetIsPlaying)(
     dispatch_queue_t queue,
     void (^completion)(Boolean isPlaying));
-typedef Boolean (*MediaRemoteSendCommand)(NSInteger command, CFDictionaryRef options);
-
 static NSString *MediaText(
     NSDictionary<NSString *, id> *information,
     void *handle,
@@ -190,12 +188,14 @@ static int ReadNowPlaying(void) {
 }
 
 static int SendMediaCommand(NSString *action) {
-  NSDictionary<NSString *, NSNumber *> *commands = @{
+  NSDictionary<NSString *, NSNumber *> *keyCommands = @{
+    @"play" : @16,
+    @"pause" : @16,
     @"play-pause" : @16,
     @"next" : @17,
     @"previous" : @18,
   };
-  NSNumber *key = commands[action];
+  NSNumber *key = keyCommands[action];
   if (key == nil) return EXIT_FAILURE;
   const NSInteger keyCode = key.integerValue;
   NSEvent *down = [NSEvent otherEventWithType:NSEventTypeSystemDefined
@@ -220,7 +220,12 @@ static int SendMediaCommand(NSString *action) {
   CGEventPost(kCGHIDEventTap, down.CGEvent);
   usleep(80 * 1000);
   CGEventPost(kCGHIDEventTap, up.CGEvent);
-  Emit(@{@"type" : @"media-command", @"action" : action, @"ok" : @YES});
+  Emit(@{
+    @"type" : @"media-command",
+    @"action" : action,
+    @"method" : @"system-key",
+    @"ok" : @YES,
+  });
   return EXIT_SUCCESS;
 }
 

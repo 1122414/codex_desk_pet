@@ -721,7 +721,9 @@ bool DeviceProtocolClient::sendSceneRun(const String& scene_id) {
 }
 
 bool DeviceProtocolClient::sendMediaControl(const String& action) {
-  if (action != "play-pause" && action != "next" && action != "previous") {
+  if (
+      action != "play" && action != "pause" && action != "play-pause" &&
+      action != "next" && action != "previous") {
     return false;
   }
   return sendCommand(

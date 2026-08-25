@@ -20,7 +20,7 @@ const NETEASE_INITIAL_READ_AHEAD_MS = 2_000;
 const NETEASE_DECODER_BUFFER_MS = 3_000;
 const NETEASE_CURSOR_SEEK_THRESHOLD_MS = 12_000;
 const NETEASE_CONTROL_OVERRIDE_MS = 3_500;
-const MEDIA_ACTIONS = new Set(["play-pause", "next", "previous"]);
+const MEDIA_ACTIONS = new Set(["play", "pause", "play-pause", "next", "previous"]);
 const NETEASE_BUNDLE_ID = "com.netease.163music";
 const NETEASE_PROCESS_NAME = "NeteaseMusic";
 const NETEASE_CACHE_XOR_BYTE = 0xa3;
@@ -408,7 +408,12 @@ export class MacosNeteaseMediaProvider {
 
   noteControl(action) {
     const now = this.now();
-    if (action === "play-pause" && this.lastMedia?.title) {
+    if (["play", "pause", "play-pause"].includes(action) && this.lastMedia?.title) {
+      const status = action === "play"
+        ? "playing"
+        : action === "pause"
+          ? "paused"
+          : this.lastMedia.status === "playing" ? "paused" : "playing";
       if (this.playbackClock?.status === "playing") {
         this.playbackClock.positionMs = Math.min(
           this.lastMedia.durationMs,
@@ -417,11 +422,11 @@ export class MacosNeteaseMediaProvider {
       }
       if (this.playbackClock) {
         this.playbackClock.updatedAt = now;
-        this.playbackClock.status = this.lastMedia.status === "playing" ? "paused" : "playing";
+        this.playbackClock.status = status;
       }
       this.controlOverride = {
         songId: this.lastMedia.sourceTrackId,
-        status: this.lastMedia.status === "playing" ? "paused" : "playing",
+        status,
         expiresAt: now + NETEASE_CONTROL_OVERRIDE_MS,
       };
       return;
@@ -621,6 +626,17 @@ export class MacosMediaProvider {
   async control(action) {
     if (this.platform !== "darwin") throw new Error("媒体控制只支持 macOS");
     if (!MEDIA_ACTIONS.has(action)) throw new TypeError("媒体控制动作无效");
+    const desiredStatus = action === "play" ? "playing" : action === "pause" ? "paused" : null;
+    if (desiredStatus !== null) {
+      const current = await this.neteaseProvider.current();
+      if (current?.title && current.status === desiredStatus) {
+        this.neteaseProvider.noteControl?.(action);
+        return {
+          action,
+          message: desiredStatus === "playing" ? "Mac 已在播放" : "Mac 已暂停",
+        };
+      }
+    }
     const helper = await this.buildHelper();
     const result = await this.runProcess(helper, ["--media-command", action]);
     const value = parseHelperMessage(result?.stdout ?? result, "media-command");

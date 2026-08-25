@@ -436,7 +436,7 @@ function validatePayload(type, payload) {
       }
     }
     if (payload.command === "media.control") {
-      if (!["play-pause", "next", "previous"].includes(payload.action)) {
+      if (!["play", "pause", "play-pause", "next", "previous"].includes(payload.action)) {
         throw new ProtocolError("media control action is invalid");
       }
       if (Object.keys(payload).some((key) => !["command", "commandId", "action"].includes(key))) {

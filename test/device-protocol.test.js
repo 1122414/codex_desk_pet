@@ -177,7 +177,7 @@ test("protocol rejects malformed command payloads before they reach the Bridge",
     payload: {
       command: "media.control",
       commandId: "command-media-0001",
-      action: "next",
+      action: "play",
     },
   }));
   assert.doesNotThrow(() => createEnvelope({

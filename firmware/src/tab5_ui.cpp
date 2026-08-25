@@ -1264,7 +1264,10 @@ UiAction Tab5Ui::pageTouch(
     if (kMediaPreviousButton.contains(point)) {
       latch(kMediaPreviousButton, {UiActionType::MediaControl, "previous"});
     } else if (kMediaPlayButton.contains(point)) {
-      latch(kMediaPlayButton, {UiActionType::MediaControl, "play-pause"});
+      latch(
+          kMediaPlayButton,
+          {UiActionType::MediaControl,
+           snapshot.assistant.media.status == "playing" ? "pause" : "play"});
     } else if (kMediaNextButton.contains(point)) {
       latch(kMediaNextButton, {UiActionType::MediaControl, "next"});
     }

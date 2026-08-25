@@ -68,6 +68,34 @@ test("macOS media provider normalizes bounded Now Playing data and fixed control
   assert.equal(normalizeMediaOutput('{"type":"media","status":"idle"}', NOW).status, "idle");
 });
 
+test("macOS media provider applies explicit play and pause intentions idempotently", async () => {
+  let status = "paused";
+  const helperActions = [];
+  const notedActions = [];
+  const neteaseProvider = {
+    current: async () => ({ title: "一首歌", status }),
+    noteControl: (action) => notedActions.push(action),
+  };
+  const provider = new MacosMediaProvider({
+    platform: "darwin",
+    buildHelper: async () => "/tmp/helper",
+    neteaseProvider,
+    runProcess: async (_executable, args) => {
+      helperActions.push(args[1]);
+      return { stdout: JSON.stringify({
+        type: "media-command", action: args[1], ok: true,
+      }) };
+    },
+  });
+
+  assert.equal((await provider.control("play")).message, "媒体控制已发送");
+  status = "playing";
+  assert.equal((await provider.control("play")).message, "Mac 已在播放");
+  assert.equal((await provider.control("pause")).message, "媒体控制已发送");
+  assert.deepEqual(helperActions, ["play", "pause"]);
+  assert.deepEqual(notedActions, ["play", "play", "pause"]);
+});
+
 test("NetEase media provider resolves the open cache song without MediaRemote", async () => {
   let offsetBytes = 4_000_000;
   const openFiles = () => [
