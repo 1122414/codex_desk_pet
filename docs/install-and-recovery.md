@@ -6,10 +6,17 @@
 
 1. 安装 Node.js 22 或更高版本。
 2. 安装 PlatformIO Core，并确认终端可以执行 `pio --version`。
-3. 安装 Codex，并确认终端可以执行 `codex --version`。
+3. 从 DeepSeek 开放平台创建 API Key；只有需要工作状态、审批和项目命令时才安装 Codex。
 4. 在项目目录运行 `npm install`。
 
-使用 Codex Desktop 或 `codex login` 完成账户登录即可。项目通过本机 Codex App Server 复用这个登录态，不需要、也不会读取 OpenAI API Key；不要为本项目额外创建 `OPENAI_API_KEY`。AI 对话和视觉理解期间，Codex App Server 与 Bridge 都必须保持运行；语音识别由电脑本地 Whisper 完成。
+日常文本 AI 直接调用 DeepSeek，不读取 `OPENAI_API_KEY`，也不复用 Codex 登录态。前台启动方式如下；`CODEX_DESK_MODE=disabled` 会跳过 Codex App Server：
+
+```bash
+export DEEPSEEK_API_KEY="你的 API Key"
+CODEX_DESK_MODE=disabled npm start
+```
+
+默认模型是 `deepseek-v4-flash`。DeepSeek 当前公开 API 不支持图片输入，因此视觉运行能力与主动摄像头调度会关闭；语音识别仍由电脑本地 Whisper 完成。
 
 在 macOS 上安装并准备本地中文转写模型：
 
@@ -23,10 +30,10 @@ npm run setup:voice-transcription
 准备完成后运行：
 
 ```bash
-npm run doctor
+CODEX_DESK_MODE=disabled npm run doctor
 ```
 
-只有 `ok` 为 `true` 时，Node、Codex App Server、当前实验性 Schema、PlatformIO 和完整发布包才同时就绪。若发布包尚未生成，先执行下一节，再重新运行诊断。
+只有 `ok` 为 `true` 时，DeepSeek 配置、Node、PlatformIO 和完整发布包才同时就绪。没有禁用 Codex 时，诊断还会检查 App Server 与当前实验性 Schema。若发布包尚未生成，先执行下一节，再重新运行诊断。
 
 第一次构建需要联网下载固定版本的 ESP32 工具链和 Espressif ESP-SR v1.2.0 中文 TTS 资源。依赖版本、来源、文件大小和 SHA‑256 都由仓库配置或脚本固定；下载内容不提交到 Git。
 
@@ -106,6 +113,8 @@ npm run flash:firmware -- --port /dev/cu.usbmodemXXXX \
 BLE 配对后可在拔线状态下继续同步 Pet、专注、提醒、日历/工作事件卡、遥测和轻量操作，但不参与首次账户配对或 Wi‑Fi 配置，也不传输 Pet 大文件、语音或图片。完整语音与摄像头能力需要 USB 或 Wi‑Fi。
 
 ## 配置主动关怀
+
+DeepSeek 当前公开 API 只支持文本输入，主动摄像头观察会保持不可用。下面的摄像头步骤是底层链路已经实现、但需等待支持视觉的模型提供方后才能启用的能力；文字关怀和多轮语音不受影响。
 
 在控制面板展开“主动关怀”：
 

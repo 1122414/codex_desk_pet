@@ -1,6 +1,6 @@
 # Codex Desk Buddy
 
-Codex Desk Buddy 是面向 M5Stack Tab5 Kit（SKU `K145`，ESP32-P4 + ESP32-C6）的桌面陪伴助理。v0.5 以动态 Pet、定时主题、天气资讯、专注计时、可靠提醒、只读日历和快捷场景为日常主线；Codex 只提供克制的工作状态事件与本周额度，不在设备上复制会话详情。设备可 USB-C 常联，也可拔线后通过 BLE 获取状态与执行轻量控制，或通过 Wi-Fi 使用 Pet、语音和摄像头等完整能力。首次账户配对和 Wi-Fi 配置仍通过加密认证的 USB 数据线完成。
+Codex Desk Buddy 是面向 M5Stack Tab5 Kit（SKU `K145`，ESP32-P4 + ESP32-C6）的桌面陪伴助理。v0.5 以动态 Pet、定时主题、天气资讯、专注计时、可靠提醒、只读日历和快捷场景为日常主线；日常 AI 对话调用 DeepSeek API，Codex 只作为可选的工作状态、额度、审批与项目命令集成。设备可 USB-C 常联，也可拔线后通过 BLE 获取状态与执行轻量控制，或通过 Wi-Fi 使用 Pet 与语音能力。首次账户配对和 Wi-Fi 配置仍通过加密认证的 USB 数据线完成。
 
 ## 当前已经实现
 
@@ -21,10 +21,9 @@ Codex Desk Buddy 是面向 M5Stack Tab5 Kit（SKU `K145`，ESP32-P4 + ESP32-C6�
 - 触摸/滑动、屏幕左右键、电脑下拉框、键盘方向键切换 Pet，所有界面共享 Bridge 选择状态。
 - 浏览器和设备端中文语音提示、非阻塞提示音、时钟、电池、主题状态、天气和资讯摘要。
 - 真机每 30 秒上报电量、充电状态、Wi‑Fi RSSI 和 ESP32-P4 芯片温度；Bridge 诊断同时提供 RSS/堆内存，供 24 小时验收记录器分析趋势。
-- Pet 对话通过临时只读 Codex 会话完成；Tab5 PCM 语音先在电脑用本地 `whisper-cli` 多语言模型转写，再进入对话；语音命令仍须在设备上明确确认后才创建可执行任务。
-- Tab5 自带 2MP MIPI 摄像头可手动拍照，ESP32-P4 硬件编码 JPEG，经已认证的 USB/Wi‑Fi 加密分块传输后交给临时只读多模态会话观察；图片分析后立即删除。
-- 新安装默认关闭主动关怀；用户明确开启后才在 10～30 分钟内随机选择下一次观察。AI 可以保持安静、主动开口或建议更早复查；没有 6 小时冷却，只有默认 90 秒的技术性重复拍照保护。
-- 摄像头观察、用户回答、动作结果和后续对话使用同一个 Care 会话；会话失效时用本地摘要和近期事件恢复上下文。
+- Pet 对话、提醒意图和文字关怀通过 DeepSeek 的临时只读文本会话完成；Tab5 PCM 语音先在电脑用本地 `whisper-cli` 多语言模型转写，再进入对话；项目命令仍须在设备上明确确认，并交给可选的 Codex 执行会话。
+- DeepSeek 当前公开 API 是纯文本能力，项目会关闭视觉运行能力和主动摄像头调度；不会把 JPEG 静默替换成占位文本发送给模型。底层认证图片传输仍保留，等待接入明确支持视觉的模型提供方。
+- 文字关怀、用户回答、白名单动作结果和后续对话使用同一个 DeepSeek 会话；会话失效时用本地摘要和近期事件恢复上下文。
 - 主动开口的 TTS 播放完成后自动进入半双工聆听，静音或超时后结束本轮；AI 可继续回答并再次聆听，用户也可以随时停止。
 - AI 动作严格限定为立即观察、安排复查、Tab5 亮度/音量、Mac 音量以及用户配置的应用和媒体预设；每个动作带幂等键，执行结果会回传给同一 Care 会话。
 - HTTP + SSE 控制面板、会话 Cookie、CSRF 防护、命令去重和仅本机回环监听。
@@ -42,7 +41,16 @@ Codex Desk Buddy 是面向 M5Stack Tab5 Kit（SKU `K145`，ESP32-P4 + ESP32-C6�
 
 ## 快速启动
 
-需要 Node.js 22 或更高版本、本机已登录的 Codex Desktop/CLI、可用的 `codex` 命令，以及 `whisper-cli`。项目复用 Codex App Server 的账户登录，不读取 `OPENAI_API_KEY`，也不要求单独申请 OpenAI API Key；Codex App Server 和 Bridge 必须在电脑上保持运行，AI 对话和视觉理解才可用，语音识别由电脑本地 Whisper 完成。
+需要 Node.js 22 或更高版本，以及从 [DeepSeek 开放平台](https://platform.deepseek.com/) 创建的 API Key。默认模型为 `deepseek-v4-flash`，请求发送到官方 `https://api.deepseek.com/chat/completions`。项目不读取 `OPENAI_API_KEY`；语音识别仍由电脑本地 Whisper 完成。
+
+只使用 DeepSeek、完全不启动 Codex 集成：
+
+```bash
+export DEEPSEEK_API_KEY="你的 API Key"
+CODEX_DESK_MODE=disabled npm start
+```
+
+可用 `DEEPSEEK_MODEL` 覆盖模型，用 `DEEPSEEK_BASE_URL` 覆盖兼容端点。Key 只从进程环境读取，不会进入项目设置、日志或设备快照。多轮消息只保存在 Bridge 进程内存中，服务重启后由已有本地摘要恢复必要的关怀上下文。
 
 macOS 可先安装并准备本地中文转写：
 
@@ -51,10 +59,10 @@ brew install whisper-cpp
 npm run setup:voice-transcription
 ```
 
-先检查电脑环境、Codex App Server Schema、PlatformIO 和固件发布包：
+先检查 DeepSeek 配置、电脑环境、PlatformIO 和固件发布包。关闭 Codex 集成时，诊断不会要求 Codex App Server 或 Schema：
 
 ```bash
-npm run doctor
+CODEX_DESK_MODE=disabled npm run doctor
 ```
 
 先运行不依赖真实 Codex 的完整演示：
@@ -81,10 +89,13 @@ CODEX_DESK_DEVICE_HOST=0.0.0.0 npm start
 
 设备连接 `ws://<电脑局域网地址>:4318/device/ws`。控制面板仍只监听 `127.0.0.1:4317`。设备协议 v5 在认证后会加密包括任务、审批、ACK、心跳、Pet 资源、语音、图片和关怀动作结果在内的全部 payload，并把设备版本与能力哈希绑定到握手证明；明文降级、方向错误、设备信息、元数据或密文篡改都会被拒绝。外层消息类型和时序元数据不加密，因此设备端口仍不应暴露到公网。
 
-macOS 可安装用户级后台服务；它会自动启用 USB、BLE 和局域网设备端口，并在登录后持续运行。设备端口监听所有本机网络接口，控制面板仍只允许本机访问：
+macOS 可安装用户级后台服务；它会自动启用 USB、BLE 和局域网设备端口，并在登录后持续运行。下面的 `read -s` 不会把 Key 写进 shell 历史；安装器会把它放进权限为 `0600` 的当前用户 LaunchAgent 配置，Key 不进入应用设置或日志：
 
 ```bash
-npm run install:macos-service
+read -s "DEEPSEEK_API_KEY?DeepSeek API Key: "
+export DEEPSEEK_API_KEY
+CODEX_DESK_MODE=disabled npm run install:macos-service
+unset DEEPSEEK_API_KEY
 npm run status:macos-service
 ```
 
@@ -97,10 +108,10 @@ CODEX_DESK_USB_PORT=/dev/cu.usbmodem101 npm start
 CODEX_DESK_USB_AUTO=1 npm start
 ```
 
-连接一个独立的本机 App Server：
+如果还需要 Codex 工作状态、额度、审批和项目命令，保持默认 `direct` 模式并启动 Bridge：
 
 ```bash
-npm start
+DEEPSEEK_API_KEY="你的 API Key" npm start
 ```
 
 让设备同时感知 Codex Desktop、CLI 和 IDE 中运行的任务，需要启动一次 Bridge 生成本机 Token，然后安装用户级 Hooks：
@@ -129,7 +140,7 @@ daemon 模式只表示 Bridge 通过官方 `proxy` 命令连接托管服务。�
 - Tab5 首页显示动态斯卡蒂主题、下一项、本周额度、天气和资讯；专注、提醒、场景、日历和有限工作事件保留在二级页面。
 - 网页根路径 `/` 是日常控制面板，可开始专注、管理提醒、运行快捷场景、查看日历与每日概览，并在折叠区配置主动关怀、隐私和设备连接。
 - `/debug` 是开发诊断页，仅用于预览 9 个标准动画、调整模拟电池与链路、查看原始诊断和生成模拟审批。
-- 点一下“对话”或“命令”开始说话；设备会在说话结束后自动提交，再点一下可提前结束。“命令”仍需在设备上确认；点“拍照”会拍一张照片并让 Pet 简短描述。
+- 点一下“对话”或“命令”开始说话；设备会在说话结束后自动提交，再点一下可提前结束。“命令”仍需在设备上确认并要求 Codex 在线。DeepSeek 当前公开 API 不支持图片输入，因此“拍照”分析和主动摄像头关怀暂不可用。
 - “停止当前对话”会终止正在进行的关怀语音并通知设备，但不会关闭主动关怀总开关；总开关关闭后才会取消后续定时观察。
 - 声音和语音需要用户点击开启，以符合浏览器的自动播放限制。
 - “设备配对”生成的 6 位码只能使用一次，并在 5 分钟后过期；首次账户配对必须保持 USB 连接。配对完成后，控制面板会只向该 USB 加密会话写入 Wi‑Fi 与 Bridge 地址，设备随即重启。
@@ -196,7 +207,7 @@ npm run acceptance:hardware -- --device-id <已配对设备 ID>
 
 - `npm test`：运行领域、协议、审批、配对、传输、Pet 资源与 HTTP 安全测试。
 - `npm run test:virtual-tab5`：使用临时虚拟设备完成专注、提醒、场景、日历拒绝降级、有限 Codex 事件卡、服务重启、时间跳变、跨链路重复命令和损坏存储，并继续覆盖加密配对、28,114,944 Bytes V2 Pet、审批、USB→Wi-Fi 和主动关怀闭环。
-- `npm run doctor`：检查 Node、Codex 实际连接与必要 Schema、Hooks、本地语音、PlatformIO、v0.5 发布包、v0.3 恢复镜像和普通升级的 NVS 避让；输出不包含线程标题、提醒正文或凭据。
+- `npm run doctor`：检查 DeepSeek 是否已配置、Node、本地语音、PlatformIO、v0.5 发布包、v0.3 恢复镜像和普通升级的 NVS 避让；未禁用 Codex 时继续检查实际连接、必要 Schema 和 Hooks。输出不包含 API Key、线程标题或提醒正文。
 - `npm run check`：先检查全部 JavaScript 语法，再运行测试。
 - `npm run test:firmware`：使用本机 C++17 编译器运行不依赖硬件的固件状态机、动画、输入、重连、序号与资源恢复测试。
 - `npm run setup:firmware-tts`：下载并校验 Espressif 官方离线中文 TTS 库、许可与语音数据。
@@ -212,11 +223,12 @@ npm run acceptance:hardware -- --device-id <已配对设备 ID>
 - 当前 Codex App Server 没有公开 Pet 列表或 Pet 选择事件。MVP 由 Desk Bridge 同步触屏和电脑控制面板，但不会写入 Codex 原生客户端的私有设置。
 - Hooks 能让设备看到其他 Codex 客户端的 Running、Needs input 和 Completed 生命周期，并把设备对 `PermissionRequest` 的明确允许/拒绝返回原客户端。详情不完整、超过设备显示上限、Bridge 不可用或 115 秒超时时不代替用户决定，Codex 回到原生审批流程。
 - Codex 的线程和工具调用不会驱动 v0.5 的核心体验；设备只接收本周额度以及有来源、时间和生命周期的有限工作事件，敏感详情继续留在原生 Codex 客户端。
+- DeepSeek 只接管文本生成，不拥有文件、Shell、网络或设备工具。项目命令不会转交给 DeepSeek；Codex 离线或被禁用时，命令能力会保持关闭。
 - 自动天气只在用户明确启用后调用 macOS Core Location 和 Open-Meteo；用户可随时在系统设置撤销定位权限。资讯没有随代码分发的默认源，本机配置可在控制面板中随时删除或替换。
 - v0.5.0 软件、协议与 Tab5 固件均按自动化验证；摄像头、自动多轮语音、C6 Wi‑Fi、microSD 自定义 Pet、扬声器、音量/亮度动作和电量曲线仍需连接开发板完成物理验收，未验证项不会写成已通过。
 - 鼠标接入固定使用 1280×720 虚拟屏作为 macOS 坐标空间，以 30、45 或 60 Hz 采样，经 USB 或 Wi‑Fi 发送加密指针事件。它不传 JPEG、不替换斯卡蒂原生界面；物理触摸优先，链路中断时固件会自动释放远程按键并隐藏光标。
 - 设备固件已链接 Espressif ESP-SR v1.2.0 离线中文 TTS；六种状态、Pet 安装/切换和配对都在独立音频任务中播报，缺失或损坏的 `voice_data` 会安全降级为不同音型。真机语音分区已完成烧录、映射和 CRC 完整性校验，音质与音量仍需真机试听。
-- BLE 只承担状态、Pet 选择和审批等小消息，不传 Pet 素材、PCM 语音或 JPEG 图片。语音识别使用电脑本地 Whisper；LLM 回复和视觉理解依赖已登录且仍在运行的 Codex App Server。电脑关机或退出登录时设备保留本地动画、时间和最近缓存状态，但不会伪造新的 Codex 信息。
+- BLE 只承担状态、Pet 选择和审批等小消息，不传 Pet 素材、PCM 语音或 JPEG 图片。语音识别使用电脑本地 Whisper，LLM 文本回复使用 DeepSeek API；DeepSeek 当前公开 API 不支持图片输入，因此视觉运行能力会关闭。电脑关机或退出登录时设备保留本地动画、时间和最近缓存状态，但不会伪造新的 Codex 信息。
 - 控制面板固定监听 `127.0.0.1`；真机只连接独立的 `4318` 设备端口。设备 payload 已做应用层加密，但公网部署仍需额外的防火墙、WSS/反向代理和产品运维方案。
 
 详细链路约束见 [设备协议](docs/device-protocol.md)，跨客户端状态见 [Codex Hooks](docs/codex-hooks.md)，音频实现与许可边界见 [固件音频](docs/firmware-audio.md)，故障注入边界见 [稳定性验证](docs/stability.md)，首次使用见 [安装与恢复](docs/install-and-recovery.md)，逐项结论见 [验收矩阵](docs/acceptance.md)，主动关怀完整路线见 [2026-07-30_001.md](2026-07-30_001.md)。

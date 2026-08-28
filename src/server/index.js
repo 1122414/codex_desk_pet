@@ -165,6 +165,7 @@ if (mode !== "disabled") {
     console.warn(`Codex bridge is unavailable: ${error.message}`);
   }
 } else {
+  store.setConnection({ status: "disconnected", mode: "disabled", error: null });
   console.log("Codex work-status integration is disabled");
 }
 

@@ -30,6 +30,8 @@ const requiredMethods = [
 const PREVIOUS_FACTORY_VERSION = "0.3.0";
 const NVS_START = 0x009000;
 const NVS_END = 0x00e000;
+const codexMode = process.env.CODEX_DESK_MODE ?? "direct";
+const codexEnabled = codexMode !== "disabled";
 
 function run(command, args) {
   const result = spawnSync(command, args, {
@@ -94,7 +96,13 @@ const report = {
     version: process.version,
     compatible: Number(process.versions.node.split(".")[0]) >= 22,
   },
+  ai: {
+    provider: "deepseek",
+    configured: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
+    model: process.env.DEEPSEEK_MODEL ?? "deepseek-v4-flash",
+  },
   codex: {
+    enabled: codexEnabled,
     version: null,
     appServerConnected: false,
     appServerUserAgent: null,
@@ -178,42 +186,44 @@ try {
 
 let schemaDirectory = null;
 let client = null;
-try {
-  report.codex.version = run("codex", ["--version"]);
-  schemaDirectory = await mkdtemp(path.join(os.tmpdir(), "codex-desk-schema-"));
-  run("codex", [
-    "app-server",
-    "generate-json-schema",
-    "--experimental",
-    "--out",
-    schemaDirectory,
-  ]);
-  const schemaText = (await readTree(schemaDirectory)).join("\n");
-  report.codex.schemaMethods = Object.fromEntries(
-    requiredMethods.map((method) => [method, schemaText.includes(method)]),
-  );
-  const documentedPetMethod = schemaText.match(
-    /"(?:pet|pets)\/[A-Za-z0-9._/-]+"/g,
-  );
-  report.codex.nativePetEvents = Boolean(documentedPetMethod?.length);
+if (codexEnabled) {
+  try {
+    report.codex.version = run("codex", ["--version"]);
+    schemaDirectory = await mkdtemp(path.join(os.tmpdir(), "codex-desk-schema-"));
+    run("codex", [
+      "app-server",
+      "generate-json-schema",
+      "--experimental",
+      "--out",
+      schemaDirectory,
+    ]);
+    const schemaText = (await readTree(schemaDirectory)).join("\n");
+    report.codex.schemaMethods = Object.fromEntries(
+      requiredMethods.map((method) => [method, schemaText.includes(method)]),
+    );
+    const documentedPetMethod = schemaText.match(
+      /"(?:pet|pets)\/[A-Za-z0-9._/-]+"/g,
+    );
+    report.codex.nativePetEvents = Boolean(documentedPetMethod?.length);
 
-  client = new JsonRpcClient();
-  const initialized = await client.start();
-  const threads = await client.request("thread/list", {
-    limit: 1,
-    sortKey: "recency_at",
-    sortDirection: "desc",
-    archived: false,
-    useStateDbOnly: true,
-  });
-  report.codex.appServerConnected = true;
-  report.codex.appServerUserAgent = initialized.userAgent ?? null;
-  report.codex.threadListReadable = Array.isArray(threads.data);
-} catch (error) {
-  report.codex.error = error.message;
-} finally {
-  await client?.stop();
-  if (schemaDirectory) await rm(schemaDirectory, { recursive: true, force: true });
+    client = new JsonRpcClient();
+    const initialized = await client.start();
+    const threads = await client.request("thread/list", {
+      limit: 1,
+      sortKey: "recency_at",
+      sortDirection: "desc",
+      archived: false,
+      useStateDbOnly: true,
+    });
+    report.codex.appServerConnected = true;
+    report.codex.appServerUserAgent = initialized.userAgent ?? null;
+    report.codex.threadListReadable = Array.isArray(threads.data);
+  } catch (error) {
+    report.codex.error = error.message;
+  } finally {
+    await client?.stop();
+    if (schemaDirectory) await rm(schemaDirectory, { recursive: true, force: true });
+  }
 }
 
 try {
@@ -265,10 +275,13 @@ try {
 
 report.ok = Boolean(
   report.node.compatible &&
-  report.codex.version &&
-  report.codex.appServerConnected &&
-  report.codex.threadListReadable &&
-  requiredMethods.every((method) => report.codex.schemaMethods[method]) &&
+  report.ai.configured &&
+  (!codexEnabled || (
+    report.codex.version &&
+    report.codex.appServerConnected &&
+    report.codex.threadListReadable &&
+    requiredMethods.every((method) => report.codex.schemaMethods[method])
+  )) &&
   report.localVoice.ready &&
   report.platformio.available &&
   report.localWhisper.executable &&

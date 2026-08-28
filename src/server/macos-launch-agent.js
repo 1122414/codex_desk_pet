@@ -33,10 +33,20 @@ function stringEntry(key, value) {
   return `    <key>${xml(key)}</key>\n    <string>${xml(value)}</string>`;
 }
 
+function validateEnvironmentValue(value, label, maximumLength) {
+  if (
+    typeof value !== "string" ||
+    value.length > maximumLength ||
+    /[\u0000-\u001f\u007f]/u.test(value)
+  ) {
+    throw new TypeError(`${label} is invalid`);
+  }
+}
+
 function servicePath(nodePath, codexPath) {
   return [...new Set([
     dirname(nodePath),
-    dirname(codexPath),
+    ...(codexPath ? [dirname(codexPath)] : []),
     "/opt/homebrew/bin",
     "/usr/local/bin",
     "/usr/bin",
@@ -48,18 +58,20 @@ function servicePath(nodePath, codexPath) {
 
 export function buildMacosLaunchAgent({
   nodePath,
-  codexPath,
+  codexPath = null,
   launcherPath,
   projectDirectory,
   logDirectory,
   homeDirectory = homedir(),
   path = servicePath(nodePath, codexPath),
   bleEnabled = "1",
+  codexMode = "direct",
+  deepseekApiKey = "",
+  deepseekModel = "",
   label = MACOS_LAUNCH_AGENT_LABEL,
 } = {}) {
   for (const [name, value] of Object.entries({
     nodePath,
-    codexPath,
     launcherPath,
     projectDirectory,
     logDirectory,
@@ -68,9 +80,17 @@ export function buildMacosLaunchAgent({
       throw new TypeError(`${name} must be an absolute path`);
     }
   }
+  if (codexPath !== null && (typeof codexPath !== "string" || !codexPath.startsWith("/"))) {
+    throw new TypeError("codexPath must be an absolute path or null");
+  }
   if (!["0", "1"].includes(bleEnabled)) {
     throw new TypeError("bleEnabled must be 0 or 1");
   }
+  if (!new Set(["direct", "daemon", "disabled"]).has(codexMode)) {
+    throw new TypeError("codexMode must be direct, daemon, or disabled");
+  }
+  validateEnvironmentValue(deepseekApiKey, "deepseekApiKey", 512);
+  validateEnvironmentValue(deepseekModel, "deepseekModel", 128);
   const bridgeEntry = resolve(projectDirectory, "src/server/index.js");
   const stdoutPath = join(logDirectory, "bridge.log");
   const stderrPath = join(logDirectory, "bridge-error.log");
@@ -94,10 +114,13 @@ export function buildMacosLaunchAgent({
     stringEntry("WorkingDirectory", resolve(projectDirectory)),
     "    <key>EnvironmentVariables</key>",
     "    <dict>",
-    stringEntry("CODEX_DESK_CODEX_COMMAND", codexPath),
+    ...(codexPath ? [stringEntry("CODEX_DESK_CODEX_COMMAND", codexPath)] : []),
+    stringEntry("CODEX_DESK_MODE", codexMode),
     stringEntry("CODEX_DESK_USB_AUTO", "1"),
     stringEntry("CODEX_DESK_BLE", bleEnabled),
     stringEntry("CODEX_DESK_DEVICE_HOST", "0.0.0.0"),
+    ...(deepseekApiKey ? [stringEntry("DEEPSEEK_API_KEY", deepseekApiKey)] : []),
+    ...(deepseekModel ? [stringEntry("DEEPSEEK_MODEL", deepseekModel)] : []),
     stringEntry("HOME", homeDirectory),
     stringEntry("LANG", "en_US.UTF-8"),
     stringEntry("LC_CTYPE", "UTF-8"),
@@ -266,6 +289,9 @@ export async function installMacosLaunchAgent({
   start = true,
   copyApplicationRuntime = true,
   bleEnabled = process.env.CODEX_DESK_BLE ?? "1",
+  codexMode = process.env.CODEX_DESK_MODE ?? "direct",
+  deepseekApiKey = process.env.DEEPSEEK_API_KEY ?? "",
+  deepseekModel = process.env.DEEPSEEK_MODEL ?? "",
   platform = process.platform,
   buildHelper = buildMacBleHelper,
 } = {}) {
@@ -273,10 +299,15 @@ export async function installMacosLaunchAgent({
     throw new Error("macOS LaunchAgent installation is supported only on macOS");
   }
   const resolvedProject = resolve(projectDirectory);
-  const resolvedCodex = codexPath ?? await findExecutable(
-    process.env.CODEX_DESK_CODEX_COMMAND ?? "codex",
-    path,
-  );
+  if (!new Set(["direct", "daemon", "disabled"]).has(codexMode)) {
+    throw new TypeError("codexMode must be direct, daemon, or disabled");
+  }
+  const resolvedCodex = codexMode === "disabled"
+    ? null
+    : codexPath ?? await findExecutable(
+        process.env.CODEX_DESK_CODEX_COMMAND ?? "codex",
+        path,
+      );
   const launchAgents = join(homeDirectory, "Library", "LaunchAgents");
   const applicationSupportDirectory = join(
     homeDirectory,
@@ -308,6 +339,9 @@ export async function installMacosLaunchAgent({
     homeDirectory,
     path: path ?? servicePath(runtimeNodePath, resolvedCodex),
     bleEnabled,
+    codexMode,
+    deepseekApiKey,
+    deepseekModel,
   });
   await writePrivateFile(plistPath, plist);
   if (start) {

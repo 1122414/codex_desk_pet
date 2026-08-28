@@ -46,6 +46,57 @@ test("macOS LaunchAgent can run a USB-only bridge", () => {
   assert.match(plist, /<key>CODEX_DESK_BLE<\/key>\n    <string>0<\/string>/);
 });
 
+test("macOS LaunchAgent can run DeepSeek without a Codex executable", () => {
+  const plist = buildMacosLaunchAgent({
+    nodePath: "/opt/node/bin/node",
+    codexPath: null,
+    launcherPath: "/Users/test/CodexDeskBluetooth.app/Contents/MacOS/CodexDeskBluetooth",
+    projectDirectory: "/Users/test/Codex Desk",
+    logDirectory: "/Users/test/Library/Logs/CodexDeskBuddy",
+    codexMode: "disabled",
+    deepseekApiKey: "sk-test&private",
+    deepseekModel: "deepseek-v4-flash",
+  });
+
+  assert.doesNotMatch(plist, /CODEX_DESK_CODEX_COMMAND/);
+  assert.match(plist, /<key>CODEX_DESK_MODE<\/key>\n    <string>disabled<\/string>/);
+  assert.match(plist, /<key>DEEPSEEK_API_KEY<\/key>\n    <string>sk-test&amp;private<\/string>/);
+  assert.match(plist, /<key>DEEPSEEK_MODEL<\/key>\n    <string>deepseek-v4-flash<\/string>/);
+  assert.throws(() => buildMacosLaunchAgent({
+    nodePath: "/opt/node/bin/node",
+    launcherPath: "/Users/test/CodexDeskBluetooth.app/Contents/MacOS/CodexDeskBluetooth",
+    projectDirectory: "/Users/test/Codex Desk",
+    logDirectory: "/Users/test/Library/Logs/CodexDeskBuddy",
+    codexMode: "disabled",
+    deepseekApiKey: "bad\nkey",
+  }), /deepseekApiKey is invalid/);
+});
+
+test("macOS service installation skips Codex discovery when integration is disabled", async () => {
+  const root = await mkdtemp(join(tmpdir(), "codex-desk-no-codex-"));
+  const sourceNode = join(root, "node");
+  await writeFile(sourceNode, "node-runtime\n");
+  await chmod(sourceNode, 0o755);
+
+  const result = await installMacosLaunchAgent({
+    projectDirectory: "/Users/test/codex-desk",
+    homeDirectory: join(root, "home"),
+    nodePath: sourceNode,
+    path: "/usr/bin:/bin",
+    codexMode: "disabled",
+    deepseekApiKey: "sk-test-private",
+    start: false,
+    copyApplicationRuntime: false,
+    platform: "darwin",
+    buildHelper: async () => (
+      "/Users/test/CodexDeskBluetooth.app/Contents/MacOS/CodexDeskBluetooth"
+    ),
+  });
+
+  assert.equal(result.codexPath, null);
+  assert.match(await readFile(result.plistPath, "utf8"), /DEEPSEEK_API_KEY/);
+});
+
 test("macOS service keeps a private Node runtime when the version-manager source is removed", async () => {
   const homeDirectory = await mkdtemp(join(tmpdir(), "codex-desk-stable-node-"));
   const sourceNode = join(homeDirectory, "fnm", "v22", "bin", "node");

@@ -124,11 +124,15 @@ function renderSnapshot(nextSnapshot) {
     elements["bridge-host"].value = bridgeHost;
   }
   const connected = snapshot.connection.status === "connected";
-  elements["bridge-status"].classList.toggle("connected", connected);
+  const aiReady = snapshot.capabilities?.companionChat === true;
+  elements["bridge-status"].classList.toggle("connected", connected || aiReady);
   elements["bridge-status"].querySelector("span").textContent = connected
     ? `${String(snapshot.connection.mode || "direct").toUpperCase()} · 已连接`
+    : aiReady ? "DEEPSEEK · 已配置"
     : snapshot.connection.status === "reconnecting" ? "正在重连" : "未连接";
-  elements["codex-connection"].textContent = connected ? "已连接" : "未连接";
+  elements["codex-connection"].textContent = connected
+    ? "已连接"
+    : snapshot.connection.mode === "disabled" ? "已停用" : "未连接";
 
   const pet = currentPet();
   elements["pet-name"].textContent = pet?.displayName || "桌面伙伴";

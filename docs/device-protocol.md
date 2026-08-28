@@ -194,6 +194,8 @@ CDSF | v2 | JPEG | flags | streamId | frameId | 1280 | 720 | 密文长度 | nonc
 
 ## 语音、视觉与主动关怀
 
+当前默认 AI 提供方 DeepSeek 只接受文本，因此 Bridge 不会宣告视觉运行能力，也不会启动主动摄像头调度。以下图片消息和安全规则仍是已实现的设备协议，供以后接入明确支持视觉输入的提供方使用。
+
 - 设备点一下“对话”或“命令”后发送 `voice.start`，随后通过加密 `event` 发送 16 kHz、单声道 PCM 分块；说话结束或再次点按时发送 `voice.stop`。
 - Bridge 把 PCM 汇成临时 WAV，使用本机 `whisper-cli` 多语言模型得到文字并立即删除临时音频；对话交给临时只读 Pet 会话，命令只进入设备确认队列，未确认时绝不创建可执行任务。
 - 手动拍照或 Bridge 的主动观察调度都会发送 `camera.capture`。P4 把相机 RGB565 帧硬件编码为不超过 512 KiB 的 JPEG，依次发送 `vision.capture.begin/chunk/end`。
