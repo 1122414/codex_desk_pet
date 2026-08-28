@@ -38,6 +38,7 @@ test("assistant intent agent uses a read-only tool-free thread and validates a r
   assert.equal(testbed.calls[0].options.sandbox, "read-only");
   assert.equal(testbed.calls[0].options.ephemeral, true);
   assert.equal(testbed.calls[0].options.serviceName, "codex-desk-reminder-intent");
+  assert.equal(testbed.calls[0].options.responseFormat, "json");
   const input = JSON.parse(testbed.calls[1].input);
   assert.equal(input.transcript, "十分钟后提醒我关烤箱");
   assert.equal(input.now, "2026-08-10T02:00:00.000Z");

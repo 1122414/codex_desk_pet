@@ -1119,9 +1119,9 @@ export class DeskStore extends EventEmitter {
       approvalDecisions: codexConnected
         ? [...this.runtimeCapabilities.approvalDecisions]
         : [],
-      voice: codexConnected && this.runtimeCapabilities.voice,
-      vision: codexConnected && this.runtimeCapabilities.vision,
-      companionChat: codexConnected && this.runtimeCapabilities.companionChat,
+      voice: this.runtimeCapabilities.voice,
+      vision: this.runtimeCapabilities.vision,
+      companionChat: this.runtimeCapabilities.companionChat,
       companionCommands: codexConnected && this.runtimeCapabilities.companionCommands,
       threadConversation: codexConnected && this.runtimeCapabilities.threadConversation,
       transports: [...this.runtimeCapabilities.transports],

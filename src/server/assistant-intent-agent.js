@@ -118,6 +118,7 @@ export class AssistantIntentAgent {
       sandbox: "read-only",
       developerInstructions: INTENT_INSTRUCTIONS,
       serviceName: "codex-desk-reminder-intent",
+      responseFormat: "json",
     });
     const input = JSON.stringify({
       now: new Date(now).toISOString(),

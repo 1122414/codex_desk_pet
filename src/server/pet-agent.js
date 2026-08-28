@@ -63,12 +63,14 @@ export class PetAgent {
     cwd = process.cwd(),
     timeoutMs = 120_000,
     conversation = null,
+    commandConversation = null,
   } = {}) {
     if (!bridge || !store) throw new TypeError("PetAgent requires bridge and store");
     this.bridge = bridge;
     this.store = store;
     this.cwd = path.resolve(cwd);
     this.conversation = conversation ?? new CodexConversation({ bridge, cwd: this.cwd, timeoutMs });
+    this.commandConversation = commandConversation ?? this.conversation;
     this.#ownsConversation = conversation === null;
   }
 
@@ -211,7 +213,7 @@ export class PetAgent {
       });
       return { decision, requestId, threadId: "mock-command-thread" };
     }
-    this.#requireConnected();
+    this.#requireCommandConnected();
     this.store.setCompanion({
       status: "running",
       mode: "command",
@@ -226,7 +228,7 @@ export class PetAgent {
       const commandCwd = typeof sourceThread?.cwd === "string" && path.isAbsolute(sourceThread.cwd)
         ? sourceThread.cwd
         : this.cwd;
-      const threadId = await this.#startThread({
+      const threadId = await this.#startCommandThread({
         cwd: commandCwd,
         ephemeral: false,
         approvalPolicy: "on-request",
@@ -238,7 +240,7 @@ export class PetAgent {
         threadId,
         name: `桌宠命令：${pending.prompt.slice(0, 32)}`,
       });
-      this.#runTurn(threadId, pending.prompt)
+      this.#runCommandTurn(threadId, pending.prompt)
         .then((result) => {
           this.store.setCompanion({
             status: "completed",
@@ -280,6 +282,10 @@ export class PetAgent {
 
   #requireConnected() {
     this.conversation.requireConnected();
+  }
+
+  #requireCommandConnected() {
+    this.commandConversation.requireConnected();
   }
 
   async #ensureChatThread() {
@@ -330,5 +336,13 @@ export class PetAgent {
 
   async #runTurn(threadId, input) {
     return this.conversation.runTurn(threadId, input);
+  }
+
+  async #startCommandThread(options) {
+    return this.commandConversation.startThread(options);
+  }
+
+  async #runCommandTurn(threadId, input) {
+    return this.commandConversation.runTurn(threadId, input);
   }
 }

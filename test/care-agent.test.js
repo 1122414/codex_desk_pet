@@ -96,6 +96,7 @@ test("CareAgent keeps camera and text turns in one read-only conversation", asyn
   assert.equal(conversation.starts[0].approvalPolicy, "never");
   assert.equal(conversation.starts[0].sandbox, "read-only");
   assert.equal(conversation.starts[0].ephemeral, true);
+  assert.equal(conversation.starts[0].responseFormat, "json");
   assert.match(conversation.starts[0].developerInstructions, /不要调用工具/);
   assert.equal(conversation.turns[0].threadId, "care-thread-1");
   assert.equal(conversation.turns[1].threadId, "care-thread-1");

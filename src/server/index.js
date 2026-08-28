@@ -7,6 +7,7 @@ import { CodexConversation } from "./codex-conversation.js";
 import { DeviceCredentialRepository } from "./device-credential-repository.js";
 import { DeviceHub } from "./device-hub.js";
 import { DeviceWebSocketServer } from "./device-websocket-server.js";
+import { DeepSeekConversation } from "./deepseek-conversation.js";
 import { DeskStore } from "./desk-store.js";
 import { DeskHttpServer } from "./http-server.js";
 import { HookApprovalBroker } from "./hook-approval-broker.js";
@@ -42,7 +43,11 @@ import { VoiceAgent } from "./voice-agent.js";
 import { VisionAgent } from "./vision-agent.js";
 
 const mode = process.env.CODEX_DESK_MODE ?? "direct";
-if (!new Set(["direct", "daemon", "mock"]).has(mode)) throw new Error("CODEX_DESK_MODE must be direct, daemon, or mock");
+if (!new Set(["direct", "daemon", "disabled", "mock"]).has(mode)) {
+  throw new Error("CODEX_DESK_MODE must be direct, daemon, disabled, or mock");
+}
+const aiConversation = new DeepSeekConversation();
+const aiConfigured = mode === "mock" || Boolean(aiConversation.apiKey);
 
 const catalog = new PetCatalog();
 catalog.onWarning = (message) => console.warn(message);
@@ -59,7 +64,7 @@ const store = new DeskStore({
     approvalDecisions: ["accept", "decline"],
     petSelection: catalog.list().length > 0,
     sound: true,
-    companionChat: true,
+    companionChat: aiConfigured,
     companionCommands: true,
     threadConversation: false,
     deskAssistant: false,
@@ -153,24 +158,33 @@ bridge.on("diagnostic", (message) => {
   if (process.env.CODEX_DESK_DEBUG === "1") console.warn(`[codex] ${message}`);
 });
 
-try {
-  await bridge.start();
-} catch (error) {
-  console.warn(`Codex bridge is unavailable: ${error.message}`);
+if (mode !== "disabled") {
+  try {
+    await bridge.start();
+  } catch (error) {
+    console.warn(`Codex bridge is unavailable: ${error.message}`);
+  }
+} else {
+  console.log("Codex work-status integration is disabled");
 }
 
 const credentials = new DeviceCredentialRepository();
 const hookToken = await new HookTokenRepository().loadOrCreate();
-const conversation = new CodexConversation({ bridge });
-const assistantIntentAgent = new AssistantIntentAgent({ conversation });
-const petAgent = new PetAgent({ bridge, store, conversation });
+const commandConversation = new CodexConversation({ bridge });
+const assistantIntentAgent = new AssistantIntentAgent({ conversation: aiConversation });
+const petAgent = new PetAgent({
+  bridge,
+  store,
+  conversation: aiConversation,
+  commandConversation,
+});
 void petAgent.warmChat().catch(() => {});
 const careAgent = new CareAgent({
   bridge,
   store,
   settings,
   memory: careMemory,
-  conversation,
+  conversation: aiConversation,
 });
 const neuralSpeechSynthesizer = new NeuralSpeechSynthesizer();
 void neuralSpeechSynthesizer.start().catch(() => {});
@@ -260,12 +274,15 @@ const refreshRuntimeCapabilities = () => {
   const highBandwidthReady = transports.some((transport) => ["usb", "wifi"].includes(transport));
   store.setRuntimeCapabilities({
     transports,
-    voice: transcriberReady && highBandwidthReady,
-    vision: deviceHub.primaryCameraDeviceId() !== null,
+    voice: aiConfigured && transcriberReady && highBandwidthReady,
+    vision: aiConfigured && aiConversation.supportsVision && deviceHub.primaryCameraDeviceId() !== null,
+    companionChat: aiConfigured,
   });
 };
 const refreshObservationAvailability = () => {
-  observationScheduler.setAvailable(deviceHub.primaryCameraDeviceId() !== null);
+  observationScheduler.setAvailable(
+    aiConfigured && aiConversation.supportsVision && deviceHub.primaryCameraDeviceId() !== null,
+  );
   refreshRuntimeCapabilities();
 };
 const handleCameraCaptureResult = (result) => {
@@ -409,7 +426,8 @@ async function shutdown() {
   visionAgent.close();
   careAgent.close();
   petAgent.close();
-  conversation.close();
+  aiConversation.close();
+  commandConversation.close();
   await server.close();
   await desktopDisplayService.close();
   await deviceServer.close();

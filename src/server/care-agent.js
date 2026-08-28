@@ -301,6 +301,7 @@ export class CareAgent {
             allowedActions: careSettings.allowedActions,
           }),
           serviceName: "codex-desk-care",
+          responseFormat: "json",
         });
         if (generation !== this.#generation) return this.#stoppedResult(careSettings);
         this.#threadId = threadId;

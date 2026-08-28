@@ -184,3 +184,43 @@ test("pet agent can share a conversation lifecycle with other agents", async () 
   agent.close();
   assert.equal(closed, false);
 });
+
+test("pet commands stay on the Codex conversation when chat uses another provider", async () => {
+  const store = new DeskStore();
+  const bridge = new FakeBridge();
+  const calls = [];
+  const aiConversation = {
+    requireConnected() {},
+    startThread: async () => "ai-thread",
+    runTurn: async () => ({ threadId: "ai-thread", turnId: "ai-turn", reply: "AI 回复" }),
+  };
+  const commandConversation = {
+    requireConnected() {
+      calls.push({ method: "connected" });
+    },
+    startThread: async (options) => {
+      calls.push({ method: "start", options });
+      return "codex-command-thread";
+    },
+    runTurn: async (threadId, input) => {
+      calls.push({ method: "turn", threadId, input });
+      return { threadId, turnId: "codex-turn", reply: "命令完成" };
+    },
+  };
+  const agent = new PetAgent({
+    bridge,
+    store,
+    conversation: aiConversation,
+    commandConversation,
+  });
+
+  assert.equal((await agent.chat("你好")).reply, "AI 回复");
+  const queued = agent.queueCommand("运行测试");
+  const accepted = await agent.decideCommand(queued.requestId, "accept");
+  assert.equal(accepted.threadId, "codex-command-thread");
+  assert.equal(calls[1].options.sandbox, "workspace-write");
+  assert.equal(calls[1].options.approvalPolicy, "on-request");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls[2].threadId, "codex-command-thread");
+  agent.close();
+});

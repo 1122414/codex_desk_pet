@@ -314,7 +314,10 @@ test("desk store exposes bounded assistant state, prioritized events, and runtim
   assert.equal(snapshot.assistant.calendar.status, "unavailable");
   assert.equal(snapshot.assistant.eventSpeechEnabled, false);
   assert.deepEqual(snapshot.assistant.scenes, [{ id: "work", label: "开始工作", icon: "work" }]);
-  assert.equal(snapshot.capabilities.voice, false);
+  assert.equal(snapshot.capabilities.voice, true);
+  assert.equal(snapshot.capabilities.vision, true);
+  assert.equal(snapshot.capabilities.companionChat, true);
+  assert.equal(snapshot.capabilities.companionCommands, false);
   assert.deepEqual(snapshot.capabilities.approvalDecisions, []);
   assert.deepEqual(snapshot.capabilities.transports, ["usb"]);
   assert.equal(snapshot.capabilities.threadConversation, false);
@@ -323,6 +326,7 @@ test("desk store exposes bounded assistant state, prioritized events, and runtim
   snapshot = store.snapshot(1_000);
   assert.equal(snapshot.capabilities.voice, true);
   assert.equal(snapshot.capabilities.vision, true);
+  assert.equal(snapshot.capabilities.companionCommands, true);
   assert.deepEqual(snapshot.capabilities.approvalDecisions, ["accept", "decline"]);
 
   store.setAssistant({
