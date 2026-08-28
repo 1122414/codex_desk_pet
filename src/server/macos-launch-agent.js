@@ -3,6 +3,7 @@ import {
   access,
   chmod,
   cp,
+  copyFile,
   lstat,
   mkdir,
   readFile,
@@ -156,6 +157,24 @@ async function writePrivateFile(path, content) {
   await chmod(path, 0o600);
 }
 
+async function installPrivateNodeRuntime(nodePath, binDirectory) {
+  const source = resolve(nodePath);
+  await access(source, fsConstants.X_OK);
+  await mkdir(binDirectory, { recursive: true, mode: 0o700 });
+  const target = join(binDirectory, "node");
+  await rejectSymlink(target);
+  const temporary = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await copyFile(source, temporary, fsConstants.COPYFILE_EXCL);
+    await chmod(temporary, 0o700);
+    await rename(temporary, target);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+  return target;
+}
+
 async function copyRuntime(projectDirectory, applicationSupportDirectory) {
   const runtimeDirectory = join(applicationSupportDirectory, "app");
   const stagingDirectory = join(
@@ -270,6 +289,10 @@ export async function installMacosLaunchAgent({
   await mkdir(launchAgents, { recursive: true, mode: 0o700 });
   await mkdir(logDirectory, { recursive: true, mode: 0o700 });
   await migrateLegacySettings(resolvedProject, homeDirectory);
+  const runtimeNodePath = await installPrivateNodeRuntime(
+    nodePath,
+    join(homeDirectory, ".codex-desk", "bin"),
+  );
   const runtimeDirectory = copyApplicationRuntime
     ? await copyRuntime(resolvedProject, applicationSupportDirectory)
     : resolvedProject;
@@ -277,13 +300,13 @@ export async function installMacosLaunchAgent({
     cacheRoot: join(homeDirectory, ".codex-desk", "bin"),
   });
   const plist = buildMacosLaunchAgent({
-    nodePath: resolve(nodePath),
+    nodePath: runtimeNodePath,
     codexPath: resolvedCodex,
     launcherPath,
     projectDirectory: runtimeDirectory,
     logDirectory,
     homeDirectory,
-    path: path ?? servicePath(resolve(nodePath), resolvedCodex),
+    path: path ?? servicePath(runtimeNodePath, resolvedCodex),
     bleEnabled,
   });
   await writePrivateFile(plistPath, plist);
@@ -297,7 +320,7 @@ export async function installMacosLaunchAgent({
     plistPath,
     logDirectory,
     runtimeDirectory,
-    nodePath: resolve(nodePath),
+    nodePath: runtimeNodePath,
     codexPath: resolvedCodex,
     launcherPath,
   };

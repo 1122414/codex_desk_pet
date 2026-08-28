@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -46,8 +46,40 @@ test("macOS LaunchAgent can run a USB-only bridge", () => {
   assert.match(plist, /<key>CODEX_DESK_BLE<\/key>\n    <string>0<\/string>/);
 });
 
+test("macOS service keeps a private Node runtime when the version-manager source is removed", async () => {
+  const homeDirectory = await mkdtemp(join(tmpdir(), "codex-desk-stable-node-"));
+  const sourceNode = join(homeDirectory, "fnm", "v22", "bin", "node");
+  await mkdir(join(sourceNode, ".."), { recursive: true });
+  await writeFile(sourceNode, "node-runtime\n");
+  await chmod(sourceNode, 0o755);
+
+  const result = await installMacosLaunchAgent({
+    projectDirectory: "/Users/test/codex-desk",
+    homeDirectory,
+    nodePath: sourceNode,
+    codexPath: "/opt/codex/bin/codex",
+    start: false,
+    copyApplicationRuntime: false,
+    platform: "darwin",
+    buildHelper: async () => (
+      "/Users/test/CodexDeskBluetooth.app/Contents/MacOS/CodexDeskBluetooth"
+    ),
+  });
+  await unlink(sourceNode);
+
+  assert.equal(result.nodePath, join(homeDirectory, ".codex-desk", "bin", "node"));
+  assert.equal(await readFile(result.nodePath, "utf8"), "node-runtime\n");
+  assert.match(
+    await readFile(result.plistPath, "utf8"),
+    new RegExp(`<string>${result.nodePath}<\\/string>`),
+  );
+});
+
 test("macOS LaunchAgent installation is atomic and idempotently reloads the service", async () => {
   const homeDirectory = await mkdtemp(join(tmpdir(), "codex-desk-launch-agent-"));
+  const sourceNode = join(homeDirectory, "node");
+  await writeFile(sourceNode, "node-runtime\n");
+  await chmod(sourceNode, 0o755);
   const calls = [];
   const launchctl = (_command, args) => {
     calls.push(args);
@@ -56,7 +88,7 @@ test("macOS LaunchAgent installation is atomic and idempotently reloads the serv
   const options = {
     projectDirectory: "/Users/test/codex-desk",
     homeDirectory,
-    nodePath: "/opt/node/bin/node",
+    nodePath: sourceNode,
     codexPath: "/opt/codex/bin/codex",
     path: "/opt/node/bin:/opt/codex/bin:/usr/bin:/bin",
     uid: 501,
@@ -93,6 +125,9 @@ test("macOS service runs from Application Support instead of a protected project
   await writeFile(join(projectDirectory, "public", "index.html"), "<!doctype html>\n");
   await writeFile(join(projectDirectory, "scripts", "neural-tts-service.py"), "print('ok')\n");
   await writeFile(join(projectDirectory, "package.json"), '{"type":"module"}\n');
+  const sourceNode = join(root, "node");
+  await writeFile(sourceNode, "node-runtime\n");
+  await chmod(sourceNode, 0o755);
   await writeFile(
     join(projectDirectory, ".codex-desk", "settings.json"),
     '{"selectedPetId":"chibi-skadi"}\n',
@@ -101,7 +136,7 @@ test("macOS service runs from Application Support instead of a protected project
   const result = await installMacosLaunchAgent({
     projectDirectory,
     homeDirectory,
-    nodePath: "/opt/node/bin/node",
+    nodePath: sourceNode,
     codexPath: "/opt/codex/bin/codex",
     uid: 501,
     start: false,
