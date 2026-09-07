@@ -21,6 +21,7 @@ import {
 } from "./settings-repository.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_EVENT_BUFFER_BYTES = 1024 * 1024;
 const BRIDGE_VERSION = DESK_BUDDY_VERSION;
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -162,7 +163,7 @@ export class DeskHttpServer {
       });
     });
     this.#heartbeatTimer = setInterval(() => {
-      for (const res of this.#sseClients) res.write(": heartbeat\n\n");
+      for (const res of this.#sseClients) this.#writeStream(res, ": heartbeat\n\n");
     }, 15_000);
     this.#heartbeatTimer.unref?.();
     return this.address();
@@ -211,7 +212,7 @@ export class DeskHttpServer {
       });
       this.#sseClients.add(res);
       this.#writeEvent(res, this.store.snapshot());
-      req.on("close", () => this.#sseClients.delete(res));
+      res.once("close", () => this.#sseClients.delete(res));
       return;
     }
     if (req.method === "GET" && route === "/api/pets") {
@@ -755,6 +756,17 @@ export class DeskHttpServer {
   }
 
   #writeEvent(res, snapshot) {
-    res.write(`id: ${snapshot.revision}\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
+    this.#writeStream(res, `id: ${snapshot.revision}\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
+  }
+
+  #writeStream(res, data) {
+    if (res.destroyed || res.writableEnded ||
+        res.writableLength + Buffer.byteLength(data) > MAX_EVENT_BUFFER_BYTES) {
+      this.#sseClients.delete(res);
+      res.destroy();
+      return;
+    }
+    // EventSource reconnects and receives the latest complete snapshot.
+    res.write(data);
   }
 }

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { get, ServerResponse } from "node:http";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +17,31 @@ import { SceneExecutionRepository } from "../src/server/scene-execution-reposito
 import { SceneService } from "../src/server/scene-service.js";
 import { PetCatalog } from "../src/server/pet-catalog.js";
 import { SettingsRepository } from "../src/server/settings-repository.js";
+
+test("stalled event subscribers cannot accumulate unbounded snapshots", async (t) => {
+  const store = new DeskStore();
+  const server = new DeskHttpServer({ store });
+  const address = await server.listen({ port: 0 });
+  let stream;
+  const write = ServerResponse.prototype.write;
+  t.mock.method(ServerResponse.prototype, "write", function (...args) {
+    if (this.req.url === "/api/events") stream = this;
+    return write.apply(this, args);
+  });
+  const request = get(`http://127.0.0.1:${address.port}/api/events`, (response) => {
+    response.pause();
+    response.on("error", () => {});
+  });
+  request.on("error", () => {});
+  t.after(async () => { request.destroy(); stream?.destroy(); await server.close(); });
+  await waitFor(() => stream);
+  for (let revision = 0; revision < 500; revision += 1) {
+    store.emit("change", { revision, data: "x".repeat(32 * 1024) });
+  }
+  assert.ok(stream.destroyed, "a blocked subscriber is disconnected before exhausting memory");
+  const health = await fetch(`http://127.0.0.1:${address.port}/api/health`);
+  assert.equal(health.status, 200);
+});
 
 function makeV1Webp() {
   const file = Buffer.alloc(30);

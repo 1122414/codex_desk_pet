@@ -10,6 +10,26 @@ import {
   UsbDeviceManager,
 } from "../src/server/transports/usb-cdc-transport.js";
 
+test("USB closes a stalled output queue instead of retaining unlimited messages", () => {
+  const transport = new UsbCdcTransport({
+    readable: new PassThrough(), writable: new PassThrough(),
+    devicePath: "/dev/cu.usbmodem-test", closeHandle: () => {},
+  });
+  let failure;
+  transport.on("error", (error) => { failure = error; });
+  try {
+    for (let sequence = 1; sequence <= 5000 && transport.open; sequence += 1) {
+      transport.send(createEnvelope({ type: "snapshot", sequence,
+        payload: { revision: sequence, data: "x".repeat(4096) } }));
+    }
+    assert.equal(transport.open, false);
+    assert.match(failure?.message ?? "", /queue/i);
+    assert.equal(transport.outputQueue.length, 0);
+  } finally {
+    transport.close();
+  }
+});
+
 test("USB CDC uses a video-capable line rate", () => {
   assert.equal(USB_CDC_BAUD_RATE, 921_600);
 });

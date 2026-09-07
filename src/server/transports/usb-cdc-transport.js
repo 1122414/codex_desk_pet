@@ -18,6 +18,8 @@ const USB_BINARY_CHUNK_BYTES = 4 * 1_024;
 const USB_BINARY_CHUNK_DELAY_MS = 12;
 const USB_BINARY_CHUNK_ACK_TIMEOUT_MS = 250;
 const USB_BINARY_ACK_TIMEOUT_MS = 8_000;
+const MAX_USB_OUTPUT_BYTES = 1024 * 1024;
+const MAX_USB_OUTPUT_MESSAGES = 512;
 const MAX_USB_BINARY_BYTES = DESKTOP_FRAME.headerBytes + DESKTOP_FRAME.maximumPayloadBytes;
 
 export function encodeUsbBinaryChunk({ totalBytes, offset, chunk } = {}) {
@@ -92,6 +94,7 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.binaryChunkAckTimeoutMs = binaryChunkAckTimeoutMs;
     this.binaryAckTimeoutMs = binaryAckTimeoutMs;
     this.outputQueue = [];
+    this.outputQueueBytes = 0;
     this.outputPumping = false;
     this.awaitingBinaryFrameId = null;
     this.binaryChunkAckWaiter = null;
@@ -211,7 +214,17 @@ export class UsbCdcTransport extends JsonLineTransport {
   }
 
   #enqueueOutput(item) {
+    if (this.outputQueue.length >= MAX_USB_OUTPUT_MESSAGES ||
+        this.outputQueueBytes + item.data.length > MAX_USB_OUTPUT_BYTES) {
+      try {
+        this.emit("error", new Error("USB output queue exceeded its limit"));
+      } finally {
+        this.close();
+      }
+      return;
+    }
     this.outputQueue.push(item);
+    this.outputQueueBytes += item.data.length;
     void this.#pumpOutput();
   }
 
@@ -221,6 +234,7 @@ export class UsbCdcTransport extends JsonLineTransport {
     try {
       while (this.open && (this.outputQueue.length > 0 || this.binaryOutput !== null)) {
         const control = this.outputQueue.shift() ?? null;
+        if (control) this.outputQueueBytes -= control.data.length;
         let output = control?.data ?? null;
         let binaryChunk = false;
         let binaryChunkAcknowledged = null;
@@ -312,6 +326,7 @@ export class UsbCdcTransport extends JsonLineTransport {
   close() {
     if (!this.open) return;
     this.outputQueue = [];
+    this.outputQueueBytes = 0;
     this.binaryOutput = null;
     this.#cancelBinaryChunkAckWaiter();
     this.#clearBinaryAckTimer();
