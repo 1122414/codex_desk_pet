@@ -321,7 +321,9 @@ void FirmwareApp::loop() {
 }
 
 void FirmwareApp::configureProtocol(DeviceProtocolClient& client) {
-  client.setSnapshotHandler([this](const Snapshot& snapshot) { handleSnapshot(snapshot); });
+  client.setSnapshotHandler([this, &client](const Snapshot& snapshot) {
+    if (primaryClient() == &client) handleSnapshot(snapshot);
+  });
   client.setSecretHandler(
       [this, &client](const String& secret) {
         applyPairingSecret(secret, &client);
@@ -331,7 +333,8 @@ void FirmwareApp::configureProtocol(DeviceProtocolClient& client) {
         handleProtocolEvent(client, type, payload);
       });
   client.setStateHandler(
-      [this](const bool connected, const String&) {
+      [this, &client](const bool connected, const String&) {
+        if (connected && primaryClient() == &client) model_.beginSnapshotSession();
         if (connected || primaryClient() == nullptr) {
           connection_detail_ = connected ? "斯卡蒂在这里" : "正在尝试连接。";
         }

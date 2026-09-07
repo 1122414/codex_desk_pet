@@ -170,6 +170,17 @@ void testModel() {
   codex::Snapshot stale = first;
   stale.revision = 1;
   expect(!model.applySnapshot(stale), "stale snapshot is rejected");
+  model.beginSnapshotSession();
+  expect(model.hasSnapshot() && model.snapshot().revision == 2,
+      "reconnecting preserves the visible snapshot until fresh data arrives");
+  stale.task_title = "重启后的任务";
+  expect(model.applySnapshot(stale), "new bridge session accepts a restarted revision counter");
+  expect(model.snapshot().task_title == stale.task_title,
+      "new session replaces the displayed task");
+  expect(!model.applySnapshot(stale), "new session still rejects duplicate snapshots");
+  auto older = stale;
+  older.revision = 0;
+  expect(!model.applySnapshot(older), "new session still rejects out-of-order snapshots");
   model.markOffline();
   expect(!model.snapshot().bridge_connected, "offline state is explicit");
   model.selectPetLocally("desk-fox");

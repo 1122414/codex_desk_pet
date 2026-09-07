@@ -3,12 +3,17 @@
 namespace codex {
 
 bool DeskModel::applySnapshot(const Snapshot& snapshot) {
-  if (has_snapshot_ && snapshot.revision <= snapshot_.revision) {
+  if (has_snapshot_ && !awaiting_session_snapshot_ && snapshot.revision <= snapshot_.revision) {
     return false;
   }
   snapshot_ = snapshot;
   has_snapshot_ = true;
+  awaiting_session_snapshot_ = false;
   return true;
+}
+
+void DeskModel::beginSnapshotSession() {
+  awaiting_session_snapshot_ = true;
 }
 
 void DeskModel::markOffline() {
