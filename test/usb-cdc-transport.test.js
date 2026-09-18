@@ -237,6 +237,44 @@ test("USB transport recovers when a desktop frame acknowledgement is lost", asyn
   transport.close();
 });
 
+test("USB discovery coalesces overlapping scans while a port is opening", async (t) => {
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  let opens = 0;
+  const attached = [];
+  const manager = new UsbDeviceManager({
+    hub: { attachTransport: (transport) => attached.push(transport) },
+    explicitPaths: ["/dev/cu.usbmodem-test"],
+    openTransport: async (path) => { opens += 1; await pending; return new FakeUsbTransport(path); },
+  });
+  t.after(() => manager.close());
+  const scans = [manager.scan(), manager.scan(), manager.scan()];
+  release();
+  await Promise.all(scans);
+  assert.equal(opens, 1);
+  assert.equal(attached.length, 1);
+});
+
+test("USB discovery closes a late port instead of attaching after shutdown", async () => {
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  const transport = new FakeUsbTransport("/dev/cu.usbmodem-test");
+  let closed = 0;
+  let attached = 0;
+  transport.on("close", () => { closed += 1; });
+  const manager = new UsbDeviceManager({
+    hub: { attachTransport: () => { attached += 1; } },
+    explicitPaths: [transport.devicePath],
+    openTransport: async () => { await pending; return transport; },
+  });
+  const scan = manager.scan();
+  const stopping = manager.close();
+  release();
+  await Promise.all([scan, stopping]);
+  assert.equal(attached, 0);
+  assert.equal(closed, 1);
+});
+
 test("USB device manager attaches each configured CDC port without sending a second wake", async (t) => {
   const attached = [];
   const opened = [];

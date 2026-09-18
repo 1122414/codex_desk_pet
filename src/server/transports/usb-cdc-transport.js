@@ -344,6 +344,8 @@ export class UsbCdcTransport extends JsonLineTransport {
 export class UsbDeviceManager extends EventEmitter {
   #transports = new Map();
   #timer = null;
+  #scanPromise = null;
+  #closed = false;
 
   constructor({
     hub,
@@ -364,7 +366,10 @@ export class UsbDeviceManager extends EventEmitter {
   }
 
   async start() {
+    if (this.#timer) return;
+    this.#closed = false;
     await this.scan();
+    if (this.#closed || this.#timer) return;
     this.#timer = setInterval(() => {
       this.scan().catch((error) => this.emit("diagnostic", error.message));
     }, this.pollIntervalMs);
@@ -372,14 +377,30 @@ export class UsbDeviceManager extends EventEmitter {
   }
 
   async scan() {
+    if (this.#closed) return;
+    if (this.#scanPromise) return this.#scanPromise;
+    this.#scanPromise = this.#scanPorts();
+    try {
+      await this.#scanPromise;
+    } finally {
+      this.#scanPromise = null;
+    }
+  }
+
+  async #scanPorts() {
     const paths = new Set(this.explicitPaths);
     if (this.autoDiscover) {
       for (const devicePath of await this.listPorts()) paths.add(devicePath);
     }
     for (const devicePath of paths) {
+      if (this.#closed) return;
       if (this.#transports.has(devicePath)) continue;
       try {
         const transport = await this.openTransport(devicePath);
+        if (this.#closed) {
+          transport.close();
+          return;
+        }
         this.#transports.set(devicePath, transport);
         transport.once("close", () => this.#transports.delete(devicePath));
         this.hub.attachTransport(transport);
@@ -391,9 +412,11 @@ export class UsbDeviceManager extends EventEmitter {
   }
 
   async close() {
+    this.#closed = true;
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
     for (const transport of this.#transports.values()) transport.close();
     this.#transports.clear();
+    await this.#scanPromise;
   }
 }

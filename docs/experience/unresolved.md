@@ -1,0 +1,13 @@
+# Unresolved connection incidents
+
+## 2026-09-18: USB authentication stall
+
+Facts: Bridge was responsive after roughly 11 days, heap was about 22 MB, USB existed, and the session was handshaking. Restarting into USB-only diagnostics recovered authentication and sustained snapshot acknowledgements. Deterministic tests independently reproduced duplicate serial opens and late attachment after shutdown; both are fixed.
+
+Hypothesis: overlapping discovery produced competing serial readers. Actual descriptor ownership before restarting was not captured, so incident attribution remains unverified. Bluetooth interaction is another unverified possibility, not a demonstrated cause.
+
+Next checks if it recurs: capture `lsof` for the affected serial port and Bridge process before restarting; record sanitized handshake types, sequence numbers and error codes; compare USB-only and dual-transport behavior. Observe physical display refresh separately from transport ACKs. Multi-day stability and physical sleep/wake recovery remain unverified.
+
+After deployment, the USB session became ready and remained on the same connection through consecutive ten-second samples, with advancing receive timestamps and heap around 20–22 MB. Bluetooth was enabled but had no ready session in this observation window. All 356 Node regression tests passed. This is short-term USB recovery evidence, not BLE or long-duration acceptance.
+
+Earlier evidence: commit `3a18bc1` fixed snapshot revision reset after Bridge restart; user confirmed display recovery. Commit `0167280` bounded HTTP SSE and USB output buffers, with observed failing-then-passing stalled-receiver tests. The historical OOM's exact retaining object was not established. Neither commit proves all possible disconnect causes are eliminated.
