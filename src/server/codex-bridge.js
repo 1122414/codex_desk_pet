@@ -301,6 +301,7 @@ function normalizeApproval(message, relatedItem = null) {
 
 export class CodexBridge extends EventEmitter {
   #pollTimer = null;
+  #refreshPromise = null;
   #reconnectTimer = null;
   #reconnectAttempt = 0;
   #connectPromise = null;
@@ -427,6 +428,16 @@ export class CodexBridge extends EventEmitter {
   }
 
   async refreshThreads() {
+    if (this.#refreshPromise) return this.#refreshPromise;
+    this.#refreshPromise = this.#refreshThreadsOnce();
+    try {
+      await this.#refreshPromise;
+    } finally {
+      this.#refreshPromise = null;
+    }
+  }
+
+  async #refreshThreadsOnce() {
     if (this.isMock) return;
     if (!this.client?.running) throw new Error("Codex App Server is not running");
     const response = await this.client.request("thread/list", {
@@ -499,9 +510,12 @@ export class CodexBridge extends EventEmitter {
   async #refreshSessionTokens(threads) {
     const candidates = (threads ?? [])
       .filter((thread) => typeof thread?.id === "string" && thread.id && thread.path);
-    const results = await Promise.allSettled(
-      candidates.map((thread) => this.sessionTokenReader(thread.path)),
-    );
+    const results = [];
+    for (let index = 0; index < candidates.length; index += 2) {
+      results.push(...await Promise.allSettled(
+        candidates.slice(index, index + 2).map((thread) => this.sessionTokenReader(thread.path)),
+      ));
+    }
     let dateKey = null;
     let todayTokens = 0;
     let todayAvailable = candidates.length > 0;

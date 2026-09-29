@@ -1,5 +1,9 @@
 # Unresolved connection incidents
 
+## 2026-09-29: resource exhaustion during session statistics
+
+Captured high CPU/RSS and duplicate descriptors before restarting. The confirmed overlapping refresh and unbounded scan defects, regression checks, and live recovery are recorded in [bounded session scans](patterns/overlapping-session-token-scans.md). Both USB and BLE recovered after deployment. Multi-day operation, sleep/wake, and physical screen refresh remain unverified. This evidence does not retrospectively prove the September 18 stall or older OOM had the same cause.
+
 ## 2026-09-18: USB authentication stall
 
 Facts: Bridge was responsive after roughly 11 days, heap was about 22 MB, USB existed, and the session was handshaking. Restarting into USB-only diagnostics recovered authentication and sustained snapshot acknowledgements. Deterministic tests independently reproduced duplicate serial opens and late attachment after shutdown; both are fixed.

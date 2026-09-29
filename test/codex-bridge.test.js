@@ -74,6 +74,31 @@ async function waitFor(predicate, timeoutMs = 250) {
   }
 }
 
+test("overlapping refreshes share a slow token lookup and recover after completion", async () => {
+  const client = new FakeAppServerClient();
+  client.running = true;
+  client.threadList = [{ id: "slow", path: "/sessions/slow.jsonl" }];
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  let reads = 0;
+  const bridge = new CodexBridge({ store: new DeskStore(), client, pollIntervalMs: 0,
+    sessionTokenReader: async () => { reads += 1; await pending; return null; },
+  });
+  const refreshes = Array.from({ length: 10 }, () => bridge.refreshThreads());
+  await waitFor(() => reads > 0);
+  release();
+  await Promise.all(refreshes);
+  assert.equal(reads, 1);
+  await bridge.refreshThreads();
+  assert.equal(reads, 2);
+  const request = client.request.bind(client);
+  client.request = async () => { throw new Error("temporary failure"); };
+  await assert.rejects(bridge.refreshThreads(), /temporary failure/);
+  client.request = request;
+  await bridge.refreshThreads();
+  assert.equal(reads, 3, "failed refresh does not block subsequent refreshes");
+});
+
 test("mock bridge can exercise a safely correlated approval flow", async () => {
   const store = new DeskStore();
   const bridge = new CodexBridge({ store, mode: "mock" });

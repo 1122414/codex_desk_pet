@@ -5,6 +5,8 @@ import { resolve, sep } from "node:path";
 const DEFAULT_TAIL_BYTES = 256 * 1024;
 const SEARCH_PROBE_BYTES = 64 * 1024;
 const TIMESTAMP_PREFIX_BYTES = 512;
+const MAX_SCAN_BYTES = 16 * 1024 * 1024;
+const MAX_TOKEN_LINE_BYTES = 64 * 1024;
 const resultCache = new Map();
 const baselineCache = new Map();
 
@@ -109,15 +111,19 @@ async function findPreviousToken(
     position -= length;
     const buffer = Buffer.allocUnsafe(length);
     const { bytesRead } = await handle.read(buffer, 0, length, position);
-    const parts = `${buffer.subarray(0, bytesRead).toString("utf8")}${carry}`
-      .split("\n");
-    carry = parts.shift() ?? "";
+    const parts = buffer.subarray(0, bytesRead).toString("utf8").split("\n");
+    // A null carry skips an oversized record until its beginning is reached.
+    if (carry === null) parts.pop();
+    else parts[parts.length - 1] += carry;
+    carry = parts.shift() ?? (carry === null ? null : "");
+    if (carry !== null && Buffer.byteLength(carry) > MAX_TOKEN_LINE_BYTES) carry = null;
     for (let index = parts.length - 1; index >= 0; index -= 1) {
+      if (Buffer.byteLength(parts[index]) > MAX_TOKEN_LINE_BYTES) continue;
       const parsed = parseTokenRecord(parts[index]);
       if (parsed && predicate(parsed)) return parsed;
     }
   }
-  const parsed = parseTokenRecord(carry);
+  const parsed = carry === null ? null : parseTokenRecord(carry);
   return parsed && predicate(parsed) ? parsed : null;
 }
 
@@ -137,39 +143,57 @@ export async function readLatestSessionTokenUsage(
   }
 
   const handle = await open(resolvedPath, "r");
+  let cacheMetadata;
+  let scannedBytes = 0;
+  const boundedHandle = {
+    read: async (buffer, offset, length, position) => {
+      if (scannedBytes + length > MAX_SCAN_BYTES) {
+        const error = new Error("Session token scan limit exceeded");
+        error.code = "TOKEN_SCAN_LIMIT";
+        throw error;
+      }
+      scannedBytes += length;
+      return handle.read(buffer, offset, length, position);
+    },
+  };
   try {
     const stats = await handle.stat();
     if (stats.size === 0) return null;
     const day = localDay(now);
+    cacheMetadata = { size: stats.size, mtimeMs: stats.mtimeMs, dateKey: day.dateKey };
     const cached = resultCache.get(resolvedPath);
     if (
       cached?.size === stats.size &&
       cached?.mtimeMs === stats.mtimeMs &&
       cached?.dateKey === day.dateKey
     ) {
-      return { ...cached.result };
+      if (cached.error) throw new Error(cached.error);
+      return cached.result === null ? null : { ...cached.result };
     }
 
-    const chunkBytes = Math.max(1, tailBytes);
+    const chunkBytes = Math.min(DEFAULT_TAIL_BYTES, Math.max(1, tailBytes));
     const latest = await findPreviousToken(
-      handle,
+      boundedHandle,
       stats.size,
       () => true,
       chunkBytes,
     );
-    if (!latest) return null;
+    if (!latest) {
+      resultCache.set(resolvedPath, { ...cacheMetadata, result: null });
+      return null;
+    }
 
     let todayTokens = 0;
     if (latest.observedAt >= day.startedAt) {
       let baseline = baselineCache.get(resolvedPath);
       if (baseline?.dateKey !== day.dateKey) {
         const boundary = await approximateDayBoundary(
-          handle,
+          boundedHandle,
           stats.size,
           day.startedAt,
         );
         const previous = await findPreviousToken(
-          handle,
+          boundedHandle,
           boundary,
           (record) => record.observedAt < day.startedAt,
           chunkBytes,
@@ -195,6 +219,11 @@ export async function readLatestSessionTokenUsage(
       result,
     });
     return { ...result };
+  } catch (error) {
+    if (error.code === "TOKEN_SCAN_LIMIT" && cacheMetadata) {
+      resultCache.set(resolvedPath, { ...cacheMetadata, error: error.message });
+    }
+    throw error;
   } finally {
     await handle.close();
   }

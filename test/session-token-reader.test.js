@@ -5,6 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readLatestSessionTokenUsage } from "../src/server/session-token-reader.js";
 
+test("session token scanning stops at a bounded work limit for giant records", async () => {
+  const codexHome = await mkdtemp(join(tmpdir(), "codex-desk-token-bound-"));
+  await mkdir(join(codexHome, "sessions"));
+  const session = join(codexHome, "sessions", "large.jsonl");
+  await writeFile(session, "x".repeat(17 * 1024 * 1024));
+  await assert.rejects(readLatestSessionTokenUsage(session, { codexHome }), /scan limit/);
+  await assert.rejects(readLatestSessionTokenUsage(session, { codexHome }), /scan limit/);
+  const token = JSON.stringify({ timestamp: "2020-01-01T00:00:00Z", type: "event_msg",
+    payload: { type: "token_count", info: { total_token_usage: { total_tokens: 123 } } } });
+  await writeFile(session, `${token}\n${"x".repeat(2 * 1024 * 1024)}\n`);
+  const result = await readLatestSessionTokenUsage(session, { codexHome });
+  assert.equal(result.totalTokens, 123, "file changes invalidate failure cache and oversized lines are skipped");
+});
+
 test("session token reader returns the latest valid cumulative total", async () => {
   const codexHome = await mkdtemp(join(tmpdir(), "codex-desk-token-"));
   const sessions = join(codexHome, "sessions");
