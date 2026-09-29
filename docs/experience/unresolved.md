@@ -1,5 +1,9 @@
 # Unresolved connection incidents
 
+## 2026-09-29: follow-up resource-boundary audit
+
+See [R1–R5 findings and acceptance checks](patterns/remaining-resource-boundaries.md). Three bounded probes reproduced missing limits/recovery; remaining paths were statically reviewed only. These findings have not been repaired and are not attributed to earlier live disconnects without matching incident evidence.
+
 ## 2026-09-29: resource exhaustion during session statistics
 
 Captured high CPU/RSS and duplicate descriptors before restarting. The confirmed overlapping refresh and unbounded scan defects, regression checks, and live recovery are recorded in [bounded session scans](patterns/overlapping-session-token-scans.md). Both USB and BLE recovered after deployment. Multi-day operation, sleep/wake, and physical screen refresh remain unverified. This evidence does not retrospectively prove the September 18 stall or older OOM had the same cause.
