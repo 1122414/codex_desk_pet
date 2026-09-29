@@ -1,5 +1,9 @@
 # Unresolved connection incidents
 
+## 2026-09-29: repeated final-handshake failure with healthy host resources
+
+See [H1/H2 evidence](patterns/final-handshake-confirmation.md). H1 (premature online publication) is fixed and regression-tested. H2 (board stopped acknowledging final handshake) was recovered by a non-erasing hardware reset, but its firmware/runtime cause remains unresolved. USB-only reproduction and a single serial owner were captured before reset. Do not attribute this incident to high host memory, BLE interference, or the unimplemented R1–R5 audit proposals without further evidence.
+
 ## 2026-09-29: follow-up resource-boundary audit
 
 See [R1–R5 findings and acceptance checks](patterns/remaining-resource-boundaries.md). Three bounded probes reproduced missing limits/recovery; remaining paths were statically reviewed only. These findings have not been repaired and are not attributed to earlier live disconnects without matching incident evidence.

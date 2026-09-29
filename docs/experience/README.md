@@ -2,6 +2,7 @@
 
 | Mechanism | Applicability signals | Validation | Reference |
 | --- | --- | --- | --- |
+| Online state published before final handshake ACK | Low host CPU/memory, repeated ready#2 failures, apparent online/offline cycling | False-online defect reproduced and fixed; board silence cause unresolved | [Final handshake confirmation](patterns/final-handshake-confirmation.md) |
 | Remaining input, output and recovery boundaries | Malformed IPC, slow receivers, oversized persisted files, lyrics failing to recover | Three bounded probes verified once; other paths statically reviewed, not repaired | [Resource boundary audit](patterns/remaining-resource-boundaries.md) |
 | Overlapping session token scans with oversized JSONL records | High CPU/RSS, many descriptors for the same session files, device offline while HTTP responds | Verified once with regression tests and live recovery | [Bounded session scans](patterns/overlapping-session-token-scans.md) |
 | Overlapping asynchronous USB discovery | Serial port exists but authentication stalls; port opening can outlast polling interval | Verified once by deterministic regression tests | [USB discovery lifecycle](patterns/usb-discovery-lifecycle.md) |

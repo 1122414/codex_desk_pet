@@ -52,6 +52,55 @@ function createSessions({
   return { bridge, device, transports, clock };
 }
 
+test("bridge waits for the encrypted ready acknowledgement before reporting online", async (t) => {
+  const { bridge, device, transports } = createSessions({ transportKind: "usb" });
+  t.after(() => { bridge.close(); device.close(); });
+  let heldAck;
+  let readyEvents = 0;
+  const send = transports.right.send.bind(transports.right);
+  transports.right.send = (message) => {
+    if (message.type === "ack" && isEncryptedEnvelope(message)) {
+      heldAck = message;
+      return;
+    }
+    send(message);
+  };
+  bridge.on("ready", () => { readyEvents += 1; });
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => heldAck !== undefined);
+  assert.equal(bridge.ready, false);
+  assert.equal(readyEvents, 0);
+  assert.equal(bridge.queuedMessages, 0);
+  transports.right.send = send;
+  send(heldAck);
+  await waitFor(() => bridge.ready && bridge.pendingAcknowledgements === 0);
+  send(heldAck);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readyEvents, 1);
+});
+
+test("missing final handshake acknowledgement times out without an online event", async (t) => {
+  const { bridge, device, transports, clock } = createSessions({ transportKind: "usb" });
+  t.after(() => { bridge.close(); device.close(); });
+  let readyEvents = 0;
+  let blocked = false;
+  const send = transports.right.send.bind(transports.right);
+  transports.right.send = (message) => {
+    if (message.type === "ack" && isEncryptedEnvelope(message)) { blocked = true; return; }
+    send(message);
+  };
+  bridge.on("ready", () => { readyEvents += 1; });
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => blocked);
+  clock.value += bridge.handshakeTimeoutMs;
+  bridge.tick();
+  assert.equal(bridge.state, "closed");
+  assert.equal(readyEvents, 0);
+  assert.equal(bridge.pendingAcknowledgements, 0);
+});
+
 test("device and bridge mutually authenticate before the encrypted initial snapshot", async (t) => {
   const { bridge, device, transports } = createSessions();
   t.after(() => {

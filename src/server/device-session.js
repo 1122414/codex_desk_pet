@@ -50,6 +50,7 @@ export class DeviceSession extends EventEmitter {
   #commandDeduplicator;
   #timer = null;
   #handshake = null;
+  #readyEnvelopeId = null;
   #started = false;
   #handshakeStartedAt = 0;
   #usbHandshakeWakeAttempts = 0;
@@ -152,6 +153,10 @@ export class DeviceSession extends EventEmitter {
     return this.state === "ready";
   }
 
+  get #authenticated() {
+    return this.ready || this.state === "confirming";
+  }
+
   get pendingAcknowledgements() {
     return this.#outbox.size;
   }
@@ -216,6 +221,7 @@ export class DeviceSession extends EventEmitter {
       if (
         this.role === "bridge" &&
         this.transport.kind === "usb" &&
+        this.state !== "confirming" &&
         this.#usbHandshakeWakeAttempts < this.maxUsbHandshakeWakeAttempts
       ) {
         this.#usbHandshakeWakeAttempts += 1;
@@ -364,6 +370,7 @@ export class DeviceSession extends EventEmitter {
     this.#timer = null;
     this.#rejectDeliveryWaiters(new Error("Session closed before device confirmation"));
     this.#outbox.clear();
+    this.#readyEnvelopeId = null;
     this.#reliableQueue = [];
     this.#resourceTransfers = [];
     this.#desktopDiagnosticStreamId = null;
@@ -419,7 +426,7 @@ export class DeviceSession extends EventEmitter {
       sentAt: this.now(),
       sessionId: this.sessionId,
     });
-    const envelope = this.ready && !HANDSHAKE_TYPES.has(type)
+    const envelope = this.#authenticated && !HANDSHAKE_TYPES.has(type)
       ? encryptEnvelopePayload(plaintextEnvelope, this.#encryptionContext("outgoing"))
       : plaintextEnvelope;
     try {
@@ -431,6 +438,7 @@ export class DeviceSession extends EventEmitter {
     this.lastSentAt = this.now();
     if (reliable) {
       this.#outbox.track(envelope, this.lastSentAt);
+      if (type === "ready" && this.role === "bridge") this.#readyEnvelopeId = envelope.id;
       if (delivery) this.#deliveryWaiters.set(envelope.id, delivery);
     }
     return envelope;
@@ -491,11 +499,11 @@ export class DeviceSession extends EventEmitter {
     let envelope = validateEnvelope(message);
     this.lastReceivedAt = this.now();
     const handshake = HANDSHAKE_TYPES.has(envelope.type);
-    if (this.ready && !handshake && envelope.sessionId !== this.sessionId) {
+    if (this.#authenticated && !handshake && envelope.sessionId !== this.sessionId) {
       this.#send("error", { code: "INVALID_SESSION", message: "Message session does not match" }, false);
       return;
     }
-    if (this.ready && !handshake) {
+    if (this.#authenticated && !handshake) {
       if (!isEncryptedEnvelope(envelope)) {
         this.#send("error", { code: "ENCRYPTION_REQUIRED" }, false);
         throw new ProtocolError("Authenticated messages must be encrypted", "ENCRYPTION_REQUIRED");
@@ -504,7 +512,7 @@ export class DeviceSession extends EventEmitter {
     } else if (isEncryptedEnvelope(envelope)) {
       throw new ProtocolError("Encryption is not available before authentication", "INVALID_ENCRYPTION_STATE");
     } else if (
-      !this.ready &&
+      !this.#authenticated &&
       !handshake &&
       !["ack", "error"].includes(envelope.type)
     ) {
@@ -514,6 +522,16 @@ export class DeviceSession extends EventEmitter {
 
     if (envelope.type === "ack") {
       if (this.#outbox.acknowledge(envelope)) {
+        if (this.state === "confirming" && envelope.payload.acknowledgedId === this.#readyEnvelopeId) {
+          this.#readyEnvelopeId = null;
+          this.state = "ready";
+          this.emit("ready", {
+            deviceId: this.deviceId,
+            sessionId: this.sessionId,
+            deviceInfo: this.deviceInfo,
+          });
+          if (this.snapshotProvider) this.sendSnapshot();
+        }
         const delivery = this.#deliveryWaiters.get(envelope.payload.acknowledgedId);
         this.#deliveryWaiters.delete(envelope.payload.acknowledgedId);
         delivery?.resolve();
@@ -643,6 +661,7 @@ export class DeviceSession extends EventEmitter {
       this.#handshakeStartedAt = this.now();
       this.#rejectDeliveryWaiters(new Error("Session restarted before device confirmation"));
       this.#outbox.clear();
+      this.#readyEnvelopeId = null;
       this.#reliableQueue = [];
       this.deviceId = payload.deviceId;
       this.secret = secret;
@@ -702,18 +721,14 @@ export class DeviceSession extends EventEmitter {
         return;
       }
       this.sessionId = deriveSessionId({ secret: this.secret, ...this.#handshake });
-      this.state = "ready";
+      // Authentication alone does not prove the device received the final
+      // handshake message. Wait for its encrypted ACK before publishing online.
+      this.state = "confirming";
       this.#send("ready", {
         sessionId: this.sessionId,
         heartbeatIntervalMs: this.heartbeatIntervalMs,
         connectionTimeoutMs: this.connectionTimeoutMs,
       });
-      this.emit("ready", {
-        deviceId: this.deviceId,
-        sessionId: this.sessionId,
-        deviceInfo: this.deviceInfo,
-      });
-      if (this.snapshotProvider) this.sendSnapshot();
       return;
     }
 
