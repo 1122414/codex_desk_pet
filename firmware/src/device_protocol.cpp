@@ -500,6 +500,7 @@ void DeviceProtocolClient::poll(const std::uint64_t now_ms) {
         "heartbeat",
         [this](JsonObject payload) {
           payload["lastReceivedSequence"] = receive_window_.lastAccepted();
+          writeDiagnostics(payload["diagnostics"].to<JsonObject>());
           if (last_desktop_frame_id_ != 0) {
             payload["desktopFrameId"] = last_desktop_frame_id_;
           }
@@ -1012,6 +1013,7 @@ void DeviceProtocolClient::startHandshake(
           payload["transport"] = transport_->kind();
           writeDeviceInfo(payload["deviceInfo"].to<JsonObject>());
           payload["deviceInfoHash"] = device_info_hash_;
+          writeDiagnostics(payload["diagnostics"].to<JsonObject>());
         });
     notifyState(false, "authenticating");
     return;
@@ -1710,32 +1712,48 @@ void DeviceProtocolClient::sendError(
       false);
 }
 
+void DeviceProtocolClient::writeDiagnostics(JsonObject diagnostics) const {
+  diagnostics["uptimeMs"] = millis();
+  diagnostics["freeInternalBytes"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  diagnostics["largestInternalBlockBytes"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  diagnostics["freePsramBytes"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  diagnostics["failedSends"] = failed_sends_;
+  diagnostics["lastSendFailure"] = last_send_failure_;
+  diagnostics["lastCryptoStage"] = last_crypto_stage_;
+  diagnostics["lastCryptoResult"] = last_crypto_result_;
+}
+
+bool DeviceProtocolClient::failSend(const char* message, const std::uint8_t stage) {
+  last_send_error_ = message;
+  last_send_failure_ = stage;
+  if (failed_sends_ < UINT32_MAX) ++failed_sends_;
+  return false;
+}
+
 bool DeviceProtocolClient::sendEnvelope(
     const String& type,
     const std::function<void(JsonObject)>& payload_writer,
     const bool reliable) {
   last_send_error_ = "";
   if (transport_ == nullptr || !transport_->connected()) {
-    last_send_error_ = "传输链路未连接";
-    return false;
+    return failSend("传输链路未连接", 1);
   }
   if (reliable && pending_.size() >= kMaximumPending) {
-    last_send_error_ = "待确认消息队列已满";
-    return false;
+    return failSend("待确认消息队列已满", 2);
   }
-  JsonDocument plaintext_document;
+  JsonDocument plaintext_document(externalRamJsonAllocator());
   auto plaintext_payload = plaintext_document.to<JsonObject>();
   payload_writer(plaintext_payload);
+  if (plaintext_document.overflowed()) return failSend("载荷内存分配失败", 3);
   String plaintext;
   if (serializeJson(plaintext_document, plaintext) == 0) {
-    last_send_error_ = "载荷序列化失败";
-    return false;
+    return failSend("载荷序列化失败", 3);
   }
 
   const auto id = randomId();
   const auto sequence = reliable ? next_sequence_++ : next_sequence_;
   const auto sent_at = std::max<std::uint64_t>(millis(), 1);
-  JsonDocument document;
+  JsonDocument document(externalRamJsonAllocator());
   document["version"] = kProtocolVersion;
   document["id"] = id;
   document["sequence"] = sequence;
@@ -1754,20 +1772,18 @@ bool DeviceProtocolClient::sendEnvelope(
             sent_at,
             session_id_,
             plaintext)) {
-      last_send_error_ = "载荷加密失败";
-      return false;
+      return failSend("载荷加密失败", 4);
     }
   } else {
     payload.set(plaintext_document.as<JsonObjectConst>());
   }
   String serialized;
+  if (document.overflowed()) return failSend("协议帧内存分配失败", 5);
   if (serializeJson(document, serialized) == 0) {
-    last_send_error_ = "协议帧序列化失败";
-    return false;
+    return failSend("协议帧序列化失败", 5);
   }
   if (!transport_->sendText(serialized)) {
-    last_send_error_ = "协议帧写入失败";
-    return false;
+    return failSend("协议帧写入失败", 6);
   }
   last_sent_at_ = millis();
   if (reliable) {
@@ -1820,11 +1836,14 @@ bool DeviceProtocolClient::encryptPayload(
     const std::uint64_t sent_at,
     const String& session_id,
     const String& plaintext) const {
+  last_crypto_result_ = 0;
+  last_crypto_stage_ = 1;
   std::array<std::uint8_t, kAeadKeyBytes> key{};
   if (!hmacSha256Bytes(secret_, encryptionMaterial(true), key)) {
     return false;
   }
   std::array<std::uint8_t, kAeadNonceBytes> nonce{};
+  last_crypto_stage_ = 2;
   if (!deriveNonce(key, id, sequence, nonce)) return false;
   const auto aad = envelopeAdditionalData(
       id, sequence, type, sent_at, session_id);
@@ -1849,7 +1868,10 @@ bool DeviceProtocolClient::encryptPayload(
             tag.data())
       : key_result;
   mbedtls_gcm_free(&context);
+  last_crypto_stage_ = key_result == 0 ? 4 : 3;
+  last_crypto_result_ = encrypt_result;
   if (encrypt_result != 0) return false;
+  last_crypto_stage_ = 5;
   const auto nonce_text = encodeBase64(nonce.data(), nonce.size(), true);
   const auto data_text =
       encodeBase64(ciphertext.data(), ciphertext.size(), false);
@@ -1863,6 +1885,7 @@ bool DeviceProtocolClient::encryptPayload(
   output["nonce"] = nonce_text;
   output["data"] = data_text;
   output["tag"] = tag_text;
+  last_crypto_stage_ = 0;
   return true;
 }
 

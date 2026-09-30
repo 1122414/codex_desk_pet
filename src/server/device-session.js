@@ -32,6 +32,18 @@ import {
 
 const HANDSHAKE_TYPES = new Set(HANDSHAKE_MESSAGE_TYPES);
 
+function deviceDiagnostics(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const result = {};
+  for (const field of ["uptimeMs", "freeInternalBytes", "largestInternalBlockBytes", "freePsramBytes",
+    "failedSends", "lastSendFailure", "lastCryptoStage", "lastCryptoResult"]) {
+    const number = value[field];
+    if (Number.isInteger(number) && number >= (field === "lastCryptoResult" ? -2147483648 : 0) &&
+        number <= 4294967295) result[field] = number;
+  }
+  return Object.keys(result).length ? result : null;
+}
+
 const DEFAULT_RELIABLE_WINDOWS = Object.freeze({
   usb: 1,
   wifi: 24,
@@ -128,6 +140,7 @@ export class DeviceSession extends EventEmitter {
     this.maxQueuedReliable = maxQueuedReliable;
     this.state = "idle";
     this.sessionId = null;
+    this.deviceDiagnostics = null;
     this.lastReceivedAt = 0;
     this.lastSentAt = 0;
     this.#outbox = new ReliableOutbox(retry);
@@ -571,6 +584,7 @@ export class DeviceSession extends EventEmitter {
 
     switch (envelope.type) {
       case "heartbeat":
+        this.deviceDiagnostics = deviceDiagnostics(envelope.payload.diagnostics) ?? this.deviceDiagnostics;
         this.transport.acknowledgeBinaryFrame?.(envelope.payload.desktopFrameId);
         this.emit("heartbeat", envelope.payload);
         return;
@@ -664,6 +678,7 @@ export class DeviceSession extends EventEmitter {
       this.#readyEnvelopeId = null;
       this.#reliableQueue = [];
       this.deviceId = payload.deviceId;
+      this.deviceDiagnostics = deviceDiagnostics(payload.diagnostics);
       this.secret = secret;
       this.deviceInfo = normalizeDeviceInfo(payload.deviceInfo);
       this.deviceInfoHash = payload.deviceInfoHash;

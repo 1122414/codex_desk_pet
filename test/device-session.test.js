@@ -80,6 +80,28 @@ test("bridge waits for the encrypted ready acknowledgement before reporting onli
   assert.equal(readyEvents, 1);
 });
 
+test("hello diagnostic counters are bounded and cannot expose arbitrary device fields", async (t) => {
+  const { bridge, device, transports } = createSessions({ transportKind: "usb" });
+  t.after(() => { bridge.close(); device.close(); });
+  const send = transports.right.send.bind(transports.right);
+  transports.right.send = (message) => {
+    if (message.type === "hello") message.payload.diagnostics = {
+      uptimeMs: 12000, freeInternalBytes: 24000, failedSends: 3,
+      lastSendFailure: 4, lastCryptoStage: 3, lastCryptoResult: -20,
+      freePsramBytes: "invalid", largestInternalBlockBytes: 2 ** 40,
+      secret: "must never be exposed", payload: { arbitrary: true },
+    };
+    send(message);
+  };
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.ready);
+  assert.deepEqual(bridge.deviceDiagnostics, {
+    uptimeMs: 12000, freeInternalBytes: 24000, failedSends: 3,
+    lastSendFailure: 4, lastCryptoStage: 3, lastCryptoResult: -20,
+  });
+});
+
 test("missing final handshake acknowledgement times out without an online event", async (t) => {
   const { bridge, device, transports, clock } = createSessions({ transportKind: "usb" });
   t.after(() => { bridge.close(); device.close(); });

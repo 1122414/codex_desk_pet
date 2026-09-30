@@ -351,6 +351,7 @@ export class DeviceHub extends EventEmitter {
       queuedMessages: session.queuedMessages,
       lastReceivedAt: session.lastReceivedAt,
       lastSentAt: session.lastSentAt,
+      reportedDiagnostics: session.deviceDiagnostics,
     }));
   }
 

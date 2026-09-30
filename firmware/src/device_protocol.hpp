@@ -154,6 +154,8 @@ class DeviceProtocolClient {
   void handleReadyMessage(const String& type, JsonObjectConst payload);
   void handleSnapshot(JsonObjectConst payload);
   void sendAck(const String& id, std::uint64_t sequence);
+  bool failSend(const char* message, std::uint8_t stage);
+  void writeDiagnostics(JsonObject diagnostics) const;
   void sendError(const String& code, const String& message = "");
   bool sendEnvelope(
       const String& type,
@@ -212,6 +214,10 @@ class DeviceProtocolClient {
   String board_id_;
   String device_info_hash_;
   String last_send_error_;
+  std::uint32_t failed_sends_ = 0;
+  std::uint8_t last_send_failure_ = 0;
+  mutable std::int32_t last_crypto_result_ = 0;
+  mutable std::uint8_t last_crypto_stage_ = 0;
   DeviceCapabilities capabilities_;
   bool voice_data_ready_ = false;
   bool storage_ready_ = false;
