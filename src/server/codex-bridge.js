@@ -738,6 +738,20 @@ export class CodexBridge extends EventEmitter {
   }
 
   #handleNotification(method, params) {
+    if (method === "turn/completed" || method === "item/completed") {
+      const turnId = method === "turn/completed" ? params.turn?.id : params.turnId;
+      const itemId = params.item?.id;
+      if (params.threadId && turnId && (method === "turn/completed" || itemId)) {
+        for (const [id] of this.#requestMap) {
+          const approval = this.store.getApproval(id);
+          if (approval?.source !== "app-server" || approval.threadId !== params.threadId ||
+              approval.turnId !== turnId ||
+              (method === "item/completed" && approval.itemId !== itemId)) continue;
+          this.#requestMap.delete(id);
+          this.store.resolveApproval(id, "execution-completed");
+        }
+      }
+    }
     if (method === "serverRequest/resolved") {
       for (const [id, request] of this.#requestMap) {
         if (String(request.rpcId) === String(params.requestId)) {

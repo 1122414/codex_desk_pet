@@ -460,6 +460,37 @@ test("bridge keeps legacy approval responses compatible", async () => {
   await bridge.stop();
 });
 
+test("completed items and turns expire only their matching app-server approvals", async () => {
+  const store = new DeskStore();
+  const client = new FakeAppServerClient();
+  const bridge = new CodexBridge({ store, client, pollIntervalMs: 0 });
+  await bridge.start();
+  try {
+    const ids = [];
+    const addApproval = store.addApproval.bind(store);
+    store.addApproval = (approval) => { ids.push(approval.id); addApproval(approval); };
+    for (const [rpcId, threadId, turnId, itemId] of [
+      [101, "one", "turn-a", "item-a"], [102, "one", "turn-a", "item-b"],
+      [103, "one", "turn-b", "item-a"], [104, "two", "turn-a", "item-a"],
+    ]) {
+      client.emit("request", { id: rpcId, method: "item/commandExecution/requestApproval",
+        params: { threadId, turnId, itemId, command: "pwd" } });
+    }
+    client.emit("notification", "item/completed", {
+      threadId: "one", turnId: "turn-a", item: { id: "item-a", type: "commandExecution" },
+    });
+    assert.equal(store.getApproval(ids[0]), null);
+    for (const id of ids.slice(1)) assert.ok(store.getApproval(id));
+    assert.equal(client.responses.length, 0);
+    client.emit("notification", "turn/completed", { threadId: "one", turn: { id: "turn-a", status: "completed" } });
+    assert.equal(store.getApproval(ids[1]), null);
+    for (const id of ids.slice(2)) assert.ok(store.getApproval(id));
+    client.emit("notification", "turn/completed", { threadId: "one", turn: {} });
+    assert.ok(store.getApproval(ids[2]), "missing identifiers must not clear unrelated requests");
+    await assert.rejects(bridge.decideApproval(ids[0], "accept"));
+  } finally { await bridge.stop(); }
+});
+
 test("bridge clears requests resolved elsewhere and tracks current user-input requests", async () => {
   const store = new DeskStore();
   const client = new FakeAppServerClient();

@@ -124,6 +124,12 @@ const event = text(input?.hook_event_name, 64);
 const sessionId = text(input?.session_id, 128);
 if (!input || !ALLOWED_EVENTS.has(event) || !sessionId) process.exit(0);
 
+// PermissionRequest is a permission hook, not proof that native Codex UI is
+// waiting for a person. Do not intercept its decision path unless opted in.
+if (event === "PermissionRequest" && process.env.CODEX_DESK_HOOK_APPROVALS !== "1") {
+  process.exit(0);
+}
+
 const tokenFile = process.env.CODEX_DESK_HOOK_TOKEN_FILE ??
   path.join(os.homedir(), ".codex-desk", "hook-token");
 let token;

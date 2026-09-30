@@ -221,7 +221,7 @@ npm run acceptance:hardware -- --device-id <已配对设备 ID>
 ## 重要边界
 
 - 当前 Codex App Server 没有公开 Pet 列表或 Pet 选择事件。MVP 由 Desk Bridge 同步触屏和电脑控制面板，但不会写入 Codex 原生客户端的私有设置。
-- Hooks 能让设备看到其他 Codex 客户端的 Running、Needs input 和 Completed 生命周期，并把设备对 `PermissionRequest` 的明确允许/拒绝返回原客户端。详情不完整、超过设备显示上限、Bridge 不可用或 115 秒超时时不代替用户决定，Codex 回到原生审批流程。
+- Hooks 同步其他 Codex 客户端的运行和完成状态，默认不把 `PermissionRequest` 权限检查当成人工审批。跨客户端板端审批须显式设置 `CODEX_DESK_HOOK_APPROVALS=1`；未启用时不返回决定、不等待板子，保留 Codex 原生权限流程。App Server 的真实审批仍保留。
 - Codex 的线程和工具调用不会驱动 v0.5 的核心体验；设备只接收本周额度以及有来源、时间和生命周期的有限工作事件，敏感详情继续留在原生 Codex 客户端。
 - DeepSeek 只接管文本生成，不拥有文件、Shell、网络或设备工具。项目命令不会转交给 DeepSeek；Codex 离线或被禁用时，命令能力会保持关闭。
 - 自动天气只在用户明确启用后调用 macOS Core Location 和 Open-Meteo；用户可随时在系统设置撤销定位权限。资讯没有随代码分发的默认源，本机配置可在控制面板中随时删除或替换。

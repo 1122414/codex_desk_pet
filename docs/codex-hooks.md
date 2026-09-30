@@ -3,7 +3,7 @@
 Codex Desk Buddy 同时使用两条官方集成路径：
 
 - Codex App Server 提供线程详情、Token 和 Bridge 自己收到的原始审批请求。
-- Codex Hooks 把 Codex Desktop、CLI 和 IDE 中正在发生的生命周期事件发送给本机 Bridge，并把明确的设备审批决定返回原客户端。
+- Codex Hooks 把 Codex Desktop、CLI 和 IDE 中正在发生的生命周期事件发送给本机 Bridge。默认不接管权限审批。
 
 这样，设备不再只依赖 Bridge 新启动的 App Server 进程来判断最近运行、等待输入和完成状态。Hooks 是稳定的生命周期扩展点；App Server 仍是实验性接口，因此 `npm run doctor` 会实际检查当前版本的 Schema。
 
@@ -53,14 +53,16 @@ npm run remove:codex-hooks
 | `SessionStart` | Ready | 新建、恢复、清空或压缩会话 |
 | `UserPromptSubmit` | Running | 用户提交新任务 |
 | `PreToolUse` / `PostToolUse` | Running | 任务正在调用或完成工具 |
-| `PermissionRequest` | Needs input | 另一个 Codex 客户端正在等待审批；设备决定可返回原客户端 |
+| `PermissionRequest` | 默认不转发 | 权限检查事件不等于正在等待人工审批；保留 Codex 原生权限流程 |
 | `Stop` | Completed，然后 Ready | 完成动画显示 4 秒 |
 
 乱序 Hook 会按事件时间和同一时刻的状态优先级丢弃；30 分钟没有新 Hook 的外部状态会失效，避免设备永久卡在 Running 或 Needs input。App Server 能提供更精确状态时，错误和真实待审批仍具有更高优先级。
 
 ## 外部客户端审批
 
-官方 `PermissionRequest` Hook 当前允许返回 `allow` 或 `deny`。转发器收到该事件后会等待设备或本项目电脑控制面的明确决定，最长 115 秒，再按官方 `hookSpecificOutput` 格式把结果返回原 Codex Desktop、CLI 或 IDE。
+`PermissionRequest` 不能证明 Codex 已显示人工审批窗口。默认转发器直接结束，不发审批卡、不返回 `allow`/`deny`、不等待板子。真实 App Server 请求不受影响。
+
+只有明确需要跨客户端板端审批时，才在启动 Codex 客户端的环境中设置 `CODEX_DESK_HOOK_APPROVALS=1`（仅设置 Bridge 环境无效）。启用后会等待设备或本项目电脑控制面的明确决定，最长 115 秒，再按 `hookSpecificOutput` 格式返回原客户端；这也可能在原生界面等待人工处理之前显示卡片。
 
 允许操作采用失败关闭规则：
 
