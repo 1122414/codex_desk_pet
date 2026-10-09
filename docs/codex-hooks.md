@@ -54,7 +54,7 @@ npm run remove:codex-hooks
 | `UserPromptSubmit` | Running | 用户提交新任务 |
 | `PreToolUse` / `PostToolUse` | Running | 任务正在调用或完成工具 |
 | `PermissionRequest` | 默认不转发 | 权限检查事件不等于正在等待人工审批；保留 Codex 原生权限流程 |
-| `Stop` | Completed，然后 Ready | 完成动画显示 4 秒 |
+| `Stop` | 板端不提示 | Mac 保留完成状态；板子不显示完成弹窗、最近通知或完成动画 |
 
 乱序 Hook 会按事件时间和同一时刻的状态优先级丢弃；30 分钟没有新 Hook 的外部状态会失效，避免设备永久卡在 Running 或 Needs input。App Server 能提供更精确状态时，错误和真实待审批仍具有更高优先级。
 

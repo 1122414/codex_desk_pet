@@ -27,6 +27,30 @@ const passthroughDeviceConverter = async ({ data }) => ({
   bytes: data.length,
 });
 
+test("device assistant hides all Codex completions before applying notification limits", () => {
+  const completions = Array.from({ length: 6 }, (_, index) => ({
+    id: `completed-${index}`,
+    type: "codex.completed",
+    title: index ? "普通任务完成" : "You are an expert at upholding safety",
+  }));
+  const retainedTypes = [
+    "reminder.due", "focus.completed", "focus.rest-completed",
+    "calendar.upcoming", "codex.needs-input", "codex.blocked",
+  ];
+  for (const lowBandwidth of [false, true]) {
+    for (const type of retainedTypes) {
+      const notification = { id: type, type, title: "保留提示" };
+      const assistant = { event: completions[0], notifications: [...completions, notification] };
+      const original = structuredClone(assistant);
+      const compacted = compactDesktopAssistant(assistant, { lowBandwidth });
+      assert.equal(compacted.event, null);
+      assert.deepEqual(compacted.notifications.map(({ type }) => type), [type]);
+      assert.deepEqual(assistant, original, "Mac state must remain intact");
+      assert.equal(compactDesktopAssistant({ event: notification }, { lowBandwidth }).event.type, type);
+    }
+  }
+});
+
 test("BLE assistant snapshot keeps live data while removing low-priority payload", () => {
   const assistant = {
     weather: {
@@ -315,6 +339,24 @@ test("USB pairing provisions a secret and authenticated device commands update t
   assert.deepEqual(lastDeviceSnapshot.tasks, []);
   assert.equal(lastDeviceSnapshot.assistant.focus.status, "idle");
 
+  store.handleNotification("thread/status/changed", {
+    threadId: "private-work-thread",
+    status: { type: "idle" },
+  });
+  store.handleCodexHook({
+    version: 1,
+    event: "Stop",
+    sessionId: "private-work-thread",
+    turnId: "completed-turn",
+    occurredAt: Date.now(),
+  });
+  await waitFor(() => lastDeviceSnapshot?.revision === store.revision);
+  assert.equal(store.snapshot().assistant.event.type, "codex.completed");
+  assert.equal(lastDeviceSnapshot.assistant.event, null);
+  assert.deepEqual(lastDeviceSnapshot.assistant.notifications, []);
+  assert.equal(lastDeviceSnapshot.presentation.state, "ready");
+  assert.equal(lastDeviceSnapshot.presentation.animation, "idle");
+
   store.setAssistant({
     media: {
       status: "playing",
@@ -344,7 +386,7 @@ test("USB pairing provisions a secret and authenticated device commands update t
   for (let index = 0; index < 4; index += 1) {
     store.addAssistantEvent({
       id: `desktop-summary-cap-test-${index}`,
-      type: "codex.completed",
+      type: "focus.completed",
       title: "完成标题".repeat(30),
       detail: "完成详情".repeat(60),
       occurredAt: Date.now() + index,

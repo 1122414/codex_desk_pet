@@ -200,7 +200,9 @@ export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}
       error: compactDeviceText(assistant.macStatus?.error, 80) || null,
     },
     notifications: (assistant.notifications ?? [])
-      .filter((notification) => notification.id !== activeEventId)
+      .filter((notification) => (
+        notification.type !== "codex.completed" && notification.id !== activeEventId
+      ))
       .slice(0, 4)
       .map((notification) => ({
         id: notification.id,
@@ -209,7 +211,7 @@ export function compactDesktopAssistant(assistant, { lowBandwidth = false } = {}
         detail: compactDeviceText(notification.detail, 36),
         occurredAt: notification.occurredAt,
       })),
-    event: assistant.event ? {
+    event: assistant.event && assistant.event.type !== "codex.completed" ? {
       id: assistant.event.id,
       type: assistant.event.type,
       subjectId: assistant.event.subjectId,
@@ -1261,7 +1263,9 @@ export class DeviceHub extends EventEmitter {
         : { task, tasks, taskCounts }),
       presentation: carePresentation
         ? { ...snapshot.presentation, ...carePresentation, previewing: false }
-        : snapshot.presentation,
+        : snapshot.presentation.state === "completed"
+          ? { state: "ready", animation: "idle", previewing: false }
+          : snapshot.presentation,
       approval: snapshot.approval ? {
         id: snapshot.approval.id,
         kind: snapshot.approval.kind,

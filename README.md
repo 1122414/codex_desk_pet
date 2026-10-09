@@ -14,6 +14,7 @@ Codex Desk Buddy 是面向 M5Stack Tab5 Kit（SKU `K145`，ESP32-P4 + ESP32-C6�
 - 资讯只读取用户配置且经过安全客户端校验的 HTTPS RSS/Atom 源；设备只接收有界标题、来源和时间，不接收 HTML，也不会把订阅内容发送给模型。
 - Codex App Server 与官方 Hooks 仅归一化为 `working`、`needs-attention`、`finished`、`failed` 等有限工作事件；乱序和陈旧事件会被丢弃，工具名、推理过程和完整会话列表不进入设备主界面。
 - Codex 本周额度常驻 Tab5 首页；任务列表、任务详情、当日 Token 和等级仍只留在 Mac 端。
+- 所有 Codex 任务完成提示只留在 Mac 端，不再向板子发送完成弹窗、最近通知或完成动效；提醒、专注完成和需处理提示照常显示。
 - 命令执行、文件修改与额外权限请求的单次允许/拒绝；Bridge 会话使用原始 JSON-RPC 请求 ID，Desktop/CLI/IDE 会话使用官方 `PermissionRequest` Hook 返回值。只有审批详情完整时开放“允许”，屏幕放不下的请求只能拒绝或回本项目电脑控制面板处理。
 - Codex Pet v1（8×9）和 v2（8×11）图集播放。
 - 自定义 Pet 会校验 WebP 格式、实际尺寸、32 MiB 大小上限和 SHA‑256；声明了清单哈希时必须完全匹配。
