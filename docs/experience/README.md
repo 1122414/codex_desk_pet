@@ -2,7 +2,7 @@
 
 | Mechanism | Applicability signals | Validation | Reference |
 | --- | --- | --- | --- |
-| Standalone speech and agent execution boundaries | DeepSeek text chat exists but ordinary voice cannot use tools, or board still requires Bridge | Software verified once: native agent/WAV tests, encrypted USB integration, 367 checks and P4 build; physical speech pending | [Standalone speech boundary](patterns/standalone-speech-boundary.md) |
+| Standalone speech and agent execution boundaries | DeepSeek text chat exists but ordinary voice cannot use tools, or board still requires Bridge | Software verified once: native agent/WAV and CLI contract tests, 368 checks, P4 build; app flashed and encrypted USB status verified; physical speech pending | [Standalone speech boundary](patterns/standalone-speech-boundary.md) |
 | Approval lifecycle and permission-hook interception | Old approval persists, or another task's permission check appears as human approval | Completion defect reproduced; live hook source observed; 362 tests passed | [Approval lifecycle](patterns/approval-lifecycle.md) |
 | Device-only notification policy | Codex completion cards interrupt the board while Mac task state must remain available | Verified once: regression, encrypted USB snapshot, 364 checks; runtime deployed; physical display unconfirmed | [Device completion filtering](patterns/device-completion-filtering.md) |
 | Online state published before final handshake ACK | Low host CPU/memory, repeated ready#2 failures, apparent online/offline cycling | False-online defect reproduced and fixed; Sept 30 recurrence captured; firmware diagnostics deployed, board silence cause unresolved | [Final handshake confirmation](patterns/final-handshake-confirmation.md) |

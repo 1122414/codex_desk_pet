@@ -72,6 +72,6 @@ The message command acknowledges acceptance, not completion. Check `busy`, `comp
 
 Stage 1: 367 Node checks plus native firmware core checks passed; native agent tests cover actual request building, tool results, context, invalid arguments, bounds and cancellation. Encrypted USB integration verifies secret isolation. The ESP32-P4 firmware build passed.
 
-Stage 2 and physical acceptance results are recorded in the dated implementation plan. Successful compilation and native tests do not establish microphone accuracy, cloud availability, audible TTS, or operation with the Mac disconnected.
+Stage 2 passed the same checks and the P4 build. The application-only upgrade passed esptool hash verification and a real encrypted USB status request succeeded. The board reported standalone mode disabled, both keys unconfigured and Wi-Fi disconnected. Cloud calls, microphone accuracy, audible TTS and disconnected-Mac operation remain pending. Full deployment evidence is in `2026-10-13_standalone-personal-agent.md`.
 
 Sources: [DeepSeek tools](https://api-docs.deepseek.com/guides/tool_calls/), [SiliconFlow transcription API](https://docs.siliconflow.cn/docs/api/audio-transcriptions-post).

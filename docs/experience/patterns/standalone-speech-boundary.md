@@ -20,4 +20,8 @@ Verified once at software level: `test/standalone-agent.test.js` compiles and ex
 
 Physical microphone, cloud credentials/model availability, spoken output and disconnected-Mac operation remain unverified. The firmware uses existing onboard TTS and does not establish that every ESP32 board supports arbitrary offline speech transcription.
 
+Deployment verified once: an application-only update passed esptool hash verification and real encrypted USB `agent.status` completed. The first CLI request failed because it omitted the existing HTTP mutation `commandId`; the new HTTP CLI integration test covers actual session/CSRF/ID requirements. Read the server mutation contract when adding a CLI; matching only its route and body fields is insufficient. Board diagnostics currently report no keys and disconnected Wi-Fi, so no cloud/voice success is established.
+
+Toolchain boundary: direct `~/.local/bin/pio` failed with missing Python LZMA before touching hardware, whereas `scripts/platformio-command.mjs` selected the working `~/.platformio/penv/bin/pio`. Reuse the project's resolver for flash/backup work too. This is one observed local environment mismatch, not a general PlatformIO defect.
+
 Sources: [ESP-SR supported recognition models](https://github.com/espressif/esp-sr/blob/master/README.md), [SiliconFlow transcription](https://docs.siliconflow.cn/docs/api/audio-transcriptions-post). These sources document capabilities, not successful execution on this user's board.

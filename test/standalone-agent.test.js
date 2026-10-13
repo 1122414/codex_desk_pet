@@ -1,10 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { normalizeStandaloneAgentConfiguration, validateStandaloneAgentCommand } from "../src/shared/standalone-agent.js";
+import { DeskHttpServer } from "../src/server/http-server.js";
+import { DeskStore } from "../src/server/desk-store.js";
+
+test("standalone CLI uses the real HTTP session, CSRF and mutation command ID contract", async (t) => {
+  let called;
+  const server = new DeskHttpServer({ store: new DeskStore(), deviceHub: {
+    listDevices: () => [{ deviceId: "tab5-cli", connected: true, transports: ["usb"] }],
+    standaloneAgentCommand: async (deviceId, command, body) => {
+      called = { deviceId, command, commandId: body.commandId };
+      return { enabled: false, configured: false };
+    },
+  } });
+  const address = await server.listen({ port: 0 });
+  t.after(() => server.close());
+  const result = await promisify(execFile)(process.execPath, ["scripts/standalone-agent.mjs", "status"], {
+    env: { ...process.env, CODEX_DESK_CONFIG_URL: `http://127.0.0.1:${address.port}` }, timeout: 10_000,
+  });
+  assert.equal(called.deviceId, "tab5-cli");
+  assert.equal(called.command, "agent.status");
+  assert.match(called.commandId, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(JSON.parse(result.stdout), { ok: true, enabled: false, configured: false });
+});
 
 test("standalone configuration validates credentials, context, models and input boundaries", () => {
   const value = { enabled: true, deepseekApiKey: "test-key", context: "中文上下文" };

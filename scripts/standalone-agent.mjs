@@ -1,11 +1,17 @@
 import { readFile, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { normalizeStandaloneAgentConfiguration } from "../src/shared/standalone-agent.js";
 
 const [operation = "status", argument, deviceArgument] = process.argv.slice(2);
 if (!["configure", "status", "message", "cancel"].includes(operation)) {
   throw new Error("用法：node scripts/standalone-agent.mjs configure <私有JSON文件> [设备ID] | status | message <文本> | cancel");
 }
-const baseUrl = "http://127.0.0.1:4317";
+const address = new URL(process.env.CODEX_DESK_CONFIG_URL ?? "http://127.0.0.1:4317");
+if (address.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(address.hostname) ||
+    address.username || address.password || address.pathname !== "/" || address.search || address.hash) {
+  throw new Error("配置服务地址必须是本机回环 HTTP 地址");
+}
+const baseUrl = address.origin;
 const landing = await fetch(`${baseUrl}/api/session`, { signal: AbortSignal.timeout(5_000) });
 const cookie = landing.headers.get("set-cookie")?.split(";")[0];
 const csrf = (await landing.json()).csrfToken;
@@ -14,7 +20,7 @@ const devices = await (await fetch(`${baseUrl}/api/devices`, { headers: { Cookie
 const targets = (devices.devices ?? []).filter((device) => device.connected && device.transports?.includes("usb"));
 const target = deviceArgument ? targets.find((device) => device.deviceId === deviceArgument) : targets.length === 1 ? targets[0] : null;
 if (!target) throw new Error("请通过 USB 连接唯一的已配对 Tab5，或指定设备 ID");
-const body = { deviceId: target.deviceId, command: `agent.${operation}` };
+const body = { deviceId: target.deviceId, command: `agent.${operation}`, commandId: randomUUID() };
 if (operation === "configure") {
   if (!argument) throw new Error("需要私有配置文件路径");
   const info = await stat(argument);
