@@ -230,7 +230,10 @@ void FirmwareApp::loop() {
   if (voice_was_recording && !voice_.recording()) {
     audio_.setPaused(false);
     ui_.setVoiceRecording(false);
-    switch (voice_.lastStopReason()) {
+    if (standalone_agent_.enabled() && !voice_was_care && !voice_was_assistant) {
+      finishStandaloneListening();
+    } else {
+      switch (voice_.lastStopReason()) {
       case VoiceStopReason::SpeechComplete:
       case VoiceStopReason::Manual:
         connection_detail_ = voice_was_phone
@@ -245,10 +248,11 @@ void FirmwareApp::loop() {
         break;
       case VoiceStopReason::None:
         break;
-    }
-    if (voice_was_care) {
-      care_animation_override_ = true;
-      care_animation_ = Animation::Review;
+      }
+      if (voice_was_care) {
+        care_animation_override_ = true;
+        care_animation_ = Animation::Review;
+      }
     }
   }
   if (!desktop_display_.active()) {
@@ -675,6 +679,11 @@ void FirmwareApp::handleDesktopFrame(
 
 void FirmwareApp::handleSnapshot(const Snapshot& snapshot) {
   auto display_snapshot = snapshot;
+  if (standalone_agent_.enabled()) {
+    display_snapshot.companion = standalone_companion_;
+    display_snapshot.approval = {};
+    display_snapshot.assistant.event = {};
+  }
   if (have_local_telemetry_) {
     display_snapshot.telemetry = local_telemetry_;
   }
@@ -964,6 +973,8 @@ void FirmwareApp::startPendingPhoneListening() {
 }
 
 void FirmwareApp::endPhoneCall() {
+  if (standalone_agent_.enabled()) standalone_agent_.cancel();
+  standalone_listen_pending_ = false;
   pending_phone_listen_ = false;
   pending_phone_client_ = nullptr;
   if (voice_.recording() && voice_.mode() == "phone") {
@@ -1018,6 +1029,10 @@ void FirmwareApp::handleUiAction(const UiAction& action) {
       pending_care_client_ = nullptr;
       pending_phone_listen_ = false;
       pending_phone_client_ = nullptr;
+      if (standalone_agent_.enabled() && (action.value == "phone" || action.value == "chat")) {
+        startStandaloneListening(action.value == "phone");
+        break;
+      }
       if (client == nullptr) {
         connection_detail_ = "语音需要连接电脑";
       } else if (camera_.uploading()) {
@@ -1048,6 +1063,11 @@ void FirmwareApp::handleUiAction(const UiAction& action) {
     case UiActionType::VoiceStop:
       if (voice_.mode() == "phone") {
         endPhoneCall();
+        break;
+      }
+      if (standalone_agent_.enabled() && voice_.recording() && voice_.mode() == "chat") {
+        voice_.stop();
+        finishStandaloneListening();
         break;
       }
       if (voice_.stop()) {
@@ -1300,6 +1320,10 @@ std::string FirmwareApp::executeStandaloneTool(const AgentTool& tool) {
 
 void FirmwareApp::pollStandaloneAgent() {
   standalone_agent_.poll([this](const AgentTool& tool) { return executeStandaloneTool(tool); });
+  if (standalone_listen_pending_ && phone_call_active_ && !standalone_agent_.busy() && !audio_.busy()) {
+    standalone_listen_pending_ = false;
+    startStandaloneListening(true);
+  }
   StandaloneAgentOutcome outcome;
   if (!standalone_agent_.takeOutcome(outcome)) return;
   standalone_companion_.mode = "chat";
@@ -1309,8 +1333,65 @@ void FirmwareApp::pollStandaloneAgent() {
   standalone_companion_.error = outcome.error.c_str();
   model_.updateCompanionLocally(standalone_companion_);
   connection_detail_ = outcome.ok ? outcome.reply : "助手暂时无法回答：" + outcome.error;
-  if (outcome.ok) audio_.enqueuePhrase(outcome.reply);
+  if (outcome.ok && audio_.enqueuePhrase(outcome.reply)) {
+    standalone_listen_pending_ = phone_call_active_;
+  } else if (phone_call_active_) {
+    phone_call_active_ = false;
+    ui_.setPhoneCallActive(false);
+  }
   ui_.invalidate();
+}
+
+bool FirmwareApp::startStandaloneListening(bool phone) {
+  if (voice_.recording() || camera_.uploading() || desktop_display_.active() ||
+      pet_store_.transferActive() || audio_.busy()) {
+    connection_detail_ = "请等待当前声画操作结束";
+    return false;
+  }
+  if (WiFi.status() != WL_CONNECTED) { connection_detail_ = "请先连接 Wi-Fi"; return false; }
+  if (!audio_.voiceAvailable()) { connection_detail_ = "中文语音数据未就绪"; return false; }
+  if (!standalone_agent_.beginRecording(standaloneDeviceContext())) {
+    connection_detail_ = "助手忙碌或语音密钥未配置";
+    phone_call_active_ = false;
+    ui_.setPhoneCallActive(false);
+    return false;
+  }
+  audio_.setPaused(true);
+  const auto mode = phone ? String("phone") : String("chat");
+  if (!voice_.startLocal(mode, [this](const std::int16_t* samples, std::size_t count) {
+        return standalone_agent_.appendRecording(samples, count);
+      })) {
+    standalone_agent_.cancel();
+    audio_.setPaused(false);
+    connection_detail_ = "麦克风启动失败";
+    phone_call_active_ = false;
+    ui_.setPhoneCallActive(false);
+    return false;
+  }
+  phone_call_active_ = phone;
+  ui_.setPhoneCallActive(phone);
+  ui_.setVoiceRecording(true, mode);
+  standalone_companion_ = Companion{};
+  standalone_companion_.mode = "chat";
+  standalone_companion_.status = "listening";
+  model_.updateCompanionLocally(standalone_companion_);
+  connection_detail_ = "我在听，你慢慢说。";
+  return true;
+}
+
+void FirmwareApp::finishStandaloneListening() {
+  audio_.setPaused(false);
+  ui_.setVoiceRecording(false);
+  const auto heard = voice_.heardSpeech() && voice_.lastStopReason() != VoiceStopReason::LinkError;
+  if (standalone_agent_.finishRecording(heard)) {
+    standalone_companion_.status = "thinking";
+    model_.updateCompanionLocally(standalone_companion_);
+    connection_detail_ = "正在识别并思考";
+  } else {
+    phone_call_active_ = false;
+    ui_.setPhoneCallActive(false);
+    connection_detail_ = heard ? "语音提交失败，请再试一次" : "没有听到说话，已结束聆听";
+  }
 }
 
 TransportKind FirmwareApp::primaryTransport() const {

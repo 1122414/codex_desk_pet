@@ -27,3 +27,9 @@ The Tab5 calls DeepSeek over verified HTTPS, maintains bounded conversation cont
 - DeepSeek and SiliconFlow endpoints are fixed to their official HTTPS APIs; do not follow redirects or accept model-generated URLs.
 - Limit recordings, response bytes, history, tool calls, network timeouts, and queues. Run network work outside the UI loop; execute hardware tools on the main loop.
 - Preserve NVS and voice data during firmware upgrades. Cloud API and physical acceptance require actual configured services; mocks and successful compilation are not physical proof.
+
+## Observed validation
+
+- Stage 1 committed as `c122a90`: 367 Node tests and existing native firmware checks passed; ESP32-P4 firmware compiled successfully. An encrypted virtual USB session transferred configuration while keeping both test API keys out of wire text and returned diagnostics.
+- Stage 2: the same checks passed with native WAV tests for PCM format, recording size, no-speech rejection and reuse after finish. The real firmware compiled with local microphone callbacks, direct cloud transcription and onboard TTS.
+- Actual DeepSeek/SiliconFlow requests and human voice/physical audio acceptance remain pending until API credentials are configured. The private local configuration template has empty keys; no cloud success is claimed from mocks.

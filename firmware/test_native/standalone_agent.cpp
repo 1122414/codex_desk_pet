@@ -126,5 +126,22 @@ int main() {
   configuration["deepseekApiKey"] = "test";
   configuration["shell"] = "unrelated";
   assert(!validStandaloneConfiguration(configuration.as<JsonObjectConst>()));
+  std::uint8_t storage[52]{};
+  const std::int16_t samples[]{100, -100, 200, -200};
+  AgentPcmRecording recording;
+  assert(recording.begin(storage, sizeof(storage)));
+  assert(recording.append(samples, 4));
+  assert(!recording.append(samples, 1));
+  assert(recording.finish(true) == 52);
+  assert(std::memcmp(storage, "RIFF", 4) == 0);
+  assert(std::memcmp(storage + 8, "WAVEfmt ", 8) == 0);
+  assert(storage[24] == 0x80 && storage[25] == 0x3e);
+  assert(storage[40] == 8 && storage[44] == 100 && storage[46] == 0x9c);
+  assert(!recording.append(samples, 1));
+  assert(recording.begin(storage, sizeof(storage)));
+  assert(recording.append(samples, 4));
+  assert(recording.finish(false) == 0);
+  assert(!writeAgentWavHeader(storage, 3));
+  assert(!writeAgentWavHeader(storage, 640'002));
   std::cout << "Standalone board agent checks passed\n";
 }

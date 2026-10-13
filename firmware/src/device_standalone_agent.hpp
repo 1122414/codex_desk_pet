@@ -29,13 +29,23 @@ class DeviceStandaloneAgent {
   bool configured() const { return configured_; }
   bool busy() const { return busy_.load(); }
   bool submitText(const String& text, const String& context);
+  bool beginRecording(const String& context);
+  bool appendRecording(const std::int16_t* samples, std::size_t count);
+  bool finishRecording(bool heard_speech);
   void cancel();
   void poll(const ToolHandler& handler);
   bool takeOutcome(StandaloneAgentOutcome& outcome);
   void describe(JsonObject status) const;
 
  private:
-  struct Job { std::uint32_t generation; String text; String context; };
+  struct Job {
+    std::uint32_t generation;
+    String text;
+    String context;
+    std::uint8_t* wave = nullptr;
+    std::size_t wave_bytes = 0;
+    ~Job() { std::free(wave); }
+  };
   struct ToolCommand {
     std::uint32_t generation = 0;
     std::uint32_t serial = 0;
@@ -48,6 +58,7 @@ class DeviceStandaloneAgent {
   bool post(const std::string& body, std::string& response, std::string& error,
             std::uint32_t generation);
   std::string execute(const AgentTool& tool, std::uint32_t generation);
+  bool transcribe(const Job& job, String& text, std::string& error);
 
   QueueHandle_t jobs_ = nullptr;
   QueueHandle_t tools_ = nullptr;
@@ -64,6 +75,10 @@ class DeviceStandaloneAgent {
   String api_key_;
   String model_;
   String context_;
+  String speech_api_key_;
+  String speech_model_;
+  Job* recording_job_ = nullptr;
+  AgentPcmRecording recording_;
   String last_reply_;
   String last_error_;
   std::uint32_t completed_turns_ = 0;

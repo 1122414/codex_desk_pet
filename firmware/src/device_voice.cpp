@@ -35,6 +35,21 @@ bool DeviceVoice::start(
   if (!(mode == "assistant"
             ? client.sendAssistantVoiceStart()
             : client.sendVoiceStart(mode))) return false;
+  client_ = &client;
+  local_audio_handler_ = nullptr;
+  return beginMicrophone(mode, automatic_stop, maximum_duration_seconds);
+}
+
+bool DeviceVoice::startLocal(const String& mode, AudioHandler handler,
+                            std::uint8_t maximum_duration_seconds) {
+  if (recording_ || !handler || (mode != "chat" && mode != "phone")) return false;
+  client_ = nullptr;
+  local_audio_handler_ = std::move(handler);
+  return beginMicrophone(mode, true, maximum_duration_seconds);
+}
+
+bool DeviceVoice::beginMicrophone(const String& mode, const bool automatic_stop,
+                                 const std::uint8_t maximum_duration_seconds) {
 
   M5.Speaker.stop();
   M5.Speaker.end();
@@ -44,11 +59,12 @@ bool DeviceVoice::start(
   mic_config.magnification = kMicMagnification;
   M5.Mic.config(mic_config);
   if (!M5.Mic.begin()) {
-    client.sendVoiceStop(false, mode == "assistant");
+    if (client_ != nullptr) client_->sendVoiceStop(false, mode == "assistant");
+    client_ = nullptr;
+    local_audio_handler_ = nullptr;
     M5.Speaker.begin();
     return false;
   }
-  client_ = &client;
   mode_ = mode;
   recording_ = true;
   chunk_pending_ = false;
@@ -112,10 +128,10 @@ bool DeviceVoice::stop(const VoiceStopReason reason, const bool cancel_host) {
   if (chunk_pending_ && M5.Mic.isRecording() == 0) sendCompletedChunk();
   M5.Mic.end();
   M5.Speaker.begin();
-  const auto sent = client_ != nullptr && client_->sendVoiceStop(
-      cancel_host,
-      mode_ == "assistant");
+  const auto sent = local_audio_handler_ ? true : client_ != nullptr && client_->sendVoiceStop(
+      cancel_host, mode_ == "assistant");
   client_ = nullptr;
+  local_audio_handler_ = nullptr;
   recording_ = false;
   chunk_pending_ = false;
   automatic_stop_ = false;
@@ -135,6 +151,7 @@ bool DeviceVoice::beginChunk() {
 
 bool DeviceVoice::sendCompletedChunk() {
   chunk_pending_ = false;
+  if (local_audio_handler_) return local_audio_handler_(samples_.data(), samples_.size());
   return client_ != nullptr && client_->sendVoiceAudio(
       reinterpret_cast<const std::uint8_t*>(samples_.data()),
       samples_.size() * sizeof(samples_[0]),

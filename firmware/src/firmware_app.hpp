@@ -60,6 +60,8 @@ class FirmwareApp {
   String standaloneDeviceContext() const;
   std::string executeStandaloneTool(const AgentTool& tool);
   void pollStandaloneAgent();
+  bool startStandaloneListening(bool phone);
+  void finishStandaloneListening();
   DeviceProtocolClient* primaryClient();
   TransportKind primaryTransport() const;
   bool paired() const;
@@ -72,6 +74,7 @@ class FirmwareApp {
   DeviceVoice voice_;
   DeviceStandaloneAgent standalone_agent_;
   Companion standalone_companion_;
+  bool standalone_listen_pending_ = false;
   Tab5Ui ui_;
   UsbTransport usb_transport_;
   WifiTransport wifi_transport_;

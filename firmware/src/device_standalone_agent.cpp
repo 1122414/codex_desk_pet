@@ -5,6 +5,7 @@
 #include <esp_http_client.h>
 #include <cstring>
 #include <ctime>
+#include <algorithm>
 
 namespace codex::firmware {
 namespace {
@@ -44,6 +45,8 @@ bool DeviceStandaloneAgent::configure(const String& configuration) {
   api_key_ = document["deepseekApiKey"] | "";
   model_ = document["model"] | "deepseek-v4-flash";
   context_ = document["context"] | "";
+  speech_api_key_ = document["speechApiKey"] | "";
+  speech_model_ = document["speechModel"] | "FunAudioLLM/SenseVoiceSmall";
   configured_ = !api_key_.isEmpty();
   ++configuration_revision_;
   return true;
@@ -59,7 +62,46 @@ bool DeviceStandaloneAgent::submitText(const String& text, const String& context
   return false;
 }
 
-void DeviceStandaloneAgent::cancel() { ++generation_; pending_tool_serial_ = 0; }
+bool DeviceStandaloneAgent::beginRecording(const String& context) {
+  if (!task_ || !enabled_ || !configured_ || speech_api_key_.isEmpty() ||
+      context.length() > 2'048 || busy_.exchange(true)) return false;
+  recording_job_ = new (std::nothrow) Job{generation_.load(), "", context};
+  if (recording_job_) recording_job_->wave = static_cast<std::uint8_t*>(
+      heap_caps_malloc(640'044, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (recording_job_ && recording_.begin(recording_job_->wave, 640'044)) return true;
+  delete recording_job_;
+  recording_job_ = nullptr;
+  busy_ = false;
+  return false;
+}
+
+bool DeviceStandaloneAgent::appendRecording(const std::int16_t* samples, std::size_t count) {
+  return recording_job_ && recording_job_->generation == generation_.load() && recording_.append(samples, count);
+}
+
+bool DeviceStandaloneAgent::finishRecording(bool heard_speech) {
+  if (!recording_job_) return false;
+  auto* job = recording_job_;
+  recording_job_ = nullptr;
+  job->wave_bytes = recording_.finish(heard_speech);
+  if (job->wave_bytes > 44) {
+    if (xQueueSend(jobs_, &job, 0) == pdTRUE) return true;
+  }
+  delete job;
+  busy_ = false;
+  return false;
+}
+
+void DeviceStandaloneAgent::cancel() {
+  ++generation_;
+  pending_tool_serial_ = 0;
+  if (recording_job_) {
+    recording_.reset();
+    delete recording_job_;
+    recording_job_ = nullptr;
+    busy_ = false;
+  }
+}
 
 void DeviceStandaloneAgent::poll(const ToolHandler& handler) {
   ToolCommand command;
@@ -92,6 +134,7 @@ bool DeviceStandaloneAgent::takeOutcome(StandaloneAgentOutcome& outcome) {
 void DeviceStandaloneAgent::describe(JsonObject status) const {
   status["enabled"] = enabled_;
   status["configured"] = configured_;
+  status["speechConfigured"] = !speech_api_key_.isEmpty();
   status["busy"] = busy();
   status["model"] = model_;
   status["wifiConnected"] = WiFi.status() == WL_CONNECTED;
@@ -116,7 +159,11 @@ void DeviceStandaloneAgent::run() {
     std::string reply;
     std::string error;
     const auto generation = job->generation;
-    const auto ok = conversation_.run(job->text.c_str(), job->context.c_str(),
+    const auto transcribed = !job->wave || transcribe(*job, job->text, error);
+    std::free(job->wave);
+    job->wave = nullptr;
+    job->wave_bytes = 0;
+    const auto ok = transcribed && conversation_.run(job->text.c_str(), job->context.c_str(),
         [this, generation](const std::string& body, std::string& response, std::string& failure) {
           return post(body, response, failure, generation);
         },
@@ -132,6 +179,76 @@ void DeviceStandaloneAgent::run() {
     }
     busy_ = false;
   }
+}
+
+bool DeviceStandaloneAgent::transcribe(const Job& job, String& text, std::string& error) {
+  if (job.generation != generation_.load()) { error = "CANCELLED"; return false; }
+  if (WiFi.status() != WL_CONNECTED) { error = "WIFI_OFFLINE"; return false; }
+  if (time(nullptr) < 1'700'000'000) { error = "CLOCK_NOT_READY"; return false; }
+  const String boundary = "CodexTab5Audio";
+  const String prefix = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" +
+      speech_model_ + "\r\n--" + boundary +
+      "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n";
+  const String suffix = "\r\n--" + boundary + "--\r\n";
+  HttpResponse incoming;
+  esp_http_client_config_t config{};
+  config.url = "https://api.siliconflow.cn/v1/audio/transcriptions";
+  config.method = HTTP_METHOD_POST;
+  config.timeout_ms = 30'000;
+  config.crt_bundle_attach = esp_crt_bundle_attach;
+  config.disable_auto_redirect = true;
+  const auto client = esp_http_client_init(&config);
+  if (!client) { error = "HTTP_INIT_FAILED"; return false; }
+  const String authorization = "Bearer " + speech_api_key_;
+  const String content_type = "multipart/form-data; boundary=" + boundary;
+  esp_http_client_set_header(client, "Authorization", authorization.c_str());
+  esp_http_client_set_header(client, "Content-Type", content_type.c_str());
+  const auto total = prefix.length() + job.wave_bytes + suffix.length();
+  bool ok = esp_http_client_open(client, total) == ESP_OK;
+  const auto write = [this, client, &job](const char* data, std::size_t bytes) {
+    std::size_t offset = 0;
+    const auto start = millis();
+    while (offset < bytes && job.generation == generation_.load() && millis() - start < 30'000U) {
+      const auto chunk = std::min<std::size_t>(bytes - offset, 4'096);
+      const auto written = esp_http_client_write(client, data + offset, chunk);
+      if (written <= 0) return false;
+      offset += written;
+    }
+    return offset == bytes;
+  };
+  if (ok) ok = write(prefix.c_str(), prefix.length()) &&
+      write(reinterpret_cast<const char*>(job.wave), job.wave_bytes) && write(suffix.c_str(), suffix.length());
+  if (ok) {
+    esp_http_client_fetch_headers(client);
+    if (esp_http_client_get_status_code(client) != 200) {
+      error = "SPEECH_HTTP_" + std::to_string(esp_http_client_get_status_code(client));
+      ok = false;
+    }
+  }
+  if (ok) {
+    char buffer[1'024];
+    const auto started = millis();
+    while (job.generation == generation_.load() && millis() - started < 30'000U) {
+      const auto count = esp_http_client_read(client, buffer, sizeof(buffer));
+      if (count < 0) { ok = false; break; }
+      if (count == 0) { ok = esp_http_client_is_complete_data_received(client); break; }
+      if (incoming.body.size() + count > 8'192) { error = "SPEECH_RESPONSE_LIMIT"; ok = false; break; }
+      incoming.body.append(buffer, count);
+    }
+    ok = ok && esp_http_client_is_complete_data_received(client);
+  }
+  esp_http_client_close(client);
+  esp_http_client_cleanup(client);
+  if (job.generation != generation_.load()) { error = "CANCELLED"; return false; }
+  if (!ok) { if (error.empty()) error = "SPEECH_HTTPS_FAILED"; return false; }
+  JsonDocument transcript(&agentJsonAllocator());
+  if (deserializeJson(transcript, incoming.body) || !transcript["text"].is<const char*>()) {
+    error = "INVALID_TRANSCRIPT"; return false;
+  }
+  text = transcript["text"].as<const char*>();
+  text.trim();
+  if (text.isEmpty() || text.length() > 2'000) { error = "EMPTY_OR_LONG_TRANSCRIPT"; return false; }
+  return true;
 }
 
 bool DeviceStandaloneAgent::post(const std::string& body, std::string& response,

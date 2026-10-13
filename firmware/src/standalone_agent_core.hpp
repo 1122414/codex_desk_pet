@@ -81,6 +81,54 @@ inline bool validStandaloneConfiguration(JsonObjectConst source) {
   return source["enabled"] == false || std::strlen(source["deepseekApiKey"] | "") > 0;
 }
 
+inline bool writeAgentWavHeader(std::uint8_t* destination, std::size_t pcm_bytes) {
+  if (!destination || pcm_bytes == 0 || pcm_bytes % 2 != 0 || pcm_bytes > 640'000) return false;
+  std::memset(destination, 0, 44);
+  std::memcpy(destination, "RIFF", 4);
+  std::memcpy(destination + 8, "WAVEfmt ", 8);
+  std::memcpy(destination + 36, "data", 4);
+  const auto write32 = [destination](std::size_t offset, std::uint32_t value) {
+    for (unsigned index = 0; index < 4; ++index) destination[offset + index] = (value >> (8U * index)) & 255U;
+  };
+  write32(4, pcm_bytes + 36);
+  write32(16, 16);
+  destination[20] = 1;
+  destination[22] = 1;
+  write32(24, 16'000);
+  write32(28, 32'000);
+  destination[32] = 2;
+  destination[34] = 16;
+  write32(40, pcm_bytes);
+  return true;
+}
+
+class AgentPcmRecording {
+ public:
+  bool begin(std::uint8_t* storage, std::size_t capacity) {
+    reset();
+    if (!storage || capacity < 46 || capacity > 640'044) return false;
+    storage_ = storage;
+    capacity_ = capacity;
+    return true;
+  }
+  bool append(const std::int16_t* samples, std::size_t count) {
+    if (!storage_ || !samples || count == 0 || count > 640 || count * 2 > capacity_ - 44 - bytes_) return false;
+    std::memcpy(storage_ + 44 + bytes_, samples, count * 2);
+    bytes_ += count * 2;
+    return true;
+  }
+  std::size_t finish(bool heard_speech) {
+    const auto total = heard_speech && storage_ && writeAgentWavHeader(storage_, bytes_) ? bytes_ + 44 : 0;
+    reset();
+    return total;
+  }
+  void reset() { storage_ = nullptr; capacity_ = 0; bytes_ = 0; }
+ private:
+  std::uint8_t* storage_ = nullptr;
+  std::size_t capacity_ = 0;
+  std::size_t bytes_ = 0;
+};
+
 inline bool validateAgentTool(const AgentTool& tool, const std::string& arguments) {
   if (arguments.size() > 256) return false;
   JsonDocument document(&agentJsonAllocator());
@@ -162,6 +210,9 @@ class StandaloneAgentConversation {
       const auto choice = result["choices"][0];
       if (choice["finish_reason"] == "length") { error = "TRUNCATED_RESPONSE"; break; }
       const auto message = choice["message"].as<JsonObjectConst>();
+      if (!message["tool_calls"].isNull() && !message["tool_calls"].is<JsonArrayConst>()) {
+        error = "INVALID_TOOL_CALL"; break;
+      }
       const auto requested = message["tool_calls"].as<JsonArrayConst>();
       if (requested.isNull() || requested.size() == 0) {
         if (!message["content"].is<const char*>()) { error = "EMPTY_REPLY"; break; }
