@@ -31,6 +31,10 @@ void DeskModel::updateTelemetryLocally(const Telemetry& telemetry) {
   snapshot_.telemetry = telemetry;
 }
 
+void DeskModel::updateCompanionLocally(const Companion& companion) {
+  snapshot_.companion = companion;
+}
+
 const Snapshot& DeskModel::snapshot() const {
   return snapshot_;
 }

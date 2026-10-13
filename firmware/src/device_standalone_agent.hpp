@@ -1,0 +1,73 @@
+#pragma once
+
+#include <Arduino.h>
+#include <atomic>
+#include <functional>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
+
+#include "device_config.hpp"
+#include "standalone_agent_core.hpp"
+
+namespace codex::firmware {
+
+struct StandaloneAgentOutcome {
+  std::uint32_t generation = 0;
+  bool ok = false;
+  String text;
+  String reply;
+  String error;
+};
+
+class DeviceStandaloneAgent {
+ public:
+  using ToolHandler = std::function<std::string(const AgentTool&)>;
+  bool begin(const String& configuration);
+  bool configure(const String& configuration);
+  bool enabled() const { return enabled_; }
+  bool configured() const { return configured_; }
+  bool busy() const { return busy_.load(); }
+  bool submitText(const String& text, const String& context);
+  void cancel();
+  void poll(const ToolHandler& handler);
+  bool takeOutcome(StandaloneAgentOutcome& outcome);
+  void describe(JsonObject status) const;
+
+ private:
+  struct Job { std::uint32_t generation; String text; String context; };
+  struct ToolCommand {
+    std::uint32_t generation = 0;
+    std::uint32_t serial = 0;
+    int value = 0;
+    char name[65]{};
+  };
+  struct ToolResult { std::uint32_t serial = 0; char json[2'049]{}; };
+  static void taskEntry(void* context);
+  void run();
+  bool post(const std::string& body, std::string& response, std::string& error,
+            std::uint32_t generation);
+  std::string execute(const AgentTool& tool, std::uint32_t generation);
+
+  QueueHandle_t jobs_ = nullptr;
+  QueueHandle_t tools_ = nullptr;
+  QueueHandle_t results_ = nullptr;
+  QueueHandle_t outcomes_ = nullptr;
+  TaskHandle_t task_ = nullptr;
+  std::atomic<bool> busy_{false};
+  std::atomic<std::uint32_t> generation_{1};
+  std::uint32_t tool_serial_ = 0;
+  std::atomic<std::uint32_t> pending_tool_serial_{0};
+  std::uint32_t configuration_revision_ = 0;
+  bool enabled_ = false;
+  bool configured_ = false;
+  String api_key_;
+  String model_;
+  String context_;
+  String last_reply_;
+  String last_error_;
+  std::uint32_t completed_turns_ = 0;
+  StandaloneAgentConversation conversation_;
+};
+
+}  // namespace codex::firmware

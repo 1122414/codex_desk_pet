@@ -27,6 +27,40 @@ const passthroughDeviceConverter = async ({ data }) => ({
   bytes: data.length,
 });
 
+test("standalone agent provisioning is encrypted USB-only and projects no credentials", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-standalone-usb-"));
+  const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));
+  const secret = "6".repeat(64);
+  await credentials.pair({ deviceId: "tab5-agent", secret });
+  const hub = new DeviceHub({ store: new DeskStore(), bridge: { decideApproval: async () => null },
+    catalog: new PetCatalog(path.join(root, "pets"), { deviceAssetConverter: passthroughDeviceConverter }),
+    settings: new SettingsRepository(path.join(root, "settings.json")), credentials });
+  await hub.start();
+  t.after(() => hub.close());
+  const transports = createMemoryTransportPair({ kind: "usb" });
+  const wire = [];
+  const send = transports.left.send.bind(transports.left);
+  transports.left.send = (line) => { wire.push(line); return send(line); };
+  const bridgeSession = hub.attachTransport(transports.left);
+  const received = [];
+  const device = new DeviceSession({ role: "device", transport: transports.right, deviceId: "tab5-agent", secret,
+    commandHandler: async (command) => {
+      received.push(command);
+      return { enabled: true, configured: true, deepseekApiKey: "do-not-return", context: "private-context" };
+    } });
+  t.after(() => device.close());
+  device.start();
+  await waitFor(() => bridgeSession.ready && device.ready);
+  const result = await hub.standaloneAgentCommand("tab5-agent", "agent.configure", {
+    configuration: { enabled: true, deepseekApiKey: "test-deepseek-secret", speechApiKey: "test-speech-secret" } });
+  assert.deepEqual(result, { enabled: true, configured: true });
+  assert.equal(received[0].configuration.deepseekApiKey, "test-deepseek-secret");
+  assert.equal(wire.join("\n").includes("test-deepseek-secret"), false);
+  assert.equal(wire.join("\n").includes("test-speech-secret"), false);
+  device.close();
+  await assert.rejects(() => hub.standaloneAgentCommand("tab5-agent", "agent.status"), /USB/);
+});
+
 test("device assistant hides all Codex completions before applying notification limits", () => {
   const completions = Array.from({ length: 6 }, (_, index) => ({
     id: `completed-${index}`,

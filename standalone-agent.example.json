@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "deepseekApiKey": "",
+  "speechApiKey": "",
+  "model": "deepseek-v4-flash",
+  "speechModel": "FunAudioLLM/SenseVoiceSmall",
+  "context": "你叫斯卡蒂。用简短自然的中文和我交谈；根据工具结果操作我的 Tab5。"
+}

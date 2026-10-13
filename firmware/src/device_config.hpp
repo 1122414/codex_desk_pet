@@ -15,6 +15,7 @@ struct DeviceConfig {
   String bridge_host;
   std::uint16_t bridge_port = 4318;
   String pairing_secret;
+  String standalone_agent;
 };
 
 class DeviceConfigStore {
@@ -27,6 +28,7 @@ class DeviceConfigStore {
       const String& bridge_host,
       std::uint16_t bridge_port);
   bool savePairingSecret(const String& secret);
+  bool saveStandaloneAgent(const String& configuration);
   bool clearNetwork();
   bool clearPairing();
   bool rotateSetupCode();

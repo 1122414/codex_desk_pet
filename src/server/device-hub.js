@@ -10,6 +10,7 @@ import {
 } from "../shared/device-protocol.js";
 import { DeviceSession } from "./device-session.js";
 import { PairingCodeManager } from "./device-credential-repository.js";
+import { validateStandaloneAgentCommand } from "../shared/standalone-agent.js";
 
 const TRANSPORT_PRIORITY = Object.freeze({ usb: 3, wifi: 2, ble: 1, memory: 0 });
 const BLE_MEDIA_PROGRESS_BUCKET_MS = 5_000;
@@ -807,6 +808,23 @@ export class DeviceHub extends EventEmitter {
     }
     session.sendCommand("wifi.provision", normalized, randomUUID());
     return { deviceId, transport: "usb" };
+  }
+
+  async standaloneAgentCommand(deviceId, command, args = {}) {
+    const normalized = validateStandaloneAgentCommand(command, args);
+    const session = [...this.#sessions].find((candidate) =>
+      candidate.ready && candidate.deviceId === deviceId && candidate.transport.kind === "usb");
+    if (!session) throw new Error("独立助手配置与诊断需要已配对的 USB 数据线连接");
+    const result = await this.#requestDesktopCommand(session, deviceId, command, normalized);
+    const safe = {};
+    for (const name of ["enabled", "configured", "speechConfigured", "busy", "wifiConnected", "accepted"]) {
+      if (typeof result[name] === "boolean") safe[name] = result[name];
+    }
+    for (const name of ["model", "lastError", "lastReply"]) {
+      if (typeof result[name] === "string") safe[name] = result[name].slice(0, 240);
+    }
+    if (Number.isSafeInteger(result.completedTurns) && result.completedTurns >= 0) safe.completedTurns = result.completedTurns;
+    return safe;
   }
 
   async close() {

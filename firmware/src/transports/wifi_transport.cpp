@@ -13,7 +13,7 @@ void WifiTransport::begin(
   password_ = password;
   host_ = host;
   port_ = port;
-  if (ssid_.isEmpty() || host_.isEmpty() || port_ == 0) {
+  if (ssid_.isEmpty() || port_ == 0) {
     return;
   }
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
@@ -38,10 +38,10 @@ bool WifiTransport::connected() const {
 
 void WifiTransport::poll(const MessageHandler& handler) {
   handler_ = handler;
-  if (ssid_.isEmpty() || host_.isEmpty()) {
+  if (ssid_.isEmpty()) {
     return;
   }
-  if (WiFi.status() == WL_CONNECTED && !websocket_started_) {
+  if (WiFi.status() == WL_CONNECTED && !host_.isEmpty() && !websocket_started_) {
     startWebSocket();
   } else if (
       WiFi.status() != WL_CONNECTED &&

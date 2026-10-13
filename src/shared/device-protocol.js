@@ -1,3 +1,4 @@
+import { validateStandaloneAgentCommand } from "./standalone-agent.js";
 import {
   createCipheriv,
   createDecipheriv,
@@ -62,6 +63,10 @@ export const MESSAGE_TYPES = Object.freeze([
 ]);
 
 export const DEVICE_COMMANDS = Object.freeze([
+  "agent.configure",
+  "agent.status",
+  "agent.message",
+  "agent.cancel",
   "pet.select",
   "approval.decide",
   "companion.command.decide",
@@ -340,6 +345,14 @@ function validateMissingRanges(ranges, totalBytes = MAX_RESOURCE_BYTES) {
 
 function validatePayload(type, payload) {
   if (type === "command") {
+    if (payload.command?.startsWith("agent.")) {
+      try {
+        const normalized = validateStandaloneAgentCommand(payload.command, payload);
+        if (Object.keys(payload).some((key) => !["command", "commandId", ...Object.keys(normalized)].includes(key))) {
+          throw new TypeError("独立助手命令字段无效");
+        }
+      } catch (error) { throw new ProtocolError(error.message); }
+    }
     if (!DEVICE_COMMANDS.includes(payload.command)) {
       throw new ProtocolError("Device command is not supported", "UNSUPPORTED_COMMAND");
     }

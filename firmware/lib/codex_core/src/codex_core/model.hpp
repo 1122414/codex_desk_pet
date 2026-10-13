@@ -13,6 +13,7 @@ class DeskModel {
   void markOffline();
   void selectPetLocally(const std::string& pet_id);
   void updateTelemetryLocally(const Telemetry& telemetry);
+  void updateCompanionLocally(const Companion& companion);
   const Snapshot& snapshot() const;
   bool hasSnapshot() const;
 

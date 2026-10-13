@@ -35,11 +35,20 @@ bool DeviceConfigStore::begin() {
   config_.bridge_host = preferences_.getString("bridge_host");
   config_.bridge_port = preferences_.getUShort("bridge_port", 4318);
   config_.pairing_secret = preferences_.getString("pair_secret");
+  config_.standalone_agent = preferences_.getString("agent_config");
   return true;
 }
 
 const DeviceConfig& DeviceConfigStore::config() const {
   return config_;
+}
+
+bool DeviceConfigStore::saveStandaloneAgent(const String& configuration) {
+  if (!open_ || configuration.isEmpty() || configuration.length() > 4'096) return false;
+  if (!writeString("agent_config", configuration) ||
+      preferences_.getString("agent_config") != configuration) return false;
+  config_.standalone_agent = configuration;
+  return true;
 }
 
 bool DeviceConfigStore::saveNetwork(

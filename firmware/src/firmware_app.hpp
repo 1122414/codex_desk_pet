@@ -12,6 +12,7 @@
 #include "device_desktop_display.hpp"
 #include "device_protocol.hpp"
 #include "device_voice.hpp"
+#include "device_standalone_agent.hpp"
 #include "pet_store.hpp"
 #include "transports/ble_transport.hpp"
 #include "transports/usb_transport.hpp"
@@ -56,6 +57,9 @@ class FirmwareApp {
       const String& secret,
       DeviceProtocolClient* source_client);
   void updateConnectionState();
+  String standaloneDeviceContext() const;
+  std::string executeStandaloneTool(const AgentTool& tool);
+  void pollStandaloneAgent();
   DeviceProtocolClient* primaryClient();
   TransportKind primaryTransport() const;
   bool paired() const;
@@ -66,6 +70,8 @@ class FirmwareApp {
   DeviceAudio audio_;
   DeviceCamera camera_;
   DeviceVoice voice_;
+  DeviceStandaloneAgent standalone_agent_;
+  Companion standalone_companion_;
   Tab5Ui ui_;
   UsbTransport usb_transport_;
   WifiTransport wifi_transport_;

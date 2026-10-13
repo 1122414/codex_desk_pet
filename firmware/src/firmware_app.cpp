@@ -139,10 +139,12 @@ void FirmwareApp::setup() {
 
   usb_transport_.begin();
   const auto& stored = config_store_.config();
+  if (!standalone_agent_.begin(stored.standalone_agent)) connection_detail_ = "独立助手初始化失败";
   const auto ble_ready = ble_transport_.begin(stored.device_id);
-  if (!stored.wifi_ssid.isEmpty() && !stored.bridge_host.isEmpty()) {
+  if (!stored.wifi_ssid.isEmpty()) {
     wifi_transport_.begin(
-        stored.wifi_ssid, stored.wifi_password, stored.bridge_host, stored.bridge_port);
+        stored.wifi_ssid, stored.wifi_password,
+        standalone_agent_.enabled() ? String("") : stored.bridge_host, stored.bridge_port);
   }
   usb_transport_.setBinaryHandler(
       [this](const std::uint8_t* frame, const std::size_t frame_bytes) {
@@ -219,6 +221,7 @@ void FirmwareApp::loop() {
   usb_client_.poll(now_ms);
   wifi_client_.poll(now_ms);
   ble_client_.poll(now_ms);
+  pollStandaloneAgent();
   const auto voice_was_recording = voice_.recording();
   const auto voice_was_care = voice_.mode() == "care";
   const auto voice_was_phone = voice_.mode() == "phone";
@@ -355,6 +358,37 @@ bool FirmwareApp::handleDeviceCommand(
     const JsonObjectConst payload,
     JsonObject result,
     String& error) {
+  if (command.startsWith("agent.")) {
+    if (strcmp(client.transportKind(), "usb") != 0) { error = "USB_REQUIRED"; return false; }
+    if (command == "agent.configure") {
+      const auto configuration = payload["configuration"].as<JsonObjectConst>();
+      if (!validStandaloneConfiguration(configuration)) { error = "INVALID_AGENT_CONFIGURATION"; return false; }
+      if (standalone_agent_.busy()) { error = "AGENT_BUSY"; return false; }
+      String encoded;
+      serializeJson(configuration, encoded);
+      if (!config_store_.saveStandaloneAgent(encoded)) { error = "CONFIGURATION_SAVE_FAILED"; return false; }
+      standalone_agent_.configure(encoded);
+      standalone_agent_.describe(result);
+      wifi_reboot_at_ = millis() + kWifiProvisioningRestartDelayMs;
+      return true;
+    }
+    if (command == "agent.status") { standalone_agent_.describe(result); return true; }
+    if (command == "agent.cancel") { standalone_agent_.cancel(); result["accepted"] = true; return true; }
+    if (command == "agent.message") {
+      if (!payload["text"].is<const char*>()) { error = "INVALID_AGENT_MESSAGE"; return false; }
+      const String text = payload["text"].as<const char*>();
+      if (!standalone_agent_.submitText(text, standaloneDeviceContext())) { error = "AGENT_UNAVAILABLE_OR_BUSY"; return false; }
+      standalone_companion_ = Companion{};
+      standalone_companion_.mode = "chat";
+      standalone_companion_.status = "thinking";
+      standalone_companion_.prompt = text.c_str();
+      model_.updateCompanionLocally(standalone_companion_);
+      result["accepted"] = true;
+      return true;
+    }
+    error = "UNSUPPORTED_COMMAND";
+    return false;
+  }
   if (command == "pointer.input.start") {
     const String stream_text = payload["streamId"] | "";
     std::uint64_t stream_id = 0;
@@ -1220,7 +1254,7 @@ void FirmwareApp::applyPairingSecret(
 void FirmwareApp::updateConnectionState() {
   if (primaryClient() == nullptr) {
     model_.markOffline();
-    if (phone_call_active_) endPhoneCall();
+    if (phone_call_active_ && !standalone_agent_.enabled()) endPhoneCall();
   }
 }
 
@@ -1229,6 +1263,54 @@ DeviceProtocolClient* FirmwareApp::primaryClient() {
   if (wifi_client_.ready()) return &wifi_client_;
   if (ble_client_.ready()) return &ble_client_;
   return nullptr;
+}
+
+String FirmwareApp::standaloneDeviceContext() const {
+  JsonDocument context(&agentJsonAllocator());
+  context["board"] = "M5Stack Tab5 ESP32-P4";
+  context["batteryPercent"] = M5.Power.getBatteryLevel();
+  context["wifiConnected"] = WiFi.status() == WL_CONNECTED;
+  context["brightness"] = (M5.Display.getBrightness() * 100U + 127U) / 255U;
+  context["volume"] = (M5.Speaker.getVolume() * 100U + 127U) / 255U;
+  context["pet"] = model_.snapshot().selected_pet_id;
+  context["unixTime"] = time(nullptr);
+  String encoded;
+  serializeJson(context, encoded);
+  return encoded;
+}
+
+std::string FirmwareApp::executeStandaloneTool(const AgentTool& tool) {
+  JsonDocument result(&agentJsonAllocator());
+  result["ok"] = true;
+  if (tool.name == "get_device_state") return standaloneDeviceContext().c_str();
+  if (tool.name == "set_brightness" || tool.name == "set_volume") {
+    if (tool.value < 0 || tool.value > 100) return R"({"ok":false,"error":"INVALID_VALUE"})";
+    const auto raw = static_cast<std::uint8_t>((tool.value * 255U + 50U) / 100U);
+    if (tool.name == "set_brightness") M5.Display.setBrightness(raw);
+    else M5.Speaker.setVolume(raw);
+    result["value"] = ((tool.name == "set_brightness" ? M5.Display.getBrightness() : M5.Speaker.getVolume()) * 100U + 127U) / 255U;
+  } else if (tool.name == "next_pet" && (tool.value == -1 || tool.value == 1)) {
+    const auto before = model_.snapshot().selected_pet_id;
+    selectPetOffset(tool.value);
+    result["ok"] = before != model_.snapshot().selected_pet_id;
+    result["pet"] = model_.snapshot().selected_pet_id;
+  } else { result["ok"] = false; result["error"] = "UNSUPPORTED_TOOL"; }
+  return agentJson(result.as<JsonVariantConst>());
+}
+
+void FirmwareApp::pollStandaloneAgent() {
+  standalone_agent_.poll([this](const AgentTool& tool) { return executeStandaloneTool(tool); });
+  StandaloneAgentOutcome outcome;
+  if (!standalone_agent_.takeOutcome(outcome)) return;
+  standalone_companion_.mode = "chat";
+  standalone_companion_.status = outcome.ok ? "completed" : "failed";
+  standalone_companion_.prompt = outcome.text.c_str();
+  standalone_companion_.reply = outcome.reply.c_str();
+  standalone_companion_.error = outcome.error.c_str();
+  model_.updateCompanionLocally(standalone_companion_);
+  connection_detail_ = outcome.ok ? outcome.reply : "助手暂时无法回答：" + outcome.error;
+  if (outcome.ok) audio_.enqueuePhrase(outcome.reply);
+  ui_.invalidate();
 }
 
 TransportKind FirmwareApp::primaryTransport() const {

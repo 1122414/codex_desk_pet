@@ -713,6 +713,14 @@ export class DeskHttpServer {
         }
         return;
       }
+      if (route === "/api/devices/agent") {
+        if (!this.deviceHub) throw new HttpError(503, "Device service is unavailable");
+        try {
+          const result = await this.deviceHub.standaloneAgentCommand(body.deviceId, body.command, body);
+          json(res, 200, { ok: true, ...result });
+        } catch (error) { throw new HttpError(409, error.message); }
+        return;
+      }
       if (route === "/api/state/preview") {
         const animation = body.animation === null ? null : body.animation;
         try {

@@ -1,0 +1,29 @@
+# Tab5 standalone personal agent
+
+## Outcome
+
+The Tab5 calls DeepSeek over verified HTTPS, maintains bounded conversation context, executes allowlisted board tools, records microphone input, sends it directly to SiliconFlow transcription, and speaks replies through existing onboard Chinese TTS. No Mac Bridge is needed during normal conversations. The user selected cloud transcription for the first trial; arbitrary Chinese dictation does not run on the ESP32-P4 itself.
+
+## Stages
+
+1. Implement and verify the board agent, context, bounded tool loop, HTTPS client, USB-only credential provisioning, and a configuration/diagnostic CLI. Commit after native tests, protocol tests, full checks, and firmware build pass.
+2. Connect the existing microphone/VAD to cloud transcription and onboard TTS, provide continuous conversation and cancellation, document configuration, and verify the end-to-end path. Commit after targeted tests, full checks, and firmware build pass. Then perform a non-erasing upgrade and physical acceptance when configuration and services are available.
+
+## Acceptance checks
+
+| ID | Before (inspected) | Required result |
+| --- | --- | --- |
+| S1 | DeepSeek and history run on Mac | Board sends requests and retains bounded complete turns without Bridge |
+| S2 | Ordinary chat cannot control board | Valid tools read actual device state or change brightness/volume/pet; unknown tools and invalid parameters do not execute |
+| S3 | Credentials stay on Mac | USB-only encrypted provisioning; secrets never appear in status, snapshots, errors, or source control |
+| S4 | Mic packets require Bridge | Board sends WAV directly to SiliconFlow and receives text |
+| S5 | Voice reply depends on host synthesis | Onboard Chinese TTS plays the reply, then continuous mode listens again; hang-up cancels pending work and prevents late tool execution |
+| S6 | USB readiness alone cannot establish usability | Observe real recording, transcription, model reply, tool effect, spoken reply, and operation without a Bridge connection; report missing evidence explicitly |
+
+## Constraints
+
+- Reuse the installed framework, ArduinoJson, ESP HTTP/TLS certificate bundle, microphone/VAD, and offline TTS. Do not add a model runtime or new third-party dependency.
+- Keep existing paired Bridge behavior available when standalone mode is disabled.
+- DeepSeek and SiliconFlow endpoints are fixed to their official HTTPS APIs; do not follow redirects or accept model-generated URLs.
+- Limit recordings, response bytes, history, tool calls, network timeouts, and queues. Run network work outside the UI loop; execute hardware tools on the main loop.
+- Preserve NVS and voice data during firmware upgrades. Cloud API and physical acceptance require actual configured services; mocks and successful compilation are not physical proof.
