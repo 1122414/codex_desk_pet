@@ -9,6 +9,7 @@
 
 #include "device_config.hpp"
 #include "standalone_agent_core.hpp"
+#include "codex_core/agent_status.hpp"
 
 namespace codex::firmware {
 
@@ -28,6 +29,12 @@ class DeviceStandaloneAgent {
   bool enabled() const { return enabled_; }
   bool configured() const { return configured_; }
   bool busy() const { return busy_.load(); }
+  AgentReadiness readiness(bool wifi_connected) const {
+    return agentReadiness(enabled_, task_ != nullptr, configured_, !speech_api_key_.isEmpty(), wifi_connected);
+  }
+  String statusText(bool wifi_connected, bool recording, bool speaking) const {
+    return agentStatusText(readiness(wifi_connected), recording, speaking, busy(), last_error_.c_str());
+  }
   bool submitText(const String& text, const String& context);
   bool beginRecording(const String& context);
   bool appendRecording(const std::int16_t* samples, std::size_t count);
@@ -66,9 +73,9 @@ class DeviceStandaloneAgent {
   QueueHandle_t outcomes_ = nullptr;
   TaskHandle_t task_ = nullptr;
   std::atomic<bool> busy_{false};
-  std::atomic<std::uint32_t> generation_{1};
+  AgentTurnGeneration generation_;
   std::uint32_t tool_serial_ = 0;
-  std::atomic<std::uint32_t> pending_tool_serial_{0};
+  AgentToolLease tool_lease_;
   std::uint32_t configuration_revision_ = 0;
   bool enabled_ = false;
   bool configured_ = false;

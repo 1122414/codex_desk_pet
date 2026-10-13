@@ -280,6 +280,9 @@ void FirmwareApp::loop() {
         : camera_.lastError();
   }
   updateConnectionState();
+  const auto standalone_wifi = WiFi.status() == WL_CONNECTED;
+  ui_.setStandaloneStatus(standalone_agent_.enabled(), standalone_wifi,
+      standalone_agent_.statusText(standalone_wifi, voice_.recording(), audio_.busy()));
   syncClock(now_ms);
   updateTelemetry(now_ms);
   if (
@@ -1322,7 +1325,10 @@ void FirmwareApp::pollStandaloneAgent() {
   standalone_agent_.poll([this](const AgentTool& tool) { return executeStandaloneTool(tool); });
   if (standalone_listen_pending_ && phone_call_active_ && !standalone_agent_.busy() && !audio_.busy()) {
     standalone_listen_pending_ = false;
-    startStandaloneListening(true);
+    if (!startStandaloneListening(true)) {
+      phone_call_active_ = false;
+      ui_.setPhoneCallActive(false);
+    }
   }
   StandaloneAgentOutcome outcome;
   if (!standalone_agent_.takeOutcome(outcome)) return;
@@ -1332,7 +1338,7 @@ void FirmwareApp::pollStandaloneAgent() {
   standalone_companion_.reply = outcome.reply.c_str();
   standalone_companion_.error = outcome.error.c_str();
   model_.updateCompanionLocally(standalone_companion_);
-  connection_detail_ = outcome.ok ? outcome.reply : "助手暂时无法回答：" + outcome.error;
+  connection_detail_ = outcome.ok ? outcome.reply : String(agentErrorText(outcome.error.c_str()));
   if (outcome.ok && audio_.enqueuePhrase(outcome.reply)) {
     standalone_listen_pending_ = phone_call_active_;
   } else if (phone_call_active_) {

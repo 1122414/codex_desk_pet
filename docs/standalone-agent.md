@@ -56,6 +56,8 @@ node scripts/standalone-agent.mjs cancel
 
 The message command acknowledges acceptance, not completion. Check `busy`, `completedTurns`, `lastReply`, and `lastError` afterward. A status response is not proof that audio was audible or a UI action was physically seen.
 
+The standalone header reports key configuration, Wi-Fi readiness, listening, processing and local playback independently of a Mac connection. Authentication, rate-limit, model-availability and network failures have Chinese explanations on the board; raw diagnostic codes remain available over USB. A failed automatic listening restart ends the call so that it can be started again.
+
 ## Boundaries and recovery
 
 - Raw audio is held in PSRAM (maximum 20 seconds, 16 kHz PCM), sent only to SiliconFlow, and freed after processing. The firmware does not save audio files.

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "codex_core/animation.hpp"
+#include "codex_core/agent_status.hpp"
 #include "codex_core/audio.hpp"
 #include "codex_core/input.hpp"
 #include "codex_core/model.hpp"
@@ -27,6 +28,54 @@ void expect(const bool condition, const std::string& message) {
     ++failures;
     std::cerr << "FAIL: " << message << '\n';
   }
+}
+
+void testAgentReadinessAndToolLeases() {
+  codex::AgentTurnGeneration turns;
+  const auto older_turn = turns.next();
+  const auto newer_turn = turns.next();
+  expect(older_turn != turns.current() && newer_turn == turns.current(),
+      "accepting a new turn invalidates an unconsumed old outcome");
+  turns.next();
+  expect(newer_turn != turns.current(), "hang-up invalidates the current turn");
+  using codex::AgentReadiness;
+  expect(codex::agentReadiness(false, false, false, false, false) == AgentReadiness::Disabled,
+      "disabled mode preserves Bridge behavior");
+  expect(codex::agentReadiness(true, false, true, true, true) == AgentReadiness::Starting,
+      "a failed worker cannot appear ready");
+  expect(codex::agentReadiness(true, true, true, false, true) == AgentReadiness::NeedsKeys,
+      "speech key is required for free voice conversation");
+  expect(codex::agentReadiness(true, true, true, true, false) == AgentReadiness::NeedsWifi,
+      "standalone network availability is separate from Bridge availability");
+  const auto ready = codex::agentReadiness(true, true, true, true, true);
+  expect(ready == AgentReadiness::Ready, "configured Wi-Fi board is independently ready");
+  expect(std::string(codex::agentStatusText(ready, false, false, false, "")) == "独立助手待命",
+      "ready standalone board does not say device offline");
+  expect(std::string(codex::agentStatusText(ready, true, false, true, "old-error")) == "通话中 · 我在听",
+      "new recording takes precedence over an old failure");
+  expect(std::string(codex::agentStatusText(ready, false, true, false, "")) == "通话中 · 播放回复",
+      "local playback is visible without a Bridge");
+  expect(std::string(codex::agentErrorText("DEEPSEEK_HTTP_401")) == "对话密钥无效，请检查配置",
+      "authentication failure has a human-readable explanation");
+  expect(std::string(codex::agentErrorText("SPEECH_HTTP_429")) == "请求较多，请稍后重试",
+      "speech throttling is distinguished from authentication failure");
+  expect(std::string(codex::agentErrorText("untrusted-server-secret")) == "暂时无法回答，请稍后重试",
+      "unknown diagnostic strings are not exposed on the board");
+  codex::AgentToolLease lease;
+  lease.publish(2);
+  expect(!lease.claim(1), "stale queued command cannot execute");
+  expect(lease.claim(2), "stale command cannot erase a newer tool lease");
+  expect(!lease.claim(2), "each lease executes once");
+  lease.publish(4);
+  lease.retire(3);
+  expect(lease.claim(4), "an old timeout cannot retire a newer tool lease");
+  lease.publish(5);
+  lease.retire(5);
+  expect(!lease.claim(5), "timed-out tool cannot execute later");
+  lease.publish(6);
+  lease.clear();
+  expect(!lease.claim(6), "hang-up cancels queued tool execution");
+  expect(!lease.claim(0), "zero is never a valid tool lease");
 }
 
 void testAnimations() {
@@ -461,6 +510,7 @@ void testStressCycles() {
 }  // namespace
 
 int main() {
+  testAgentReadinessAndToolLeases();
   testAnimations();
   testDeskThemes();
   testAudioPlans();

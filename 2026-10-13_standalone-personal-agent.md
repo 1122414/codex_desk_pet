@@ -46,3 +46,23 @@ The Tab5 calls DeepSeek over verified HTTPS, maintains bounded conversation cont
 - A real `agent.message` while disabled/unconfigured returned `AGENT_UNAVAILABLE_OR_BUSY`, as expected; no answer was fabricated. Final `npm run check`: 368 tests and native firmware checks passed, including the CLI HTTP contract regression.
 - Remaining required inputs: valid DeepSeek and SiliconFlow keys in the ignored private configuration file, and a Wi-Fi network the Tab5 can join. Until then, S1/S2/S4/S5 have software validation but no real cloud/voice success; S6 remains incomplete.
 - `npm run release:firmware` passed on clean commit `dd4625f`; the six-component release package and factory image were verified. The published application hash matches the application written to the board. The former `dist/firmware/v0.5.0` package was backed up before replacement. Factory image SHA-256: `cb314e72f5bafc0f2ba162669d93e34bed313113cad6d95108eac25df62b8fe4`.
+
+## Follow-up without API credentials
+
+The user deferred credential setup and requested continuing other implementation. This stage fixes only issues in the existing standalone path:
+
+| ID / priority | Evidence and before behavior | Proposed handling / expected result | Risk / status |
+| --- | --- | --- | --- |
+| R1 / P1 | `Tab5Ui::drawStatus` uses `bridge_connected` to say offline; a configured standalone board can therefore appear offline without its Mac (predicted from code, not physically measured) | Derive standalone readiness from worker, keys and Wi-Fi; label listening/playback/busy independently of Bridge | Software tests/build passed; physical labels pending; Bridge-mode labels retained |
+| R2 / P2 | Firmware forwards raw `SPEECH_HTTP_*` / `DEEPSEEK_HTTP_*` codes to the visible conversation (code inspection) | Map bounded known codes to Chinese explanations; unknown strings use a generic safe message | Software tests/build passed; raw codes retained in USB diagnostics |
+| R3 / P1 | Main-loop `pending_tool_serial.exchange(0)` erases a newer lease when consuming an old queued command; generation changes only on cancellation also permit an old outcome to survive a newly accepted turn (code inspection) | Claim/retire only an exact matching lease; assign each accepted turn a fresh generation; end a failed automatic listening restart | Native regression passed; real cloud cancellation remains untested |
+
+Targeted acceptance: native readiness/error cases for R1/R2; stale command, old timeout, one-time claim and hang-up sequences for R3; full project check and ESP32-P4 build. No real cloud speech or API credentials are required for this stage.
+
+| ID | Test / steps | Expected before | Expected after | Actual evidence / status |
+| --- | --- | --- | --- | --- |
+| R1 | `testAgentReadinessAndToolLeases` in `firmware/test_native/main.cpp`: disabled, failed-worker, missing-key, disconnected-Wi-Fi, ready, recording and playback cases | Predicted: Bridge absence labels the standalone board offline | Standalone status follows its own readiness; Bridge mode stays separate | Native checks passed; real P4 build passed; physical display not measured |
+| R2 | Same native suite: authentication, throttling and unknown-error cases | Predicted: raw code or arbitrary error string shown | Known Chinese explanation; unknown string safely generalized | Native checks passed; cloud failure replies not generated |
+| R3 | Isolated old atomic-operation probe; native stale-claim, old-retire, duplicate-claim, cancel and fresh-turn cases | Observed isolated old operation: stale claim false, newer pending lease became zero | Old command leaves new lease valid; timeout/hang-up removes only applicable work | Old operation reproduced; corrected native tests passed; no unsafe firmware restoration |
+
+Final verification: `npm run check` passed 368 Node tests and native firmware checks; `npm run build:firmware` passed. No credentials were read or provisioned and no cloud API request was made during this follow-up.

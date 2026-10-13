@@ -55,7 +55,8 @@ bool DeviceStandaloneAgent::configure(const String& configuration) {
 bool DeviceStandaloneAgent::submitText(const String& text, const String& context) {
   if (!task_ || !enabled_ || !configured_ || text.isEmpty() ||
       text.length() > 2'000 || context.length() > 2'048 || busy_.exchange(true)) return false;
-  auto* job = new (std::nothrow) Job{generation_.load(), text, context};
+  last_error_ = "";
+  auto* job = new (std::nothrow) Job{generation_.next(), text, context};
   if (job && xQueueSend(jobs_, &job, 0) == pdTRUE) return true;
   delete job;
   busy_ = false;
@@ -65,7 +66,8 @@ bool DeviceStandaloneAgent::submitText(const String& text, const String& context
 bool DeviceStandaloneAgent::beginRecording(const String& context) {
   if (!task_ || !enabled_ || !configured_ || speech_api_key_.isEmpty() ||
       context.length() > 2'048 || busy_.exchange(true)) return false;
-  recording_job_ = new (std::nothrow) Job{generation_.load(), "", context};
+  last_error_ = "";
+  recording_job_ = new (std::nothrow) Job{generation_.next(), "", context};
   if (recording_job_) recording_job_->wave = static_cast<std::uint8_t*>(
       heap_caps_malloc(640'044, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (recording_job_ && recording_.begin(recording_job_->wave, 640'044)) return true;
@@ -76,7 +78,7 @@ bool DeviceStandaloneAgent::beginRecording(const String& context) {
 }
 
 bool DeviceStandaloneAgent::appendRecording(const std::int16_t* samples, std::size_t count) {
-  return recording_job_ && recording_job_->generation == generation_.load() && recording_.append(samples, count);
+  return recording_job_ && recording_job_->generation == generation_.current() && recording_.append(samples, count);
 }
 
 bool DeviceStandaloneAgent::finishRecording(bool heard_speech) {
@@ -93,8 +95,8 @@ bool DeviceStandaloneAgent::finishRecording(bool heard_speech) {
 }
 
 void DeviceStandaloneAgent::cancel() {
-  ++generation_;
-  pending_tool_serial_ = 0;
+  generation_.next();
+  tool_lease_.clear();
   if (recording_job_) {
     recording_.reset();
     delete recording_job_;
@@ -108,8 +110,8 @@ void DeviceStandaloneAgent::poll(const ToolHandler& handler) {
   if (!tools_ || xQueueReceive(tools_, &command, 0) != pdTRUE) return;
   ToolResult result;
   result.serial = command.serial;
-  const auto valid_serial = pending_tool_serial_.exchange(0) == command.serial;
-  const auto value = valid_serial && command.generation == generation_.load()
+  const auto valid_serial = tool_lease_.claim(command.serial);
+  const auto value = valid_serial && command.generation == generation_.current()
       ? handler(AgentTool{"", command.name, command.value})
       : std::string(R"({"ok":false,"error":"CANCELLED"})");
   const auto bounded = agentBoundedText(value, sizeof(result.json) - 1);
@@ -120,7 +122,7 @@ void DeviceStandaloneAgent::poll(const ToolHandler& handler) {
 bool DeviceStandaloneAgent::takeOutcome(StandaloneAgentOutcome& outcome) {
   StandaloneAgentOutcome* result = nullptr;
   if (!outcomes_ || xQueueReceive(outcomes_, &result, 0) != pdTRUE) return false;
-  const auto current = result->generation == generation_.load();
+  const auto current = result->generation == generation_.current();
   if (current) {
     outcome = *result;
     last_reply_ = result->reply;
@@ -168,7 +170,7 @@ void DeviceStandaloneAgent::run() {
           return post(body, response, failure, generation);
         },
         [this, generation](const AgentTool& tool) { return execute(tool, generation); },
-        [this, generation] { return generation != generation_.load(); }, reply, error);
+        [this, generation] { return generation != generation_.current(); }, reply, error);
     auto* outcome = new (std::nothrow) StandaloneAgentOutcome{
         generation, ok, job->text, reply.c_str(), error.c_str()};
     delete job;
@@ -182,7 +184,7 @@ void DeviceStandaloneAgent::run() {
 }
 
 bool DeviceStandaloneAgent::transcribe(const Job& job, String& text, std::string& error) {
-  if (job.generation != generation_.load()) { error = "CANCELLED"; return false; }
+  if (job.generation != generation_.current()) { error = "CANCELLED"; return false; }
   if (WiFi.status() != WL_CONNECTED) { error = "WIFI_OFFLINE"; return false; }
   if (time(nullptr) < 1'700'000'000) { error = "CLOCK_NOT_READY"; return false; }
   const String boundary = "CodexTab5Audio";
@@ -208,7 +210,7 @@ bool DeviceStandaloneAgent::transcribe(const Job& job, String& text, std::string
   const auto write = [this, client, &job](const char* data, std::size_t bytes) {
     std::size_t offset = 0;
     const auto start = millis();
-    while (offset < bytes && job.generation == generation_.load() && millis() - start < 30'000U) {
+    while (offset < bytes && job.generation == generation_.current() && millis() - start < 30'000U) {
       const auto chunk = std::min<std::size_t>(bytes - offset, 4'096);
       const auto written = esp_http_client_write(client, data + offset, chunk);
       if (written <= 0) return false;
@@ -228,7 +230,7 @@ bool DeviceStandaloneAgent::transcribe(const Job& job, String& text, std::string
   if (ok) {
     char buffer[1'024];
     const auto started = millis();
-    while (job.generation == generation_.load() && millis() - started < 30'000U) {
+    while (job.generation == generation_.current() && millis() - started < 30'000U) {
       const auto count = esp_http_client_read(client, buffer, sizeof(buffer));
       if (count < 0) { ok = false; break; }
       if (count == 0) { ok = esp_http_client_is_complete_data_received(client); break; }
@@ -239,7 +241,7 @@ bool DeviceStandaloneAgent::transcribe(const Job& job, String& text, std::string
   }
   esp_http_client_close(client);
   esp_http_client_cleanup(client);
-  if (job.generation != generation_.load()) { error = "CANCELLED"; return false; }
+  if (job.generation != generation_.current()) { error = "CANCELLED"; return false; }
   if (!ok) { if (error.empty()) error = "SPEECH_HTTPS_FAILED"; return false; }
   JsonDocument transcript(&agentJsonAllocator());
   if (deserializeJson(transcript, incoming.body) || !transcript["text"].is<const char*>()) {
@@ -253,7 +255,7 @@ bool DeviceStandaloneAgent::transcribe(const Job& job, String& text, std::string
 
 bool DeviceStandaloneAgent::post(const std::string& body, std::string& response,
                                 std::string& error, std::uint32_t generation) {
-  if (generation != generation_.load()) { error = "CANCELLED"; return false; }
+  if (generation != generation_.current()) { error = "CANCELLED"; return false; }
   if (WiFi.status() != WL_CONNECTED) { error = "WIFI_OFFLINE"; return false; }
   if (time(nullptr) < 1'700'000'000) { error = "CLOCK_NOT_READY"; return false; }
   if (body.size() > 32'768) { error = "REQUEST_LIMIT"; return false; }
@@ -275,7 +277,7 @@ bool DeviceStandaloneAgent::post(const std::string& body, std::string& response,
   const auto result = esp_http_client_perform(client);
   const auto status = esp_http_client_get_status_code(client);
   esp_http_client_cleanup(client);
-  if (generation != generation_.load()) { error = "CANCELLED"; return false; }
+  if (generation != generation_.current()) { error = "CANCELLED"; return false; }
   if (incoming.oversized) { error = "RESPONSE_LIMIT"; return false; }
   if (result != ESP_OK) { error = "HTTPS_FAILED"; return false; }
   if (status != 200) { error = "DEEPSEEK_HTTP_" + std::to_string(status); return false; }
@@ -287,20 +289,22 @@ std::string DeviceStandaloneAgent::execute(const AgentTool& tool, std::uint32_t 
   ToolCommand command;
   command.generation = generation;
   command.serial = ++tool_serial_;
+  if (command.serial == 0) command.serial = ++tool_serial_;
   command.value = tool.value;
   std::strncpy(command.name, tool.name.c_str(), sizeof(command.name) - 1);
   xQueueReset(results_);
-  pending_tool_serial_ = command.serial;
-  if (generation != generation_.load() || xQueueSend(tools_, &command, 0) != pdTRUE)
+  tool_lease_.publish(command.serial);
+  if (generation != generation_.current() || xQueueSend(tools_, &command, 0) != pdTRUE) {
+    tool_lease_.retire(command.serial);
     return R"({"ok":false,"error":"CANCELLED"})";
+  }
   const auto started = millis();
   ToolResult result;
-  while (millis() - started < 5'000U && generation == generation_.load()) {
+  while (millis() - started < 5'000U && generation == generation_.current()) {
     if (xQueueReceive(results_, &result, pdMS_TO_TICKS(50)) == pdTRUE && result.serial == command.serial)
       return result.json;
   }
-  auto expected = command.serial;
-  pending_tool_serial_.compare_exchange_strong(expected, 0);
+  tool_lease_.retire(command.serial);
   return R"({"ok":false,"error":"TOOL_TIMEOUT"})";
 }
 

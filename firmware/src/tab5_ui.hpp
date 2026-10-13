@@ -73,6 +73,7 @@ class Tab5Ui {
   void setVoiceRecording(bool recording, const String& mode = "");
   void setPhoneCallActive(bool active);
   void setSpeechPlaybackActive(bool active);
+  void setStandaloneStatus(bool enabled, bool wifi_connected, const String& text);
   void setCameraBusy(bool busy);
   void acceptRemotePointer(
       Point point,
@@ -304,6 +305,9 @@ class Tab5Ui {
   String voice_mode_;
   bool phone_call_active_ = false;
   bool speech_playback_active_ = false;
+  bool standalone_enabled_ = false;
+  bool standalone_wifi_connected_ = false;
+  String standalone_status_;
   bool camera_busy_ = false;
   std::int16_t task_touch_start_y_ = 0;
   std::int16_t task_scroll_start_pixels_ = 0;

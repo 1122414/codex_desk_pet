@@ -708,6 +708,14 @@ void Tab5Ui::setPhoneCallActive(const bool active) {
   normal_screen_rendered_ = false;
 }
 
+void Tab5Ui::setStandaloneStatus(bool enabled, bool wifi_connected, const String& text) {
+  if (standalone_enabled_ == enabled && standalone_wifi_connected_ == wifi_connected && standalone_status_ == text) return;
+  standalone_enabled_ = enabled;
+  standalone_wifi_connected_ = wifi_connected;
+  standalone_status_ = text;
+  invalidate();
+}
+
 void Tab5Ui::setSpeechPlaybackActive(const bool active) {
   if (speech_playback_active_ == active) return;
   speech_playback_active_ = active;
@@ -3475,7 +3483,8 @@ void Tab5Ui::drawStatus(
   canvas_.fillRect(0, 0, kScreenWidth, 72, header);
   canvas_.drawFastHLine(0, 71, kScreenWidth, themePanelLight(active_theme_));
   drawThemeCrest(34, 36);
-  if (!snapshot.bridge_connected) canvas_.fillCircle(34, 36, 4, kRed);
+  const bool interface_connected = standalone_enabled_ ? standalone_wifi_connected_ : snapshot.bridge_connected;
+  if (!interface_connected) canvas_.fillCircle(34, 36, 4, kRed);
   const bool phone_listening = voice_recording_ && voice_mode_ == "phone";
   const bool phone_speaking = phone_call_active_ && speech_playback_active_;
   const bool transcribing = !voice_recording_ && (
@@ -3489,8 +3498,11 @@ void Tab5Ui::drawStatus(
   const bool chat_failed = phone_call_active_ &&
       snapshot.companion.mode == "chat" && snapshot.companion.status == "failed";
   String status_text = themeName(active_theme_);
-  auto status_color = snapshot.bridge_connected ? kText : kMuted;
-  if (phone_speaking) {
+  auto status_color = interface_connected ? kText : kMuted;
+  if (standalone_enabled_) {
+    status_text = standalone_status_;
+    status_color = standalone_wifi_connected_ ? accent : kOrange;
+  } else if (phone_speaking) {
     status_text = "通话中 · 播放回复";
     status_color = kGreen;
   } else if (phone_listening) {
@@ -3565,9 +3577,9 @@ void Tab5Ui::drawStatus(
   canvas_.drawString(date_text, 410, 36);
 
   const auto transport_x = 1100;
-  const auto transport_color = snapshot.bridge_connected ? accent : kMuted;
+  const auto transport_color = interface_connected ? accent : kMuted;
   canvas_.setTextColor(transport_color, header);
-  if (snapshot.telemetry.transport == TransportKind::Wifi) {
+  if ((standalone_enabled_ && standalone_wifi_connected_) || snapshot.telemetry.transport == TransportKind::Wifi) {
     canvas_.drawArc(transport_x, 37, 20, 17, 210, 330, transport_color);
     canvas_.drawArc(transport_x, 37, 12, 9, 215, 325, transport_color);
     canvas_.fillCircle(transport_x, 43, 3, transport_color);
