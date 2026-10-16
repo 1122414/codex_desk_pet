@@ -2,6 +2,7 @@
 
 | Mechanism | Applicability signals | Validation | Reference |
 | --- | --- | --- | --- |
+| NetEase playing-cache metadata misses | USB ready but media title empty; current cache song absent from local metadata tables | Defect reproduced; metadata-only live recovery, 20 media tests and 370 full tests passed; deployment pending | [NetEase metadata misses](patterns/netease-metadata-cache-miss.md) |
 | Standalone speech and agent execution boundaries | DeepSeek chat lacks voice tools, board still requires Bridge, offline labels or stale tool cancellation | Native agent/WAV/readiness/lease and CLI checks passed; 368 Node tests and P4 build; app flashed and encrypted USB status verified; physical standalone speech pending | [Standalone speech boundary](patterns/standalone-speech-boundary.md) |
 | Approval lifecycle and permission-hook interception | Old approval persists, or another task's permission check appears as human approval | Completion defect reproduced; live hook source observed; 362 tests passed | [Approval lifecycle](patterns/approval-lifecycle.md) |
 | Device-only notification policy | Codex completion cards interrupt the board while Mac task state must remain available | Verified once: regression, encrypted USB snapshot, 364 checks; runtime deployed; physical display unconfirmed | [Device completion filtering](patterns/device-completion-filtering.md) |

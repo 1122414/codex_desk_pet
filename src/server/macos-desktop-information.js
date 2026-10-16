@@ -20,6 +20,7 @@ const NETEASE_INITIAL_READ_AHEAD_MS = 2_000;
 const NETEASE_DECODER_BUFFER_MS = 3_000;
 const NETEASE_CURSOR_SEEK_THRESHOLD_MS = 12_000;
 const NETEASE_CONTROL_OVERRIDE_MS = 3_500;
+const NETEASE_METADATA_RETRY_MS = 30_000;
 const MEDIA_ACTIONS = new Set(["play", "pause", "play-pause", "next", "previous"]);
 const NETEASE_BUNDLE_ID = "com.netease.163music";
 const NETEASE_PROCESS_NAME = "NeteaseMusic";
@@ -363,15 +364,18 @@ export class MacosNeteaseMediaProvider {
     homeDirectory = os.homedir(),
     runProcess = defaultRunProcess,
     probePosition = defaultProbeNeteasePosition,
+    fetchJson = fetchBoundedJson,
     now = Date.now,
   } = {}) {
     this.platform = platform;
     this.homeDirectory = homeDirectory;
     this.runProcess = runProcess;
     this.probePosition = probePosition;
+    this.fetchJson = fetchJson;
     this.now = now;
     this.previousPlayback = null;
     this.cachedTrack = null;
+    this.metadataFailure = null;
     this.lastMedia = null;
     this.controlOverride = null;
     this.playbackClock = null;
@@ -529,7 +533,34 @@ export class MacosNeteaseMediaProvider {
       } catch {
         throw new Error("网易云本地曲目元数据无效");
       }
-      this.cachedTrack = { songId: playback.songId, metadata };
+      // A playing cache file can exist before either local metadata table has
+      // the song. Resolve that ID once, without retaining a missing result.
+      if (metadata === null) {
+        const now = this.now();
+        if (this.metadataFailure?.songId === playback.songId &&
+            now < this.metadataFailure.retryAt) {
+          throw new Error("网易云当前曲目信息暂不可用，等待重试");
+        }
+        try {
+          const url = new URL("https://music.163.com/api/song/detail/");
+          url.searchParams.set("ids", `[${playback.songId}]`);
+          const response = await this.fetchJson(url, {
+            timeoutMs: 5_000, maximumBytes: 64 * 1024,
+          });
+          metadata = response?.code === 200 && Array.isArray(response.songs)
+            ? response.songs.find((song) => String(song?.id) === playback.songId)
+            : null;
+          if (!normalizeNeteaseTrack(metadata, playback, null, now)) {
+            throw new Error("缺少匹配的歌曲元数据");
+          }
+          this.metadataFailure = null;
+        } catch {
+          this.metadataFailure = {
+            songId: playback.songId, retryAt: this.now() + NETEASE_METADATA_RETRY_MS,
+          };
+          throw new Error("网易云当前曲目信息暂不可用，等待重试");
+        }
+      }
     }
     const shouldProbePosition = this.playbackClock?.songId !== playback.songId;
     let probedPositionMs = null;
@@ -548,6 +579,7 @@ export class MacosNeteaseMediaProvider {
       probedPositionMs,
     );
     if (!media) throw new Error("网易云当前曲目信息不完整");
+    this.cachedTrack = { songId: playback.songId, metadata };
     const lastProgressAt = this.previousPlayback?.songId !== playback.songId ||
         this.previousPlayback.offsetBytes !== playback.offsetBytes
       ? media.updatedAt

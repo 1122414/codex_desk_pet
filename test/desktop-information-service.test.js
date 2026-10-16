@@ -293,6 +293,72 @@ test("NetEase media provider accepts cloud songs without artist or album metadat
   assert.equal(media.status, "playing");
 });
 
+test("NetEase missing local metadata uses matching remote song details and caches only success", async () => {
+  const urls = [];
+  let localReads = 0;
+  const provider = new MacosNeteaseMediaProvider({
+    platform: "darwin", homeDirectory: "/Users/tester", now: () => NOW,
+    probePosition: async () => null,
+    runProcess: async (executable) => {
+      if (executable === "/usr/sbin/lsof") return { stdout: [
+        "p123", "f9", "ar", "s8000000", "o0t2000000",
+        "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/42-_-_320-_-_0123456789abcdef.uc!",
+      ].join("\n") };
+      localReads += 1;
+      return { stdout: '[{"jsonStr":null}]' };
+    },
+    fetchJson: async (url, options) => {
+      urls.push(url);
+      assert.equal(options.maximumBytes, 64 * 1024);
+      return { code: 200, songs: [{ id: 42, name: "歌曲", duration: 200000,
+        artists: [{ name: "歌手" }], album: { name: "专辑" } }] };
+    },
+  });
+  const media = await provider.current();
+  assert.equal(media.title, "歌曲");
+  assert.equal(media.artist, "歌手");
+  assert.equal(media.album, "专辑");
+  assert.equal(media.status, "playing");
+  assert.equal(media.sourceTrackId, "42");
+  assert.equal((await provider.current()).title, "歌曲");
+  assert.equal(localReads, 1);
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0].origin, "https://music.163.com");
+  assert.equal(urls[0].pathname, "/api/song/detail/");
+  assert.equal(urls[0].searchParams.get("ids"), "[42]");
+});
+
+test("NetEase metadata failures back off, reject mismatched songs, and recover the same track", async () => {
+  let now = NOW;
+  let calls = 0;
+  const provider = new MacosNeteaseMediaProvider({
+    platform: "darwin", homeDirectory: "/Users/tester", now: () => now,
+    probePosition: async () => null,
+    runProcess: async (executable) => executable === "/usr/sbin/lsof"
+      ? { stdout: ["p123", "f9", "ar", "s8000000", "o0t2000000",
+        "n/Users/tester/Library/Application Support/com.netease.163music/Caches/online_play_cache/42-_-_320-_-_0123456789abcdef.uc!"].join("\n") }
+      : { stdout: '[{"jsonStr":null}]' },
+    fetchJson: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("temporary failure");
+      return { code: 200, songs: [{ id: calls === 2 ? 99 : 42,
+        name: "恢复的歌曲", duration: 200000 }] };
+    },
+  });
+  await assert.rejects(() => provider.current(), /曲目信息/);
+  now += 1000;
+  await assert.rejects(() => provider.current(), /曲目信息/);
+  assert.equal(calls, 1);
+  now += 30000;
+  await assert.rejects(() => provider.current(), /曲目信息/);
+  assert.equal(calls, 2);
+  now += 30000;
+  assert.equal((await provider.current()).title, "恢复的歌曲");
+  assert.equal(calls, 3);
+  assert.equal((await provider.current()).title, "恢复的歌曲");
+  assert.equal(calls, 3);
+});
+
 test("NetEase media provider reports malformed metadata without dereferencing null", async () => {
   const lsofOutput = [
     "p123", "f9", "ar", "s1000000", "o0t500000",
