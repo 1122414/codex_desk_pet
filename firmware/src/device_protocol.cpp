@@ -1,5 +1,7 @@
 #include "device_protocol.hpp"
 
+#include "codex_core/gcm_chunks.hpp"
+
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <mbedtls/base64.h>
@@ -31,7 +33,9 @@ constexpr std::size_t kDesktopFrameNonceOffset = 28;
 constexpr std::size_t kDesktopFrameTagOffset = 40;
 constexpr std::size_t kDesktopFrameHeaderBytes = 56;
 constexpr std::size_t kMaximumDesktopJpegBytes = 512U * 1024U;
-constexpr std::size_t kDesktopCryptoChunkBytes = 4U * 1024U;
+// Protocol clients are polled serially on the firmware loop. Share one bounded
+// internal-RAM workspace between control messages and desktop decryption.
+GcmChunkBuffers gcm_chunk_buffers;
 
 class ExternalRamJsonAllocator final : public ArduinoJson::Allocator {
  public:
@@ -334,15 +338,7 @@ bool decryptDesktopCiphertext(
     result = MBEDTLS_ERR_GCM_BAD_INPUT;
     return false;
   }
-  // The ESP32-P4 GCM accelerator cannot reliably consume the large PSRAM
-  // buffers used by desktop frames. Keep its working set in bounded internal
-  // RAM and copy authenticated plaintext back to PSRAM for JPEG decoding.
-  static std::array<std::uint8_t, kDesktopCryptoChunkBytes> input_chunk{};
-  static std::array<std::uint8_t, kDesktopCryptoChunkBytes + 15U> output_chunk{};
-  std::array<std::uint8_t, 15> final_output{};
   std::array<std::uint8_t, kAeadTagBytes> calculated_tag{};
-  std::size_t input_offset = 0;
-  std::size_t output_offset = 0;
   mbedtls_gcm_context context;
   mbedtls_gcm_init(&context);
   result = mbedtls_gcm_setkey(
@@ -354,47 +350,24 @@ bool decryptDesktopCiphertext(
   if (result == 0) {
     result = mbedtls_gcm_update_ad(&context, aad, aad_bytes);
   }
-  while (result == 0 && input_offset < ciphertext_bytes) {
-    const auto chunk_bytes = std::min<std::size_t>(
-        kDesktopCryptoChunkBytes, ciphertext_bytes - input_offset);
-    std::memcpy(input_chunk.data(), ciphertext + input_offset, chunk_bytes);
-    std::size_t written = 0;
-    result = mbedtls_gcm_update(
-        &context,
-        input_chunk.data(),
-        chunk_bytes,
-        output_chunk.data(),
-        output_chunk.size(),
-        &written);
-    if (
-        result == 0 &&
-        output_offset + written <= ciphertext_bytes) {
-      std::memcpy(plaintext + output_offset, output_chunk.data(), written);
-      output_offset += written;
-      input_offset += chunk_bytes;
-    } else if (result == 0) {
-      result = MBEDTLS_ERR_GCM_BAD_INPUT;
-    }
-  }
-  std::size_t final_bytes = 0;
+  bool transformed = false;
   if (result == 0) {
-    result = mbedtls_gcm_finish(
-        &context,
-        final_output.data(),
-        final_output.size(),
-        &final_bytes,
-        calculated_tag.data(),
-        calculated_tag.size());
+    transformed = transformGcmChunks(
+        ciphertext, ciphertext_bytes, plaintext, gcm_chunk_buffers,
+        [&context](const std::uint8_t* input, std::size_t size,
+            std::uint8_t* output, std::size_t capacity, std::size_t& written) {
+          return mbedtls_gcm_update(&context, input, size, output, capacity, &written);
+        },
+        [&context, &calculated_tag](std::uint8_t* output,
+            std::size_t capacity, std::size_t& written) {
+          return mbedtls_gcm_finish(&context, output, capacity, &written,
+              calculated_tag.data(), calculated_tag.size());
+        }, result);
   }
   mbedtls_gcm_free(&context);
-  if (
-      result != 0 ||
-      output_offset + final_bytes != ciphertext_bytes) {
+  if (!transformed) {
     if (result == 0) result = MBEDTLS_ERR_GCM_BAD_INPUT;
     return false;
-  }
-  if (final_bytes > 0) {
-    std::memcpy(plaintext + output_offset, final_output.data(), final_bytes);
   }
   if (!constantTimeEquals(
           calculated_tag.data(), expected_tag, calculated_tag.size())) {
@@ -1847,34 +1820,49 @@ bool DeviceProtocolClient::encryptPayload(
   if (!deriveNonce(key, id, sequence, nonce)) return false;
   const auto aad = envelopeAdditionalData(
       id, sequence, type, sent_at, session_id);
-  std::vector<std::uint8_t> ciphertext(plaintext.length());
+  auto ciphertext = allocateExternalRam(plaintext.length());
+  if (!ciphertext) {
+    last_crypto_stage_ = 4;
+    last_crypto_result_ = MBEDTLS_ERR_GCM_BAD_INPUT;
+    return false;
+  }
   std::array<std::uint8_t, kAeadTagBytes> tag{};
   mbedtls_gcm_context context;
   mbedtls_gcm_init(&context);
-  const auto key_result = mbedtls_gcm_setkey(
+  auto result = mbedtls_gcm_setkey(
       &context, MBEDTLS_CIPHER_ID_AES, key.data(), key.size() * 8U);
-  const auto encrypt_result = key_result == 0
-      ? mbedtls_gcm_crypt_and_tag(
-            &context,
-            MBEDTLS_GCM_ENCRYPT,
-            plaintext.length(),
-            nonce.data(),
-            nonce.size(),
-            reinterpret_cast<const std::uint8_t*>(aad.c_str()),
-            aad.length(),
-            reinterpret_cast<const std::uint8_t*>(plaintext.c_str()),
-            ciphertext.data(),
-            tag.size(),
-            tag.data())
-      : key_result;
+  last_crypto_stage_ = result == 0 ? 4 : 3;
+  if (result == 0) {
+    result = mbedtls_gcm_starts(
+        &context, MBEDTLS_GCM_ENCRYPT, nonce.data(), nonce.size());
+  }
+  if (result == 0) {
+    result = mbedtls_gcm_update_ad(&context,
+        reinterpret_cast<const std::uint8_t*>(aad.c_str()), aad.length());
+  }
+  bool transformed = false;
+  if (result == 0) {
+    transformed = transformGcmChunks(
+        reinterpret_cast<const std::uint8_t*>(plaintext.c_str()),
+        plaintext.length(), ciphertext.get(), gcm_chunk_buffers,
+        [&context](const std::uint8_t* input, std::size_t size,
+            std::uint8_t* output, std::size_t capacity, std::size_t& written) {
+          return mbedtls_gcm_update(&context, input, size, output, capacity, &written);
+        },
+        [&context, &tag](std::uint8_t* output,
+            std::size_t capacity, std::size_t& written) {
+          return mbedtls_gcm_finish(&context, output, capacity, &written,
+              tag.data(), tag.size());
+        }, result);
+  }
   mbedtls_gcm_free(&context);
-  last_crypto_stage_ = key_result == 0 ? 4 : 3;
-  last_crypto_result_ = encrypt_result;
-  if (encrypt_result != 0) return false;
+  if (!transformed && result == 0) result = MBEDTLS_ERR_GCM_BAD_INPUT;
+  last_crypto_result_ = result;
+  if (!transformed) return false;
   last_crypto_stage_ = 5;
   const auto nonce_text = encodeBase64(nonce.data(), nonce.size(), true);
   const auto data_text =
-      encodeBase64(ciphertext.data(), ciphertext.size(), false);
+      encodeBase64(ciphertext.get(), plaintext.length(), false);
   const auto tag_text = encodeBase64(tag.data(), tag.size(), true);
   if (nonce_text.length() != 16 || data_text.isEmpty() ||
       tag_text.length() != 22) {

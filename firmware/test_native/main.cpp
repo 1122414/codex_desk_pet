@@ -11,6 +11,7 @@
 #include "codex_core/agent_status.hpp"
 #include "codex_core/audio.hpp"
 #include "codex_core/input.hpp"
+#include "codex_core/gcm_chunks.hpp"
 #include "codex_core/model.hpp"
 #include "codex_core/reconnect.hpp"
 #include "codex_core/resource.hpp"
@@ -28,6 +29,79 @@ void expect(const bool condition, const std::string& message) {
     ++failures;
     std::cerr << "FAIL: " << message << '\n';
   }
+}
+
+void testGcmChunks() {
+  codex::GcmChunkBuffers buffers;
+  for (const std::size_t size : {1U, 15U, 16U, 17U, 4095U, 4096U, 4097U, 8193U, 524288U}) {
+    std::vector<std::uint8_t> input(size), output(size + 1U, 0xa5);
+    for (std::size_t i = 0; i < size; ++i) input[i] = static_cast<std::uint8_t>(i);
+    std::vector<std::size_t> chunks;
+    bool internal_only = true;
+    int result = 0;
+    const auto ok = codex::transformGcmChunks(input.data(), size, output.data(), buffers,
+        [&](const std::uint8_t* in, std::size_t count, std::uint8_t* out,
+            std::size_t capacity, std::size_t& written) {
+          internal_only = internal_only && in == buffers.input.data() &&
+              out == buffers.output.data() && capacity >= count;
+          chunks.push_back(count);
+          for (std::size_t i = 0; i < count; ++i) out[i] = in[i] ^ 0x5a;
+          written = count;
+          return 0;
+        },
+        [](std::uint8_t*, std::size_t, std::size_t& written) {
+          written = 0;
+          return 0;
+        }, result);
+    bool matches = output[size] == 0xa5;
+    for (std::size_t i = 0; i < size; ++i) matches = matches && output[i] == (input[i] ^ 0x5a);
+    for (std::size_t i = 0; i + 1U < chunks.size(); ++i) {
+      internal_only = internal_only && chunks[i] == 4096U;
+    }
+    expect(ok && result == 0 && matches && internal_only && chunks.back() <= 4096U,
+        "GCM chunks preserve bytes and bounded internal buffers at size " + std::to_string(size));
+  }
+  std::array<std::uint8_t, 17> input{}, output{};
+  int result = 0;
+  bool finished = false;
+  auto finish = [&](std::uint8_t*, std::size_t, std::size_t& written) {
+    finished = true;
+    written = 0;
+    return 0;
+  };
+  expect(!codex::transformGcmChunks(input.data(), input.size(), output.data(), buffers,
+      [](const std::uint8_t*, std::size_t, std::uint8_t*, std::size_t, std::size_t&) {
+        return -1;
+      }, finish, result) && result == -1 && !finished,
+      "GCM update error is preserved and does not finish a failed message");
+  expect(!codex::transformGcmChunks(input.data(), input.size(), output.data(), buffers,
+      [](const std::uint8_t*, std::size_t, std::uint8_t*, std::size_t capacity, std::size_t& written) {
+        written = capacity + 1U;
+        return 0;
+      }, finish, result) && !finished,
+      "GCM rejects oversized engine output before copying");
+  auto update = [](const std::uint8_t* in, std::size_t count, std::uint8_t* out,
+      std::size_t, std::size_t& written) {
+    written = count - 1U;
+    std::memcpy(out, in, written);
+    return 0;
+  };
+  expect(codex::transformGcmChunks(input.data(), input.size(), output.data(), buffers,
+      update, [](std::uint8_t* out, std::size_t, std::size_t& written) {
+        out[0] = 7;
+        written = 1;
+        return 0;
+      }, result) && output.back() == 7,
+      "GCM accepts engine buffering until finish");
+  expect(!codex::transformGcmChunks(input.data(), input.size(), output.data(), buffers,
+      update, finish, result), "GCM rejects truncated output");
+  expect(!codex::transformGcmChunks(input.data(), input.size(), output.data(), buffers,
+      update, [](std::uint8_t*, std::size_t, std::size_t&) { return -9; }, result) && result == -9,
+      "GCM preserves finish errors");
+  expect(!codex::transformGcmChunks(nullptr, input.size(), output.data(), buffers,
+      update, finish, result), "GCM rejects null input");
+  expect(!codex::transformGcmChunks(input.data(), 0, output.data(), buffers,
+      update, finish, result), "GCM rejects empty messages");
 }
 
 void testAgentReadinessAndToolLeases() {
@@ -510,6 +584,7 @@ void testStressCycles() {
 }  // namespace
 
 int main() {
+  testGcmChunks();
   testAgentReadinessAndToolLeases();
   testAnimations();
   testDeskThemes();

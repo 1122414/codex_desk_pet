@@ -316,8 +316,10 @@ try {
     !deviceProtocol.includes('error = "INVALID_DISPLAY_FRAME_METADATA";') ||
     !deviceProtocol.includes("kDesktopFrameNonceOffset = 28") ||
     !deviceProtocol.includes("kDesktopFrameHeaderBytes = 56") ||
-    !deviceProtocol.includes("kDesktopCryptoChunkBytes = 4U * 1024U") ||
-    !deviceProtocol.includes("mbedtls_gcm_update(")
+    !deviceProtocol.includes("GcmChunkBuffers gcm_chunk_buffers;") ||
+    !deviceProtocol.includes("mbedtls_gcm_update(") ||
+    deviceProtocol.includes("mbedtls_gcm_crypt_and_tag(") ||
+    deviceProtocol.split("transformed = transformGcmChunks(").length !== 3
   ) {
     throw new Error("认证 USB 副屏帧必须刷新存活状态并回报受限的拒绝原因");
   }
