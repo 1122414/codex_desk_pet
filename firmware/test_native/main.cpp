@@ -409,6 +409,20 @@ void testPetSelectionGuard() {
 }
 
 void testReconnectAndSequence() {
+  codex::HeartbeatAttemptGate heartbeat;
+  expect(!heartbeat.due(999, 0, 1000), "heartbeat waits for idle interval");
+  expect(heartbeat.due(1000, 0, 1000), "first idle heartbeat attempts a send");
+  bool bounded = true;
+  for (std::size_t i = 0; i < 100000; ++i) {
+    bounded = bounded && !heartbeat.due(1001 + i % 999, 0, 1000);
+  }
+  expect(bounded, "100,000 failed-send polls cannot create a heartbeat retry flood");
+  expect(heartbeat.due(2000, 0, 1000), "failed heartbeat retries at the next interval");
+  expect(!heartbeat.due(2500, 2400, 1000), "normal outgoing traffic suppresses a heartbeat");
+  expect(heartbeat.due(3400, 2400, 1000), "heartbeat resumes after recent traffic becomes idle");
+  heartbeat.reset();
+  expect(heartbeat.due(1000, 0, 1000), "new session resets heartbeat attempt pacing");
+
   codex::ReconnectSchedule reconnect;
   const std::vector<std::uint32_t> expected{
       1'000, 2'000, 4'000, 8'000, 16'000, 30'000, 30'000};

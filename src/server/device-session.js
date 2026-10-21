@@ -36,7 +36,9 @@ function deviceDiagnostics(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const result = {};
   for (const field of ["uptimeMs", "freeInternalBytes", "largestInternalBlockBytes", "freePsramBytes",
-    "failedSends", "lastSendFailure", "lastCryptoStage", "lastCryptoResult"]) {
+    "failedSends", "lastSendFailure", "lastCryptoStage", "lastCryptoResult",
+    "freeDmaBytes", "largestDmaBlockBytes", "controlCryptoBackend", "controlCryptoSelfTest",
+    "pollingAesBlocks", "runningAppOffset", "firmwareElfId"]) {
     const number = value[field];
     if (Number.isInteger(number) && number >= (field === "lastCryptoResult" ? -2147483648 : 0) &&
         number <= 4294967295) result[field] = number;

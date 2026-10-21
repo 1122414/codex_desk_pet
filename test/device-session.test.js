@@ -89,6 +89,9 @@ test("hello diagnostic counters are bounded and cannot expose arbitrary device f
       uptimeMs: 12000, freeInternalBytes: 24000, failedSends: 3,
       lastSendFailure: 4, lastCryptoStage: 3, lastCryptoResult: -20,
       freePsramBytes: "invalid", largestInternalBlockBytes: 2 ** 40,
+      freeDmaBytes: 10000, largestDmaBlockBytes: 5000,
+      controlCryptoBackend: 2, controlCryptoSelfTest: 1,
+      pollingAesBlocks: 200, runningAppOffset: 65536, firmwareElfId: 0xfabc1234,
       secret: "must never be exposed", payload: { arbitrary: true },
     };
     send(message);
@@ -99,6 +102,9 @@ test("hello diagnostic counters are bounded and cannot expose arbitrary device f
   assert.deepEqual(bridge.deviceDiagnostics, {
     uptimeMs: 12000, freeInternalBytes: 24000, failedSends: 3,
     lastSendFailure: 4, lastCryptoStage: 3, lastCryptoResult: -20,
+    freeDmaBytes: 10000, largestDmaBlockBytes: 5000,
+    controlCryptoBackend: 2, controlCryptoSelfTest: 1,
+    pollingAesBlocks: 200, runningAppOffset: 65536, firmwareElfId: 0xfabc1234,
   });
 });
 

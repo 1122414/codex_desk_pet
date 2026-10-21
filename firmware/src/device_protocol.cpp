@@ -1,9 +1,12 @@
 #include "device_protocol.hpp"
+#include "protocol_crypto.hpp"
 
 #include "codex_core/gcm_chunks.hpp"
 
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <esp_app_desc.h>
+#include <esp_ota_ops.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/gcm.h>
 #include <mbedtls/sha256.h>
@@ -467,8 +470,7 @@ void DeviceProtocolClient::poll(const std::uint64_t now_ms) {
   }
   if (
       state_ == State::Ready &&
-      now_ms >= last_sent_at_ &&
-      now_ms - last_sent_at_ >= kHeartbeatIntervalMs) {
+      heartbeat_attempts_.due(now_ms, last_sent_at_, kHeartbeatIntervalMs)) {
     sendEnvelope(
         "heartbeat",
         [this](JsonObject payload) {
@@ -1690,6 +1692,18 @@ void DeviceProtocolClient::writeDiagnostics(JsonObject diagnostics) const {
   diagnostics["freeInternalBytes"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   diagnostics["largestInternalBlockBytes"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   diagnostics["freePsramBytes"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  diagnostics["freeDmaBytes"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+  diagnostics["largestDmaBlockBytes"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+  diagnostics["controlCryptoBackend"] = 2;
+  diagnostics["controlCryptoSelfTest"] = protocolCryptoSelfTest() ? 1 : 2;
+  diagnostics["pollingAesBlocks"] = protocolPollingAesBlocks();
+  const auto* running = esp_ota_get_running_partition();
+  diagnostics["runningAppOffset"] = running == nullptr ? 0 : running->address;
+  const auto* description = esp_app_get_description();
+  const auto* hash = description->app_elf_sha256;
+  diagnostics["firmwareElfId"] = (static_cast<std::uint32_t>(hash[0]) << 24U) |
+      (static_cast<std::uint32_t>(hash[1]) << 16U) |
+      (static_cast<std::uint32_t>(hash[2]) << 8U) | hash[3];
   diagnostics["failedSends"] = failed_sends_;
   diagnostics["lastSendFailure"] = last_send_failure_;
   diagnostics["lastCryptoStage"] = last_crypto_stage_;
@@ -1827,38 +1841,17 @@ bool DeviceProtocolClient::encryptPayload(
     return false;
   }
   std::array<std::uint8_t, kAeadTagBytes> tag{};
-  mbedtls_gcm_context context;
-  mbedtls_gcm_init(&context);
-  auto result = mbedtls_gcm_setkey(
-      &context, MBEDTLS_CIPHER_ID_AES, key.data(), key.size() * 8U);
-  last_crypto_stage_ = result == 0 ? 4 : 3;
-  if (result == 0) {
-    result = mbedtls_gcm_starts(
-        &context, MBEDTLS_GCM_ENCRYPT, nonce.data(), nonce.size());
+  last_crypto_stage_ = 4;
+  if (!protocolCryptoSelfTest()) {
+    last_crypto_result_ = MBEDTLS_ERR_GCM_BAD_INPUT;
+    return false;
   }
-  if (result == 0) {
-    result = mbedtls_gcm_update_ad(&context,
-        reinterpret_cast<const std::uint8_t*>(aad.c_str()), aad.length());
-  }
-  bool transformed = false;
-  if (result == 0) {
-    transformed = transformGcmChunks(
-        reinterpret_cast<const std::uint8_t*>(plaintext.c_str()),
-        plaintext.length(), ciphertext.get(), gcm_chunk_buffers,
-        [&context](const std::uint8_t* input, std::size_t size,
-            std::uint8_t* output, std::size_t capacity, std::size_t& written) {
-          return mbedtls_gcm_update(&context, input, size, output, capacity, &written);
-        },
-        [&context, &tag](std::uint8_t* output,
-            std::size_t capacity, std::size_t& written) {
-          return mbedtls_gcm_finish(&context, output, capacity, &written,
-              tag.data(), tag.size());
-        }, result);
-  }
-  mbedtls_gcm_free(&context);
-  if (!transformed && result == 0) result = MBEDTLS_ERR_GCM_BAD_INPUT;
+  const auto result = controlGcmEncrypt(key.data(), nonce.data(),
+      reinterpret_cast<const std::uint8_t*>(aad.c_str()), aad.length(),
+      reinterpret_cast<const std::uint8_t*>(plaintext.c_str()), plaintext.length(),
+      ciphertext.get(), tag.data());
   last_crypto_result_ = result;
-  if (!transformed) return false;
+  if (result != 0) return false;
   last_crypto_stage_ = 5;
   const auto nonce_text = encodeBase64(nonce.data(), nonce.size(), true);
   const auto data_text =
@@ -1954,18 +1947,10 @@ bool DeviceProtocolClient::decryptPayload(
     return false;
   }
   decrypted.get()[ciphertext_size] = 0;
-  int decrypt_result = 0;
-  if (!decryptDesktopCiphertext(
-          key,
-          nonce_bytes.data(),
-          reinterpret_cast<const std::uint8_t*>(aad.c_str()),
-          aad.length(),
-          tag.data(),
-          ciphertext.get(),
-          ciphertext_size,
-          decrypted.get(),
-          decrypt_result) ||
-      decrypt_result != 0) {
+  const auto decrypt_result = controlGcmDecrypt(key.data(), nonce_bytes.data(),
+      reinterpret_cast<const std::uint8_t*>(aad.c_str()), aad.length(),
+      ciphertext.get(), ciphertext_size, decrypted.get(), tag.data());
+  if (decrypt_result != 0) {
     error = "gcm-" + String(decrypt_result);
     return false;
   }
@@ -2198,6 +2183,7 @@ void DeviceProtocolClient::clearSession(const bool reset_sequences) {
   device_nonce_ = "";
   bridge_nonce_ = "";
   pending_.clear();
+  heartbeat_attempts_.reset();
   last_desktop_frame_id_ = 0;
   last_desktop_frame_error_at_ = 0;
   if (reset_sequences) {

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "codex_core/sequence.hpp"
+#include "codex_core/reconnect.hpp"
 #include "codex_core/resource.hpp"
 #include "codex_core/types.hpp"
 #include "transports/text_transport.hpp"
@@ -227,6 +228,7 @@ class DeviceProtocolClient {
   std::uint64_t connected_at_ = 0;
   std::uint64_t last_received_at_ = 0;
   std::uint64_t last_sent_at_ = 0;
+  HeartbeatAttemptGate heartbeat_attempts_;
   std::uint32_t last_desktop_frame_id_ = 0;
   std::uint64_t last_desktop_frame_error_at_ = 0;
   bool transport_was_connected_ = false;

@@ -319,9 +319,24 @@ try {
     !deviceProtocol.includes("GcmChunkBuffers gcm_chunk_buffers;") ||
     !deviceProtocol.includes("mbedtls_gcm_update(") ||
     deviceProtocol.includes("mbedtls_gcm_crypt_and_tag(") ||
-    deviceProtocol.split("transformed = transformGcmChunks(").length !== 3
+    deviceProtocol.split("transformed = transformGcmChunks(").length !== 2 ||
+    !deviceProtocol.includes("controlGcmEncrypt(") ||
+    !deviceProtocol.includes("controlGcmDecrypt(") ||
+    !deviceProtocol.includes("heartbeat_attempts_.due(now_ms, last_sent_at_, kHeartbeatIntervalMs)")
   ) {
     throw new Error("认证 USB 副屏帧必须刷新存活状态并回报受限的拒绝原因");
+  }
+  const protocolCrypto = await readFile(path.join(root, "firmware", "src", "protocol_crypto.cpp"), "utf8");
+  if (!platformIo.includes("-Wl,--wrap=esp_aes_crypt_ecb") ||
+      !protocolCrypto.includes("mbedtls_gcm_crypt_and_tag_soft(") ||
+      !protocolCrypto.includes("mbedtls_gcm_auth_decrypt_soft(") ||
+      !protocolCrypto.includes("owner == nullptr || owner != xTaskGetCurrentTaskHandle()") ||
+      !protocolCrypto.includes("esp_aes_acquire_hardware();") ||
+      !protocolCrypto.includes("esp_aes_release_hardware();") ||
+      !protocolCrypto.includes("ets_aes_setkey_enc(context->key, AES256)") ||
+      !protocolCrypto.includes("MBEDTLS_ERR_GCM_AUTH_FAILED") ||
+      !protocolCrypto.includes("protocolPollingAesBlocks() > before")) {
+    throw new Error("控制消息必须使用受任务范围和硬件锁保护的无 DMA AES，并执行已知向量及篡改自检");
   }
   const voiceAudioStart = deviceProtocol.indexOf(
     "bool DeviceProtocolClient::sendVoiceAudio(",
