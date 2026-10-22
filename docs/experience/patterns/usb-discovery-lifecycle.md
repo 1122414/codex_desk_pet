@@ -1,4 +1,4 @@
-# USB discovery lifecycle
+# USB discovery and descriptor lifetime
 
 ## Signals and mechanism
 
@@ -20,4 +20,31 @@ Verified once: `USB discovery coalesces overlapping scans while a port is openin
 
 ## Limits
 
-No failed-process descriptor inventory was captured before restart. Do not claim that duplicate readers were observed on the actual device. This change cannot correct a failing cable, firmware hang, or radio loss. Avoid concurrent stop/start calls on the same manager instance; normal application shutdown creates no replacement instance in the same process.
+No failed-process descriptor inventory was captured before the September 18 restart. Do not claim that duplicate readers were observed in that incident. The discovery fix cannot correct a failing cable, firmware hang, or radio loss. Avoid concurrent stop/start calls on the same manager instance; normal application shutdown creates no replacement instance in the same process.
+
+## 2026-10-22: blocking serial reads survive logical closure (U1 / P1)
+
+### Signals and observed evidence
+
+Before intervention, Bridge PID 65987 had uptime 96,006 seconds and about 61 MB RSS. HTTP remained responsive, but `/api/diagnostics` reported `deviceSessions=[]`. The USB device still existed. `lsof` showed four descriptors for the same serial port in this one process, and a process sample showed all four libuv workers blocked in `uv__fs_work -> read`. Low CPU and a responsive HTTP event loop therefore did not establish that filesystem work or serial discovery could make progress.
+
+A bounded, isolated Node probe using four silent Python-standard-library PTYs reproduced the mechanism without accessing the board: open each PTY with `fs.promises.open(path, "r+")`, start `FileHandle.createReadStream({ autoClose: false })`, then destroy the stream and request `handle.close()`. After one second all four close promises were still pending and a subsequent `fs.stat()` had not completed; the event-loop timer still ran. The outer process stopped the probe after two seconds. This establishes a host descriptor/worker-lifetime defect; it does not identify why the real board initially stopped sending data.
+
+### Mechanism and handling
+
+The old `UsbCdcTransport` used blocking filesystem streams for a character device. Destroying a stream did not cancel its in-flight blocking read, so `FileHandle.close()` waited for that operation. Meanwhile the transport emitted `close` and discovery removed it from the map before the descriptor had actually closed. Repeated timeouts could therefore create more readers. Four blocked reads occupied the default libuv worker pool, preventing subsequent filesystem discovery/open work while ordinary HTTP remained healthy. This is distinct from the September overlapping-scan defect: serially scheduled reopen attempts can also accumulate unreleased descriptors.
+
+The repair in `src/server/transports/usb-cdc-transport.js` opens with `O_RDWR | O_NOCTTY | O_NONBLOCK`. `src/server/transports/serial-streams.js` provides one bounded reader, readable backpressure, delayed retry for `EAGAIN`/`EWOULDBLOCK`/`EINTR`, partial-write handling, and a five-second write deadline. Closing cancels retry timers, waits for outstanding nonblocking operations, then releases the descriptor once. Discovery retains a closing port until that release completes, and shutdown waits for closing transports. Wake bytes use the same ordered writable path. Protocol authentication, allowed device paths and firmware are not changed by U1.
+
+Diagnosis on recurrence: capture descriptor count and worker stacks before restarting; distinguish a session timeout from an unfinished descriptor close. Increasing the worker-pool size or restarting repeatedly would postpone the symptom without repairing descriptor lifetime. A PTY regression must run in a bounded child process so a regressed blocking read cannot exhaust the test runner's own worker pool.
+
+### Verification and applicability limits
+
+- `node --test test/serial-streams.test.js test/usb-cdc-transport.test.js test/usb-cdc-lifecycle.test.js`: 24 targeted tests passed, including a rerun after the final read-buffer reuse optimization.
+- `npm run check`: 383 Node tests and native firmware checks passed before that final buffer optimization; the targeted 24-test rerun is the validation of the final optimization at this checkpoint.
+- `USB serial streams release idle PTYs across reconnects and preserve delayed bidirectional data` in `test/usb-cdc-lifecycle.test.js` passed once: twelve silent-read/close/reopen cycles released every descriptor (`fstatSync` returned `EBADF`) and allowed asynchronous `stat` to finish; delayed split UTF-8 input remained byte-exact; 256 KiB output encountered real PTY backpressure and matched byte count and SHA256 after the peer resumed reading.
+- Unit cases in `test/serial-streams.test.js` and lifecycle cases in `test/usb-cdc-transport.test.js` cover retry, partial writes, close behavior and discovery waiting for descriptor release. These tests establish host-side recovery boundaries, not firmware or physical USB reliability.
+
+The board remained silent during diagnosis: a host-only restart produced PID 82889, which accumulated four serial descriptors again after about 156 seconds, with no board reply. The user independently reported that the physical screen was frozen. This restart occurred before deployment validation of U1 and must not be reported as a failed or successful test of the new runtime. The board's frozen execution state is a separate unresolved condition. With Bridge stopped, official OpenOCD builds 20250422 and 20260831 both failed while reading the USB-JTAG serial number with `LIBUSB_ERROR_PIPE (-9)`; neither obtained a board stack trace. A non-writing esptool connection/reset attempt (`--chip esp32p4 --port /dev/cu.usbmodem21401 --baud 115200 --no-stub read-mac`) also failed with `No serial data received`. These debug/bootloader connection failures do not establish a firmware fault location. Physical power-off/on has been requested from the user; its outcome is pending at this checkpoint.
+
+At this checkpoint U1 is implemented and regression-tested; installed-runtime recovery and longer hardware observation remain to be recorded. Do not claim that fixing the host's blocked reads unfreezes the board or resolves all recurring disconnects. See the [unresolved board-freeze case](../unresolved.md).

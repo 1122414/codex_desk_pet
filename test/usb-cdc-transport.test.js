@@ -79,14 +79,15 @@ test("USB transport wakes the device and requests descriptor release once", asyn
   assert.equal(closed, 1);
 });
 
-test("USB transport writes wake byte through the open device handle", async () => {
+test("USB transport sends wake through the same retryable output stream as frames", async () => {
   const readable = new PassThrough();
   const writable = new PassThrough();
   const writes = [];
+  writable.on("data", (value) => writes.push(value.toString()));
   const transport = new UsbCdcTransport({
     handle: {
       write: async (value) => {
-        writes.push(value);
+        assert.fail("wake must not bypass nonblocking short-write handling");
       },
     },
     readable,
@@ -99,6 +100,38 @@ test("USB transport writes wake byte through the open device handle", async () =
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(writes, ["\n"]);
   transport.close();
+});
+
+test("USB discovery waits for descriptor release before reopening and during shutdown", async () => {
+  const transports = [];
+  const releases = [];
+  const manager = new UsbDeviceManager({
+    hub: { attachTransport() {} },
+    explicitPaths: ["/dev/cu.usbmodem-test"],
+    openTransport: async (devicePath) => {
+      const transport = new UsbCdcTransport({
+        readable: new PassThrough(), writable: new PassThrough(), devicePath,
+        closeHandle: () => new Promise((resolve) => releases.push(resolve)),
+      });
+      transports.push(transport);
+      return transport;
+    },
+  });
+  await manager.scan();
+  transports[0].close();
+  await manager.scan();
+  assert.equal(transports.length, 1);
+  releases.shift()();
+  await transports[0].closed;
+  await manager.scan();
+  assert.equal(transports.length, 2);
+  let stopped = false;
+  const stopping = manager.close().then(() => { stopped = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopped, false);
+  releases.shift()();
+  await stopping;
+  assert.equal(stopped, true);
 });
 
 test("USB transport absorbs late stream errors while closing", async () => {

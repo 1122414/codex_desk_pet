@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { constants } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { DESKTOP_FRAME, serializeEnvelope } from "../../shared/device-protocol.js";
 import { JsonLineTransport } from "./json-line-transport.js";
+import { createSerialStreams } from "./serial-streams.js";
 
 const execFileAsync = promisify(execFile);
 const USB_DEVICE_NAME = /^(?:cu\.usbmodem[a-zA-Z0-9._-]*|ttyACM[0-9]+|ttyUSB[0-9]+)$/;
@@ -61,6 +63,7 @@ async function configureRawTerminal(devicePath) {
     devicePath,
     "raw",
     "-echo",
+    "min", "1", "time", "0",
     String(USB_CDC_BAUD_RATE),
   ], {
     timeout: 3_000,
@@ -90,6 +93,7 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.readableStream = readable;
     this.writableStream = writable;
     this.closeHandle = closeHandle;
+    this.closed = null;
     this.binaryChunkDelayMs = binaryChunkDelayMs;
     this.binaryChunkAckTimeoutMs = binaryChunkAckTimeoutMs;
     this.binaryAckTimeoutMs = binaryAckTimeoutMs;
@@ -110,7 +114,7 @@ export class UsbCdcTransport extends JsonLineTransport {
     if (linkInfo.isSymbolicLink() || resolved !== devicePath) throw new Error("USB CDC device path must not be a symlink");
     const info = await stat(devicePath);
     if (!info.isCharacterDevice()) throw new Error("USB CDC path is not a character device");
-    const handle = await open(devicePath, "r+");
+    const handle = await open(devicePath, constants.O_RDWR | constants.O_NOCTTY | constants.O_NONBLOCK);
     try {
       // macOS may restore the tty default when the device is opened. Keep the
       // actual Bridge descriptor alive before applying the video-capable rate.
@@ -119,20 +123,22 @@ export class UsbCdcTransport extends JsonLineTransport {
       await handle.close().catch(() => {});
       throw error;
     }
-    const readable = handle.createReadStream({ autoClose: false });
-    const writable = handle.createWriteStream({ autoClose: false });
-    const transport = new UsbCdcTransport({ handle, readable, writable, devicePath });
+    const { readable, writable, close } = createSerialStreams(handle);
+    const transport = new UsbCdcTransport({ handle, readable, writable, devicePath, closeHandle: close });
     const ignoreStartupTransportError = () => {};
     transport.on("error", ignoreStartupTransportError);
     try {
       // A device can still be finishing a frame from the previous host session.
       // Drain it before the wake byte asks firmware to restart its handshake.
       await new Promise((resolve) => setTimeout(resolve, USB_STARTUP_DRAIN_MS));
-      await handle.write("\n");
+      await new Promise((resolve, reject) => {
+        writable.write("\n", (error) => error ? reject(error) : resolve());
+      });
       if (!transport.open) throw new Error("USB CDC transport closed during startup");
       return transport;
     } catch (error) {
       transport.close();
+      await transport.closed;
       throw error;
     } finally {
       transport.off("error", ignoreStartupTransportError);
@@ -141,21 +147,7 @@ export class UsbCdcTransport extends JsonLineTransport {
 
   wakeDevice() {
     if (!this.open || this.writableStream.writable === false) return;
-    if (
-      this.outputPumping ||
-      this.outputQueue.length > 0 ||
-      this.binaryOutput !== null ||
-      this.awaitingBinaryFrameId !== null
-    ) {
-      this.#enqueueOutput({ data: Buffer.from("\n"), binary: false, frameId: null });
-      return;
-    }
-    if (typeof this.handle?.write === "function") {
-      this.handle.write("\n")
-        .catch((error) => this.emit("diagnostic", error.message));
-      return;
-    }
-    this.writableStream.write("\n");
+    this.#enqueueOutput({ data: Buffer.from("\n"), binary: false, frameId: null });
   }
 
   send(envelope) {
@@ -333,11 +325,11 @@ export class UsbCdcTransport extends JsonLineTransport {
     this.awaitingBinaryFrameId = null;
     this.readableStream.on("error", () => {});
     this.writableStream.on("error", () => {});
+    this.closed = Promise.resolve().then(() => this.closeHandle())
+      .catch((error) => this.emit("diagnostic", error.message));
     super.close();
     this.readableStream.destroy();
     this.writableStream.destroy();
-    Promise.resolve(this.closeHandle())
-      .catch((error) => this.emit("diagnostic", error.message));
   }
 }
 
@@ -399,10 +391,17 @@ export class UsbDeviceManager extends EventEmitter {
         const transport = await this.openTransport(devicePath);
         if (this.#closed) {
           transport.close();
+          await transport.closed;
           return;
         }
         this.#transports.set(devicePath, transport);
-        transport.once("close", () => this.#transports.delete(devicePath));
+        transport.once("close", () => {
+          const released = () => {
+            if (this.#transports.get(devicePath) === transport) this.#transports.delete(devicePath);
+          };
+          if (transport.closed) void transport.closed.then(released);
+          else released();
+        });
         this.hub.attachTransport(transport);
         this.emit("attached", devicePath);
       } catch (error) {
@@ -415,8 +414,12 @@ export class UsbDeviceManager extends EventEmitter {
     this.#closed = true;
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
-    for (const transport of this.#transports.values()) transport.close();
+    const closing = [...this.#transports.values()].map((transport) => {
+      transport.close();
+      return transport.closed;
+    });
     this.#transports.clear();
     await this.#scanPromise;
+    await Promise.all(closing);
   }
 }
