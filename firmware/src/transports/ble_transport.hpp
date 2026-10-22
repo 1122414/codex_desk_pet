@@ -22,6 +22,9 @@ class BleTransport final : public TextTransport {
   bool sendText(const String& message) override;
   void close() override;
   bool available() const;
+  std::uint32_t notifyFailures() const;
+  std::uint32_t lastNotifyStatus() const;
+  std::uint32_t lastNotifyCode() const;
 
  private:
   class ServerCallbacks;
@@ -45,6 +48,7 @@ class BleTransport final : public TextTransport {
 
   void setLinkConnected(bool connected);
   void setSubscribed(bool subscribed);
+  void recordNotifyStatus(BLECharacteristicCallbacks::Status status, std::uint32_t code);
   void enqueueReceived(BLECharacteristic* characteristic);
   void acceptFragment(const FragmentPacket& packet, const MessageHandler& handler);
   void resetReassembly();
@@ -65,6 +69,9 @@ class BleTransport final : public TextTransport {
   std::atomic<bool> link_connected_{false};
   std::atomic<bool> subscribed_{false};
   std::atomic<bool> receive_overflow_{false};
+  std::atomic<std::uint32_t> notify_failures_{0};
+  std::atomic<std::uint32_t> last_notify_status_{0};
+  std::atomic<std::uint32_t> last_notify_code_{0};
   bool available_ = false;
 };
 

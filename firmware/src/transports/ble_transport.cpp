@@ -95,6 +95,10 @@ class BleTransport::TransmitCallbacks final : public BLECharacteristicCallbacks 
  public:
   explicit TransmitCallbacks(BleTransport& transport) : transport_(transport) {}
 
+  void onStatus(BLECharacteristic*, const Status status, const std::uint32_t code) override {
+    transport_.recordNotifyStatus(status, code);
+  }
+
 #if defined(CONFIG_NIMBLE_ENABLED)
   void onSubscribe(
       BLECharacteristic*,
@@ -186,6 +190,33 @@ bool BleTransport::connected() const {
 
 bool BleTransport::available() const {
   return available_;
+}
+
+std::uint32_t BleTransport::notifyFailures() const {
+  return notify_failures_.load(std::memory_order_acquire);
+}
+
+std::uint32_t BleTransport::lastNotifyStatus() const {
+  return last_notify_status_.load(std::memory_order_acquire);
+}
+
+std::uint32_t BleTransport::lastNotifyCode() const {
+  return last_notify_code_.load(std::memory_order_acquire);
+}
+
+void BleTransport::recordNotifyStatus(
+    const BLECharacteristicCallbacks::Status status,
+    const std::uint32_t code) {
+  if (status == BLECharacteristicCallbacks::SUCCESS_NOTIFY ||
+      status == BLECharacteristicCallbacks::SUCCESS_INDICATE) return;
+  // Retain the last failure across later successful sends and reconnections.
+  // SDK status values are numeric; zero means no failure has been reported.
+  last_notify_status_.store(static_cast<std::uint32_t>(status), std::memory_order_release);
+  last_notify_code_.store(code, std::memory_order_release);
+  auto count = notify_failures_.load(std::memory_order_relaxed);
+  while (count < UINT32_MAX &&
+      !notify_failures_.compare_exchange_weak(count, count + 1U,
+          std::memory_order_release, std::memory_order_relaxed)) {}
 }
 
 void BleTransport::poll(const MessageHandler& handler) {

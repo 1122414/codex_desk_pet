@@ -47,11 +47,11 @@ extern "C" int __wrap_esp_aes_crypt_ecb(esp_aes_context* context, int mode,
   }
   alignas(16) std::array<std::uint8_t, 16> block_in{}, block_out{};
   std::memcpy(block_in.data(), input, block_in.size());
+  // The SDK owns the RCC-protected clock/reset lifecycle. Use ROM only for
+  // the key and single-block transform.
   esp_aes_acquire_hardware();
-  ets_aes_enable();
   const auto result = ets_aes_setkey_enc(context->key, AES256);
   if (result == 0) ets_aes_block(block_in.data(), block_out.data());
-  ets_aes_disable();
   esp_aes_release_hardware();
   if (result == 0) {
     std::memcpy(output, block_out.data(), block_out.size());

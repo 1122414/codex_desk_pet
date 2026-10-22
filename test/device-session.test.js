@@ -92,6 +92,8 @@ test("hello diagnostic counters are bounded and cannot expose arbitrary device f
       freeDmaBytes: 10000, largestDmaBlockBytes: 5000,
       controlCryptoBackend: 2, controlCryptoSelfTest: 1,
       pollingAesBlocks: 200, runningAppOffset: 65536, firmwareElfId: 0xfabc1234,
+      resetReason: 6, rawResetReason: 7, previousLoopStage: 11, loopWatchdogState: 1, loopWatchdogTimeoutMs: 15000,
+      bleNotifyFailures: 3, bleLastNotifyStatus: 7, bleLastNotifyCode: 6,
       secret: "must never be exposed", payload: { arbitrary: true },
     };
     send(message);
@@ -105,6 +107,8 @@ test("hello diagnostic counters are bounded and cannot expose arbitrary device f
     freeDmaBytes: 10000, largestDmaBlockBytes: 5000,
     controlCryptoBackend: 2, controlCryptoSelfTest: 1,
     pollingAesBlocks: 200, runningAppOffset: 65536, firmwareElfId: 0xfabc1234,
+    resetReason: 6, rawResetReason: 7, previousLoopStage: 11, loopWatchdogState: 1, loopWatchdogTimeoutMs: 15000,
+    bleNotifyFailures: 3, bleLastNotifyStatus: 7, bleLastNotifyCode: 6,
   });
 });
 

@@ -1,5 +1,7 @@
 #include "device_protocol.hpp"
 #include "protocol_crypto.hpp"
+#include "loop_health.hpp"
+#include "transports/ble_transport.hpp"
 
 #include "codex_core/gcm_chunks.hpp"
 
@@ -1689,6 +1691,11 @@ void DeviceProtocolClient::sendError(
 
 void DeviceProtocolClient::writeDiagnostics(JsonObject diagnostics) const {
   diagnostics["uptimeMs"] = millis();
+  diagnostics["resetReason"] = loopResetReason();
+  diagnostics["rawResetReason"] = loopRawResetReason();
+  diagnostics["previousLoopStage"] = previousLoopStage();
+  diagnostics["loopWatchdogState"] = loopWatchdogState();
+  diagnostics["loopWatchdogTimeoutMs"] = kLoopWatchdogTimeoutMs;
   diagnostics["freeInternalBytes"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   diagnostics["largestInternalBlockBytes"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   diagnostics["freePsramBytes"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1708,6 +1715,12 @@ void DeviceProtocolClient::writeDiagnostics(JsonObject diagnostics) const {
   diagnostics["lastSendFailure"] = last_send_failure_;
   diagnostics["lastCryptoStage"] = last_crypto_stage_;
   diagnostics["lastCryptoResult"] = last_crypto_result_;
+  if (transport_ != nullptr && std::strcmp(transport_->kind(), "ble") == 0) {
+    const auto* ble = static_cast<const BleTransport*>(transport_);
+    diagnostics["bleNotifyFailures"] = ble->notifyFailures();
+    diagnostics["bleLastNotifyStatus"] = ble->lastNotifyStatus();
+    diagnostics["bleLastNotifyCode"] = ble->lastNotifyCode();
+  }
 }
 
 bool DeviceProtocolClient::failSend(const char* message, const std::uint8_t stage) {

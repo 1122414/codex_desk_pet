@@ -1,4 +1,5 @@
 #include "firmware_app.hpp"
+#include "loop_health.hpp"
 
 #include <M5Unified.h>
 #include <esp32-hal-ledc.h>
@@ -217,11 +218,17 @@ bool FirmwareApp::captureWithReleasedStorage(
 
 void FirmwareApp::loop() {
   const auto now_ms = static_cast<std::uint64_t>(millis());
+  setLoopStage(LoopStage::Input);
   M5.update();
+  setLoopStage(LoopStage::Usb);
   usb_client_.poll(now_ms);
+  setLoopStage(LoopStage::Wifi);
   wifi_client_.poll(now_ms);
+  setLoopStage(LoopStage::Ble);
   ble_client_.poll(now_ms);
+  setLoopStage(LoopStage::Agent);
   pollStandaloneAgent();
+  setLoopStage(LoopStage::Voice);
   const auto voice_was_recording = voice_.recording();
   const auto voice_was_care = voice_.mode() == "care";
   const auto voice_was_phone = voice_.mode() == "phone";
@@ -271,6 +278,7 @@ void FirmwareApp::loop() {
       care_animation_override_ = false;
     }
   }
+  setLoopStage(LoopStage::Camera);
   const auto camera_was_uploading = camera_.uploading();
   camera_.poll();
   if (camera_was_uploading && !camera_.uploading()) {
@@ -279,12 +287,14 @@ void FirmwareApp::loop() {
         ? "照片已发送，正在观察"
         : camera_.lastError();
   }
+  setLoopStage(LoopStage::State);
   updateConnectionState();
   const auto standalone_wifi = WiFi.status() == WL_CONNECTED;
   ui_.setStandaloneStatus(standalone_agent_.enabled(), standalone_wifi,
       standalone_agent_.statusText(standalone_wifi, voice_.recording(), audio_.busy()));
   syncClock(now_ms);
   updateTelemetry(now_ms);
+  setLoopStage(LoopStage::Desktop);
   if (
       desktop_display_.active() &&
       (desktop_client_ == nullptr || !desktop_client_->ready())) {
@@ -309,6 +319,7 @@ void FirmwareApp::loop() {
     delay(2);
     return;
   }
+  setLoopStage(LoopStage::Ui);
   handleUiAction(ui_.poll(model_.snapshot(), now_ms, paired()));
 
   const auto& snapshot = model_.snapshot();

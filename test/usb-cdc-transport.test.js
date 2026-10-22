@@ -72,7 +72,7 @@ test("USB transport wakes the device and requests descriptor release once", asyn
   });
 
   transport.wakeDevice();
-  assert.equal(output, "\n");
+  assert.equal(output, "\n\n");
   transport.close();
   transport.close();
   await new Promise((resolve) => setImmediate(resolve));
@@ -98,9 +98,53 @@ test("USB transport sends wake through the same retryable output stream as frame
 
   transport.wakeDevice();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(writes, ["\n"]);
+  assert.deepEqual(writes, ["\n\n"]);
   transport.close();
 });
+
+for (const initialBuffer of ["", '{"type":"ack","sequence":']) {
+  test(`USB wake reaches the board with ${initialBuffer ? "a partial JSON line" : "an empty line buffer"}`, async (t) => {
+    const writable = new PassThrough();
+    const transport = new UsbCdcTransport({
+      readable: new PassThrough(), writable,
+      devicePath: "/dev/cu.usbmodem-test", closeHandle: () => {},
+    });
+    t.after(async () => {
+      transport.close();
+      await transport.closed;
+    });
+    let receiveBuffer = initialBuffer;
+    let wakeRequested = false;
+    const receivedLines = [];
+    // Model UsbTransport::poll(): nonempty lines go to the protocol handler,
+    // while empty lines set a single wake flag consumed after the input poll.
+    writable.on("data", (chunk) => {
+      for (const character of chunk.toString("utf8")) {
+        if (character !== "\n") {
+          receiveBuffer += character;
+          continue;
+        }
+        const line = receiveBuffer.trim();
+        if (line) receivedLines.push(line);
+        else wakeRequested = true;
+        receiveBuffer = "";
+      }
+    });
+    const consumeWakeRequest = () => {
+      const requested = wakeRequested;
+      wakeRequested = false;
+      return requested;
+    };
+
+    transport.wakeDevice();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(consumeWakeRequest(), true);
+    assert.equal(consumeWakeRequest(), false);
+    assert.equal(receiveBuffer, "");
+    assert.deepEqual(receivedLines, initialBuffer ? [initialBuffer] : []);
+  });
+}
 
 test("USB discovery waits for descriptor release before reopening and during shutdown", async () => {
   const transports = [];

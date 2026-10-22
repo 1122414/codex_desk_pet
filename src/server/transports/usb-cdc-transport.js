@@ -10,6 +10,8 @@ import { createSerialStreams } from "./serial-streams.js";
 const execFileAsync = promisify(execFile);
 const USB_DEVICE_NAME = /^(?:cu\.usbmodem[a-zA-Z0-9._-]*|ttyACM[0-9]+|ttyUSB[0-9]+)$/;
 const USB_STARTUP_DRAIN_MS = 850;
+// Finish any partial previous host line, then send an empty line to wake firmware.
+const USB_HANDSHAKE_WAKE = "\n\n";
 export const USB_CDC_BAUD_RATE = 921_600;
 const USB_BINARY_MAGIC = "CDUC";
 const USB_BINARY_ACK = /^CDUA([0-9a-fA-F]{8})$/;
@@ -129,10 +131,10 @@ export class UsbCdcTransport extends JsonLineTransport {
     transport.on("error", ignoreStartupTransportError);
     try {
       // A device can still be finishing a frame from the previous host session.
-      // Drain it before the wake byte asks firmware to restart its handshake.
+      // Drain it before the wake sequence asks firmware to restart its handshake.
       await new Promise((resolve) => setTimeout(resolve, USB_STARTUP_DRAIN_MS));
       await new Promise((resolve, reject) => {
-        writable.write("\n", (error) => error ? reject(error) : resolve());
+        writable.write(USB_HANDSHAKE_WAKE, (error) => error ? reject(error) : resolve());
       });
       if (!transport.open) throw new Error("USB CDC transport closed during startup");
       return transport;
@@ -147,7 +149,7 @@ export class UsbCdcTransport extends JsonLineTransport {
 
   wakeDevice() {
     if (!this.open || this.writableStream.writable === false) return;
-    this.#enqueueOutput({ data: Buffer.from("\n"), binary: false, frameId: null });
+    this.#enqueueOutput({ data: Buffer.from(USB_HANDSHAKE_WAKE), binary: false, frameId: null });
   }
 
   send(envelope) {
