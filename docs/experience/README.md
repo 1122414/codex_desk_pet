@@ -2,7 +2,7 @@
 
 | Mechanism | Applicability signals | Validation | Reference |
 | --- | --- | --- | --- |
-| Tab5 character animates in one view only | Custom atlas is valid but the home illustration stays the same | Home/call render paths and local asset verified; both live links and five USB replies checked after reconnect; physical motion awaits observation | [Home character rendering](patterns/home-character-rendering.md) |
+| Tab5 character animates in one view only | Custom atlas is valid but the home illustration stays the same | Home/call render paths and local asset verified; USB and BLE verified after reconnect; user saw the character but reported abnormal motion or switching | [Home character rendering](patterns/home-character-rendering.md) |
 | NetEase playing-cache metadata misses | USB ready but media title empty; current cache song absent from local metadata tables | Defect reproduced; 20 media tests and 370 full tests passed; runtime deployed; live lyrics/progress and USB/BLE ACKs verified once, physical display pending | [NetEase metadata misses](patterns/netease-metadata-cache-miss.md) |
 | Standalone speech and agent execution boundaries | DeepSeek chat lacks voice tools, board still requires Bridge, offline labels or stale tool cancellation | Native agent/WAV/readiness/lease and CLI checks passed; 368 Node tests and P4 build; app flashed and encrypted USB status verified; physical standalone speech pending | [Standalone speech boundary](patterns/standalone-speech-boundary.md) |
 | Approval lifecycle and permission-hook interception | Old approval persists, or another task's permission check appears as human approval | Completion defect reproduced; live hook source observed; 362 tests passed | [Approval lifecycle](patterns/approval-lifecycle.md) |
