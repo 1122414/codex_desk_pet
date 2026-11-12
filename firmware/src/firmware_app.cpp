@@ -390,7 +390,11 @@ bool FirmwareApp::handleDeviceCommand(
       wifi_reboot_at_ = millis() + kWifiProvisioningRestartDelayMs;
       return true;
     }
-    if (command == "agent.status") { standalone_agent_.describe(result); return true; }
+    if (command == "agent.status") {
+      standalone_agent_.describe(result);
+      ui_.describeIdlePreview(result);
+      return true;
+    }
     if (command == "agent.cancel") { standalone_agent_.cancel(); result["accepted"] = true; return true; }
     if (command == "agent.message") {
       if (!payload["text"].is<const char*>()) { error = "INVALID_AGENT_MESSAGE"; return false; }

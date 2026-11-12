@@ -69,6 +69,7 @@ class Tab5Ui {
       bool paired,
       const String& connection_detail,
       std::uint8_t transfer_progress);
+  void describeIdlePreview(JsonObject result) const;
   bool approvalCanAccept(const Approval& approval) const;
   void setVoiceRecording(bool recording, const String& mode = "");
   void setPhoneCallActive(bool active);
@@ -153,8 +154,10 @@ class Tab5Ui {
       const Snapshot& snapshot,
       const String& connection_detail);
   void drawHome(const Snapshot& snapshot, std::uint64_t now_ms);
-  void drawIdlePreviewFrame(std::uint8_t frame);
+  bool drawIdlePreviewFrame(std::uint8_t frame);
   void drawIdlePreviewSwitch();
+  std::uint32_t idle_preview_draws_ = 0;
+  std::uint32_t idle_preview_blinks_ = 0;
   bool idle_preview_visible_ = true;
   std::uint8_t idle_preview_frame_ = UINT8_MAX;
   bool drawThemeScene(const Snapshot& snapshot, std::uint64_t now_ms);

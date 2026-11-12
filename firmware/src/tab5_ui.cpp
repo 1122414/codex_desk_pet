@@ -21,7 +21,8 @@ namespace {
 
 #if defined(CODEX_HAS_IDLE_PREVIEW)
 constexpr Rect kIdleArt{18, 180, 384, 416};
-constexpr Rect kIdleSwitch{126, 92, 168, 46};
+constexpr Rect kThemeChoice{16, 88, 186, 72};
+constexpr Rect kGeminChoice{218, 88, 186, 72};
 constexpr std::uint16_t kIdlePaper = 0xe77e;  // RGB565 of #e7edf7
 
 std::uint8_t idlePose(const std::uint64_t now_ms) {
@@ -653,8 +654,7 @@ void Tab5Ui::render(
 #if defined(CODEX_HAS_IDLE_PREVIEW)
         if (page_ == UiPage::Home && !phone_call_active_ && idle_preview_visible_) {
           const auto frame = idlePose(now_ms);
-          if (idle_preview_frame_ != frame) {
-            drawIdlePreviewFrame(frame);
+          if (idle_preview_frame_ != frame && drawIdlePreviewFrame(frame)) {
             pushCanvasRegion(kIdleArt);
           }
           return;
@@ -1156,13 +1156,6 @@ UiAction Tab5Ui::pageTouch(
     page_touch_action_ = {};
     if (touch_moved_ || !bounds.contains(point)) return {};
     if (action.type == UiActionType::Navigate) {
-#if defined(CODEX_HAS_IDLE_PREVIEW)
-      if (action.value == "idle-preview") {
-        idle_preview_visible_ = !idle_preview_visible_;
-        normal_screen_rendered_ = false;
-        return {};
-      }
-#endif
       if (action.value == "home") navigate(UiPage::Home);
       else if (action.value == "focus") navigate(UiPage::Focus);
       else if (action.value == "record") navigate(UiPage::Record);
@@ -1222,8 +1215,16 @@ UiAction Tab5Ui::pageTouch(
   }
   if (page_ == UiPage::Home) {
 #if defined(CODEX_HAS_IDLE_PREVIEW)
-    if (!phone_call_active_ && kIdleSwitch.contains(point)) {
-      latch(kIdleSwitch, {UiActionType::Navigate, "idle-preview"});
+    if (!phone_call_active_ && phase == TouchPhase::Pressed &&
+        (kThemeChoice.contains(point) || kGeminChoice.contains(point))) {
+      const bool preview = kGeminChoice.contains(point);
+      // A mode choice is idempotent. Consume the rest of this gesture so a
+      // slight finger drift neither cancels it nor starts a phone call.
+      latch(preview ? kGeminChoice : kThemeChoice, {});
+      if (idle_preview_visible_ != preview) {
+        idle_preview_visible_ = preview;
+        invalidate();
+      }
       return {};
     }
 #endif
@@ -1496,21 +1497,42 @@ void Tab5Ui::drawPetPanel(
   canvas_.setTextDatum(top_left);
 }
 
+void Tab5Ui::describeIdlePreview(JsonObject result) const {
 #if defined(CODEX_HAS_IDLE_PREVIEW)
-void Tab5Ui::drawIdlePreviewFrame(const std::uint8_t frame) {
+  result["idlePreviewSelected"] = idle_preview_visible_;
+  result["idlePoseDraws"] = idle_preview_draws_;
+  result["idleBlinkDraws"] = idle_preview_blinks_;
+#else
+  (void)result;
+#endif
+}
+
+#if defined(CODEX_HAS_IDLE_PREVIEW)
+bool Tab5Ui::drawIdlePreviewFrame(const std::uint8_t frame) {
   const auto& image = gemin_idle::frames[frame];
-  canvas_.drawJpg(image.data, image.bytes, kIdleArt.x, kIdleArt.y);
+  if (!canvas_.drawJpg(image.data, image.bytes, kIdleArt.x, kIdleArt.y)) return false;
+  if (frame != idle_preview_frame_) {
+    ++idle_preview_draws_;
+    if (frame == gemin_idle::closed_frame) ++idle_preview_blinks_;
+  }
   idle_preview_frame_ = frame;
+  return true;
 }
 
 void Tab5Ui::drawIdlePreviewSwitch() {
-  canvas_.fillRoundRect(kIdleSwitch.x, kIdleSwitch.y, kIdleSwitch.width,
-                        kIdleSwitch.height, 12, kPanel);
-  canvas_.setFont(&fonts::efontCN_16);
+  canvas_.setFont(&fonts::efontCN_24);
   canvas_.setTextSize(1);
   canvas_.setTextDatum(middle_center);
-  canvas_.setTextColor(kText, kPanel);
-  canvas_.drawString(idle_preview_visible_ ? "返回主题" : "预览大肥鱼", 210, 115);
+  auto choice = [this](const Rect& r, const char* label, bool selected) {
+    const auto bg = selected ? kBlue : kPanel;
+    canvas_.fillRoundRect(r.x, r.y, r.width, r.height, 12, bg);
+    canvas_.drawRoundRect(r.x, r.y, r.width, r.height, 12, kText);
+    canvas_.setTextColor(selected ? kBackground : kText, bg);
+    canvas_.drawString(label, r.x + r.width / 2, r.y + r.height / 2);
+  };
+  choice(kThemeChoice, "原主题", !idle_preview_visible_);
+  choice(kGeminChoice, "大肥鱼", idle_preview_visible_);
+  canvas_.setFont(&fonts::efontCN_16);
   canvas_.setTextDatum(top_left);
 }
 #endif

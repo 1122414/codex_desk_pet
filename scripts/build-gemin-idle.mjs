@@ -39,11 +39,12 @@ function deform(src, step) {
   const lift = 1-Math.cos(theta), sway = Math.sin(theta-.5)+Math.sin(.5);
   const result = Buffer.alloc(src.length);
   for (let y=0;y<H;y++) for (let x=0;x<W;x++) {
-    // The soles stay planted. At the head, the breathing displacement is <3 px.
+    // Anchor both soles. Let the upper body travel 7.2 display pixels per breath.
     const body = smooth((390-y)/188);
-    const tuft = smooth((49-y)/30) * smooth((192-x)/52);
-    const sx = 192 + (x-192)/(1+.0038*lift*body) - 3*sway*tuft;
-    const sy = y + 1.35*lift*body + 1.35*sway*tuft;
+    const tuft = smooth((63-y)/24) * smooth((192-x)/52);
+    const sx = 192 + (x-192)/(1+.008*lift*body) - 7*sway*tuft;
+    // Reserve headroom for the cowlick while keeping its root attached to the hair.
+    const sy = y + 3.6*(lift-1)*body + 3*sway*tuft - 5*smooth((90-y)/56);
     const ox=Math.floor(sx), oy=Math.floor(sy), fx=sx-ox, fy=sy-oy;
     if(ox<0||ox+1>=W||oy<0||oy+1>=H) continue;
     let a=0,r=0,g=0,b=0;
@@ -59,10 +60,11 @@ function deform(src, step) {
 }
 
 const poses = Array.from({length:16},(_,step)=>deform(front, step));
-poses.push(deform(half,9),deform(closed,9));
+const halfIn=poses.push(deform(half,8))-1, closedFrame=poses.push(deform(closed,9))-1;
+const halfOut=poses.push(deform(half,9))-1;
 const timeline = [];
 for(let i=0;i<32;i++) {
-  if(i===25) timeline.push([16,50],[17,100],[16,50]);
+  if(i===8) { timeline.push([halfIn,80],[closedFrame,240],[halfOut,80]); i++; }
   else timeline.push([i%16,200]);
 }
 const packed = [];
@@ -83,6 +85,7 @@ lines.push("struct Frame { const std::uint8_t* data; std::uint32_t bytes; };",
   "struct Step { std::uint16_t end; std::uint8_t frame; };","constexpr Step steps[] = {");
 let end=0;
 for(const [i,ms] of timeline){end+=ms;lines.push("{"+end+","+i+"},");}
-lines.push("};","constexpr unsigned cycle_ms = "+end+";","}  // namespace gemin_idle");
+lines.push("};","constexpr unsigned cycle_ms = "+end+";",
+  "constexpr unsigned closed_frame = "+closedFrame+";","}  // namespace gemin_idle");
 await writeFile(path.join(out,"frames.hpp"),lines.join("\n")+"\n");
 console.log(packed.length+" poses, "+end+" ms; "+packed.reduce((s,b)=>s+b.length,0)+" JPEG bytes");
