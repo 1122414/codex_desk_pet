@@ -11,3 +11,4 @@ dist/
 .playwright-cli/
 output/
 firmware/.pio/
+/assets/gemin-local/
