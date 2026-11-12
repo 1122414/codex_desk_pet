@@ -1,5 +1,10 @@
 #include "tab5_ui.hpp"
 
+#if __has_include("../../assets/gemin-local/idle/frames.hpp")
+#include "../../assets/gemin-local/idle/frames.hpp"
+#define CODEX_HAS_IDLE_PREVIEW 1
+#endif
+
 #include <esp_heap_caps.h>
 #include <SPIFFS.h>
 #include <lgfx/utility/lgfx_miniz.h>
@@ -13,6 +18,18 @@
 
 namespace codex::firmware {
 namespace {
+
+#if defined(CODEX_HAS_IDLE_PREVIEW)
+constexpr Rect kIdleArt{18, 180, 384, 416};
+constexpr Rect kIdleSwitch{126, 92, 168, 46};
+constexpr std::uint16_t kIdlePaper = 0xe77e;  // RGB565 of #e7edf7
+
+std::uint8_t idlePose(const std::uint64_t now_ms) {
+  const auto pos = now_ms % gemin_idle::cycle_ms;
+  for (const auto& step : gemin_idle::steps) if (pos < step.end) return step.frame;
+  return 0;
+}
+#endif
 
 constexpr std::uint16_t kBackground = 0x0861;
 constexpr std::uint16_t kPanel = 0x10e3;
@@ -633,6 +650,16 @@ void Tab5Ui::render(
             pushCanvasRegion(kFocusCountdownArea);
           }
         }
+#if defined(CODEX_HAS_IDLE_PREVIEW)
+        if (page_ == UiPage::Home && !phone_call_active_ && idle_preview_visible_) {
+          const auto frame = idlePose(now_ms);
+          if (idle_preview_frame_ != frame) {
+            drawIdlePreviewFrame(frame);
+            pushCanvasRegion(kIdleArt);
+          }
+          return;
+        }
+#endif
         const auto theme_motion_frame = static_cast<std::uint8_t>((now_ms / 700) % 8);
         if ((page_ == UiPage::Home || page_ == UiPage::Music) &&
             !phone_call_active_ &&
@@ -1129,6 +1156,13 @@ UiAction Tab5Ui::pageTouch(
     page_touch_action_ = {};
     if (touch_moved_ || !bounds.contains(point)) return {};
     if (action.type == UiActionType::Navigate) {
+#if defined(CODEX_HAS_IDLE_PREVIEW)
+      if (action.value == "idle-preview") {
+        idle_preview_visible_ = !idle_preview_visible_;
+        normal_screen_rendered_ = false;
+        return {};
+      }
+#endif
       if (action.value == "home") navigate(UiPage::Home);
       else if (action.value == "focus") navigate(UiPage::Focus);
       else if (action.value == "record") navigate(UiPage::Record);
@@ -1187,6 +1221,12 @@ UiAction Tab5Ui::pageTouch(
     return {};
   }
   if (page_ == UiPage::Home) {
+#if defined(CODEX_HAS_IDLE_PREVIEW)
+    if (!phone_call_active_ && kIdleSwitch.contains(point)) {
+      latch(kIdleSwitch, {UiActionType::Navigate, "idle-preview"});
+      return {};
+    }
+#endif
     if (!phone_call_active_ && kHomeScenesButton.contains(point)) {
       latch(kHomeScenesButton, {UiActionType::Navigate, "scenes"});
     } else if (!phone_call_active_ && kHomeMoreButton.contains(point)) {
@@ -1456,10 +1496,44 @@ void Tab5Ui::drawPetPanel(
   canvas_.setTextDatum(top_left);
 }
 
+#if defined(CODEX_HAS_IDLE_PREVIEW)
+void Tab5Ui::drawIdlePreviewFrame(const std::uint8_t frame) {
+  const auto& image = gemin_idle::frames[frame];
+  canvas_.drawJpg(image.data, image.bytes, kIdleArt.x, kIdleArt.y);
+  idle_preview_frame_ = frame;
+}
+
+void Tab5Ui::drawIdlePreviewSwitch() {
+  canvas_.fillRoundRect(kIdleSwitch.x, kIdleSwitch.y, kIdleSwitch.width,
+                        kIdleSwitch.height, 12, kPanel);
+  canvas_.setFont(&fonts::efontCN_16);
+  canvas_.setTextSize(1);
+  canvas_.setTextDatum(middle_center);
+  canvas_.setTextColor(kText, kPanel);
+  canvas_.drawString(idle_preview_visible_ ? "返回主题" : "预览大肥鱼", 210, 115);
+  canvas_.setTextDatum(top_left);
+}
+#endif
+
 void Tab5Ui::drawHome(
     const Snapshot& snapshot,
     const std::uint64_t now_ms) {
-  drawThemeScene(snapshot, now_ms);
+#if defined(CODEX_HAS_IDLE_PREVIEW)
+  if (idle_preview_visible_) {
+    canvas_.fillRect(kThemeSceneArea.x, kThemeSceneArea.y, kThemeSceneArea.width,
+                     kThemeSceneArea.height, kIdlePaper);
+    drawIdlePreviewFrame(idlePose(now_ms));
+    canvas_.setFont(&fonts::efontCN_24);
+    canvas_.setTextSize(1);
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kPanel, kIdlePaper);
+    canvas_.drawString("gemin的大肥鱼", 210, 642);
+    drawIdlePreviewSwitch();
+  } else
+#endif
+  {
+    drawThemeScene(snapshot, now_ms);
+  }
   const auto panel = themePanel(active_theme_);
   const auto panel_light = themePanelLight(active_theme_);
   const auto border = themeBorder(active_theme_);
@@ -1655,6 +1729,9 @@ bool Tab5Ui::drawThemeScene(
         theme_scene_pixels_);
   }
   drawThemeMotion(snapshot, now_ms);
+#if defined(CODEX_HAS_IDLE_PREVIEW)
+  if (page_ == UiPage::Home) drawIdlePreviewSwitch();
+#endif
   rendered_theme_motion_frame_ = static_cast<std::uint8_t>((now_ms / 700) % 8);
   return rebuilt;
 }

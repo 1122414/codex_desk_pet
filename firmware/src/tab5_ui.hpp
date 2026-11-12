@@ -153,6 +153,10 @@ class Tab5Ui {
       const Snapshot& snapshot,
       const String& connection_detail);
   void drawHome(const Snapshot& snapshot, std::uint64_t now_ms);
+  void drawIdlePreviewFrame(std::uint8_t frame);
+  void drawIdlePreviewSwitch();
+  bool idle_preview_visible_ = true;
+  std::uint8_t idle_preview_frame_ = UINT8_MAX;
   bool drawThemeScene(const Snapshot& snapshot, std::uint64_t now_ms);
   void drawThemeMotion(const Snapshot& snapshot, std::uint64_t now_ms);
   void pushThemeMotionRegions(const Snapshot& snapshot);
