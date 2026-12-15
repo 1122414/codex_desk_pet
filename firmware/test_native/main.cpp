@@ -13,6 +13,7 @@
 #include "codex_core/input.hpp"
 #include "codex_core/gcm_chunks.hpp"
 #include "codex_core/model.hpp"
+#include "codex_core/life.hpp"
 #include "codex_core/reconnect.hpp"
 #include "codex_core/resource.hpp"
 #include "codex_core/sequence.hpp"
@@ -29,6 +30,103 @@ void expect(const bool condition, const std::string& message) {
     ++failures;
     std::cerr << "FAIL: " << message << '\n';
   }
+}
+
+void testLife() {
+  using namespace codex::life;
+  using A = Activity;
+  const std::uint32_t midnight = 21000U * 86400U - 480U * 60U;
+  const Time day{midnight + 9 * 3600};
+  const Time night{midnight + 23 * 3600};
+  World fish;
+  fish.begin(day, 42);
+  expect(!fish.memory().latest() && fish.action() == A::Hello, "no invented history");
+  auto run = [&](unsigned seconds, bool music = false) {
+    for (unsigned i = 0; i < seconds; ++i) fish.tick(1000, day, music, false);
+  };
+  run(16);
+  expect(fish.inStudio() && fish.action() == A::Sketch, "finds her own first project");
+  run(10);
+  const auto first = fish.memory().draft;
+  const auto progress = fish.strokes();
+  fish.touch();
+  run(1);
+  expect(fish.reaction() == Reaction::Wave, "a tap gets her attention");
+  fish.touch();
+  expect(fish.reaction() == Reaction::Ouch, "second tap has a distinct response");
+  fish.touch();
+  expect(fish.reaction() == Reaction::Pout, "third tap pouts");
+  fish.touch(true);
+  expect(fish.reaction() == Reaction::Pat, "a pat settles her");
+  run(4);
+  fish.tick(1000, day, false, true);
+  expect(fish.strokes() == progress && fish.reaction() == Reaction::None, "no hidden work during calls or taps");
+  run(1, true);
+  expect(fish.action() == A::Listen && fish.memory().music, "real playback interrupts painting");
+  run(1);
+  expect(fish.action() == A::Sketch && fish.strokes() == progress, "resumes draft after playback");
+  fish.tick(1000, night, false, false);
+  fish.touch();
+  expect(fish.reaction() == Reaction::Sleepy, "can wake up briefly after 23:00");
+  fish.tick(5000, night, false, false);
+  expect(fish.action() == A::Sleep && fish.reaction() == Reaction::None, "returns to sleep");
+  auto old = fish.memory();
+  old.seal();
+  auto bad = old;
+  bad.seal();
+  bad.draft.seed ^= 8;
+  expect(old.valid() && !bad.valid() &&
+      codex::newestPointerSlot({old.valid(), old.generation}, {bad.valid(), bad.generation}) == 0,
+      "recover the older slot after a torn write");
+  bad.work_ms = kPaintingMs;
+  bad.seal();
+  expect(!bad.valid(), "reject out of range drafts even with a valid checksum");
+  World restored;
+  restored.storage() = old;
+  const Time future{day.epoch + 3 * 86400};
+  restored.begin(future, 96);
+  expect(restored.memory().events == old.events + 1 && restored.strokes() == progress,
+      "no events backfilled over three days of power loss");
+  for (unsigned i = 0; i < 36; ++i) restored.tick(1000, future, false, false);
+  const auto* done = restored.memory().latest();
+  expect(done && done->seed == first.seed && done->finished == future.epoch &&
+      !restored.memory().draft.seed, "completes the original interrupted drawing once");
+  for (unsigned i = 0; i < 30; ++i) restored.tick(1000, future, false, false);
+  expect(restored.memory().clock_minutes && restored.memory().clock_palette == first.palette,
+      "makes a working clock with palette from the drawing");
+  restored.toggleTimer();
+  expect(restored.timerMs() >= 900000, "personal timer starts");
+  restored.tick(restored.timerMs(), future, false, false);
+  expect(!restored.timerMs(), "timer finishes");
+  World sim;
+  sim.begin({midnight}, 8765);
+  unsigned violations = 0;
+  for (unsigned s = 0; s < 72U * 3600; ++s) {
+    const Time t{midnight + s};
+    sim.tick(1000, t, false, false);
+    if ((sim.action() == A::Sleep) != t.bedtime() ||
+        sim.memory().drawn_today > 3 || sim.action() == A::Listen ||
+        sim.memory().work_ms >= kPaintingMs) ++violations;
+  }
+  expect(!violations && sim.memory().completed >= 3 &&
+      sim.memory().completed <= 9 && !sim.memory().recent(kHistory),
+      "72 hours offline respect sleep, wake, record and autonomous limits");
+  Pixels partial, full, repeat;
+  paint(first, 8, partial);
+  paint(first, 32, full);
+  paint(first, 32, repeat);
+  expect(full == repeat && full != partial, "same recipe reproduces pixels and draft differs");
+  for (unsigned i = 0; i < 512; ++i) {
+    Picture p{i + 1, static_cast<Motif>(i % 3), i % 4, i % 2, 0};
+    paint(p, 32, repeat);
+    expect(repeat != full, "different compositions");
+  }
+  World unknown;
+  unknown.begin({}, 0);
+  unknown.tick(1000, {}, false, false);
+  expect(!unknown.memory().birthday && unknown.action() == A::Hello, "missing RTC isn't 00:00");
+  unknown.tick(500, night, false, false);
+  expect(unknown.action() == A::Sleep && unknown.memory().birthday == night.epoch, "accept clock sync");
 }
 
 void testGcmChunks() {
@@ -598,6 +696,7 @@ void testStressCycles() {
 }  // namespace
 
 int main() {
+  testLife();
   testGcmChunks();
   testAgentReadinessAndToolLeases();
   testAnimations();
