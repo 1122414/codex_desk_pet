@@ -1326,12 +1326,7 @@ String FirmwareApp::standaloneDeviceContext() const {
   context["volume"] = (M5.Speaker.getVolume() * 100U + 127U) / 255U;
   if (const auto* resident = ui_.resident()) {
     context["pet"] = "大肥鱼";
-    context["activity"] = life::activityName(resident->action());
-    context["paintings"] = resident->memory().completed;
-    if (const auto* latest = resident->memory().latest()) context["latest"] = life::title(*latest);
-    auto history = context["recent"].to<JsonArray>();
-    for (unsigned i = 0; i < 4; ++i)
-      if (const auto* entry = resident->memory().recent(i)) history.add(life::eventName(*entry));
+    writeLifeContext(context.as<JsonObject>(), *resident);
   } else context["pet"] = model_.snapshot().selected_pet_id;
   context["unixTime"] = time(nullptr);
   String encoded;

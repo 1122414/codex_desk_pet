@@ -15,6 +15,8 @@
 
 namespace codex::firmware {
 
+void writeLifeContext(JsonObject home, const life::World& resident);
+
 struct DeviceCapabilities {
   bool touch = true;
   bool speaker = true;

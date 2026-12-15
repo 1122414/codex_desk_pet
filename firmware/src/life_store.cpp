@@ -14,9 +14,11 @@ constexpr const char* slots[] = {"/codex-desk/life/home-a.bin", "/codex-desk/lif
 
 bool readSlot(int slot, life::Memory& memory) {
   auto f = SD_MMC.open(slots[slot], FILE_READ);
-  return f && !f.isDirectory() && f.size() == sizeof(memory) &&
-      f.read(reinterpret_cast<std::uint8_t*>(&memory), sizeof(memory)) == sizeof(memory) &&
-      memory.valid();
+  if (!f || f.isDirectory()) return false;
+  const auto bytes = f.size();
+  return (bytes == sizeof(memory) || bytes == life::kLegacySize) &&
+      f.read(reinterpret_cast<std::uint8_t*>(&memory), bytes) == bytes &&
+      memory.restore(bytes);
 }
 }  // namespace
 
@@ -45,7 +47,7 @@ void LifeStore::load(life::World& world, bool mounted) {
 
 void LifeStore::checkpoint(life::World& world, std::uint32_t now, bool available) {
   if (error_ == Error::NoCard || error_ == Error::Folder || error_ == Error::Damaged ||
-      !available || (!world.dirty() && exported_ == world.memory().completed)) return;
+      !available || (!world.dirty() && caughtUp(world.memory()))) return;
   if (last_attempt_ && now - last_attempt_ < (writable() ? 2'000U : 15'000U)) return;
   last_attempt_ = now;
   if (world.dirty()) {
@@ -73,38 +75,60 @@ void LifeStore::checkpoint(life::World& world, std::uint32_t now, bool available
   // export just because another painting finished before the next attempt.
   if (mem.completed > exported_) {
     if (mem.completed - exported_ > life::kAlbum) exported_ = mem.completed - life::kAlbum;
-    const auto* picture = mem.latest(mem.completed - exported_ - 1);
-    error_ = exportPicture(*picture, exported_ + 1);
+    error_ = exportPicture(mem, exported_ + 1, false);
     if (writable()) ++exported_;
+  } else if (series_ < mem.journal.selections / 3) {
+    const auto volumes = (mem.journal.selections + 2) / 3;
+    if (volumes - series_ > life::kPicks / 3) series_ = volumes - life::kPicks / 3;
+    error_ = exportPicture(mem, series_ + 1, true);
+    if (writable()) ++series_;
   }
 }
 
-LifeStore::Error LifeStore::exportPicture(const life::Picture& picture, unsigned number) {
-  // 32 RGB pixels occupy 96 bytes, already a multiple of BMP's row alignment.
+LifeStore::Error LifeStore::exportPicture(const life::Memory& mem, unsigned number, bool panorama) {
+  // Both widths give a multiple of four bytes per row, as required by BMP.
   constexpr int side = life::kSide;
   static_assert(side == 32);
-  constexpr int size = 54 + side * side * 3;
-  std::uint8_t bmp[size] = {'B', 'M', size & 255, size >> 8, 0, 0, 0, 0, 0, 0,
-      54, 0, 0, 0, 40, 0, 0, 0, side, 0, 0, 0, side, 0, 0, 0, 1, 0, 24};
+  const int width = panorama ? 3 * side : side;
+  const std::size_t size = 54 + width * side * 3;
+  auto* bmp = bitmap_;
+  std::memset(bmp, 0, 54);
+  bmp[0] = 'B';
+  bmp[1] = 'M';
+  bmp[2] = size & 255;
+  bmp[3] = size >> 8;
+  bmp[10] = 54;
+  bmp[14] = 40;
+  bmp[18] = width;
+  bmp[22] = side;
+  bmp[26] = 1;
+  bmp[28] = 24;
   life::Pixels pixels;
-  life::paint(picture, side, pixels);
-  for (int y = 0; y < side; ++y) {
-    for (int x = 0; x < side; ++x) {
-      const unsigned c = pixels[(side - 1 - y) * side + x];
-      auto* rgb = bmp + 54 + (y * side + x) * 3;
-      rgb[0] = (c & 31) * 255 / 31;
-      rgb[1] = ((c >> 5) & 63) * 255 / 63;
-      rgb[2] = (c >> 11) * 255 / 31;
+  for (int tile = 0; tile < width / side; ++tile) {
+    const auto* art = panorama ?
+        mem.journal.panel(tile, (mem.journal.selections + 2) / 3 - number) :
+        mem.latest(mem.completed - number);
+    if (!art) return Error::Export;
+    life::paint(*art, side, pixels);
+    for (int y = 0; y < side; ++y) {
+      for (int x = 0; x < side; ++x) {
+        const unsigned c = pixels[(side - 1 - y) * side + x];
+        auto* rgb = bmp + 54 + (y * width + tile * side + x) * 3;
+        rgb[0] = (c & 31) * 255 / 31;
+        rgb[1] = ((c >> 5) & 63) * 255 / 63;
+        rgb[2] = (c >> 11) * 255 / 31;
+      }
     }
   }
   char path[48];
-  snprintf(path, sizeof(path), "%s/art-%02u.bmp", root,
-           static_cast<unsigned>((number - 1) % life::kAlbum + 1));
+  const unsigned capacity = panorama ? life::kPicks / 3 : life::kAlbum;
+  snprintf(path, sizeof(path), "%s/%s-%02u.bmp", root, panorama ? "sea" : "art",
+           (number - 1) % capacity + 1);
   const auto matches = [&]() {
     auto check = SD_MMC.open(path, FILE_READ);
     std::uint8_t chunk[128];
     if (!check || check.size() != size) return false;
-    for (int i = 0; i < size; i += sizeof(chunk)) {
+    for (std::size_t i = 0; i < size; i += sizeof(chunk)) {
       const auto n = std::min<std::size_t>(sizeof(chunk), size - i);
       if (check.read(chunk, n) != n || std::memcmp(chunk, bmp + i, n)) return false;
     }

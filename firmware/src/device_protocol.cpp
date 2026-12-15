@@ -595,6 +595,25 @@ bool DeviceProtocolClient::sendCompanionDecision(
       });
 }
 
+void writeLifeContext(JsonObject home, const life::World& resident) {
+  const auto& mem = resident.memory();
+  home["activity"] = life::activityName(resident.action());
+  home["paintings"] = mem.completed;
+  if (const auto* art = mem.latest()) home["latest"] = life::title(*art);
+  if (mem.journal.selections) {
+    home["project"] = "三天的海";
+    home["selections"] = mem.journal.selections;
+    home["panels"] = mem.journal.panels();
+    const auto color = mem.journal.favoritePalette();
+    constexpr const char* palettes[] = {"晴蓝", "晚霞", "星夜", "青绿"};
+    if (color >= 0) home["palette"] = palettes[color];
+  }
+  if (resident.action() == life::Activity::Read) home["verse"] = life::pageText(mem.page);
+  auto recent = home["recent"].to<JsonArray>();
+  for (unsigned i = 0; i < 4; ++i)
+    if (const auto* e = mem.recent(i)) recent.add(life::eventName(*e));
+}
+
 bool DeviceProtocolClient::sendVoiceStart(const String& mode, const life::World* resident) {
   if (
       mode != "chat" && mode != "command" && mode != "care" &&
@@ -604,13 +623,7 @@ bool DeviceProtocolClient::sendVoiceStart(const String& mode, const life::World*
       [&mode, resident](JsonObject payload) {
         payload["mode"] = mode;
         if (mode != "phone" || !resident) return;
-        auto home = payload["home"].to<JsonObject>();
-        home["activity"] = life::activityName(resident->action());
-        home["paintings"] = resident->memory().completed;
-        if (const auto* art = resident->memory().latest()) home["latest"] = life::title(*art);
-        auto recent = home["recent"].to<JsonArray>();
-        for (unsigned i = 0; i < 4; ++i)
-          if (const auto* e = resident->memory().recent(i)) recent.add(life::eventName(*e));
+        writeLifeContext(payload["home"].to<JsonObject>(), *resident);
       });
 }
 

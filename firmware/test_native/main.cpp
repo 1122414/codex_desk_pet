@@ -219,6 +219,117 @@ void testLifeStore() {
          "two damaged slots are preserved");
 }
 
+void testLifeJournal() {
+  using namespace codex::life;
+  using codex::firmware::LifeStore;
+  constexpr Time first{2'000'000'000};
+  // Exact old little-endian LIF1 record. CRC independently computed with zlib.
+  std::array<std::uint32_t, kLegacySize / 4> legacy{};
+  legacy[0] = 0x3146494c;
+  legacy[1] = 21;
+  legacy[2] = 101;
+  legacy[3] = first.epoch;
+  legacy[7] = 2;
+  legacy[11] = 25;
+  legacy[19] = 42;
+  legacy[23] = first.epoch;
+  legacy[24] = 43;
+  legacy[25] = 2;
+  legacy[28] = first.epoch + 300;
+  legacy.back() = 0x86254985;
+  const auto* bytes = reinterpret_cast<const std::uint8_t*>(legacy.data());
+  SD_MMC = {};
+  auto& file = SD_MMC.files["/codex-desk/life/home-a.bin"];
+  file.assign(bytes, bytes + kLegacySize);
+  file[190] ^= 1;
+  LifeStore broken;
+  World empty;
+  broken.load(empty, true);
+  expect(broken.error() == LifeStore::Error::Damaged, "a legacy CRC failure is not a blank first boot");
+  file[190] ^= 1;
+  LifeStore store;
+  World world;
+  store.load(world, true);
+  expect(store.committed() == 21 && world.memory().valid() && world.memory().completed == 2,
+         "imports a real LIF1 layout without altering its generation");
+  world.begin({first.epoch + 600}, 999);
+  auto& m = world.storage();
+  const auto& j = m.journal;
+  expect(m.random == 101 && m.birthday == first.epoch && m.clock_minutes == 25 &&
+      j.days == 1 && j.selections == 1 && j.panel(0)->seed == 42 &&
+      j.entry()->paintings == 2 && j.entry()->pages == 0 && !j.panel(1),
+      "only known paintings are recovered, same date never earns two panels");
+  world.invite(Activity::Gallery);
+  expect(!world.hasGallery() && world.action() != Activity::Gallery, "a blank gallery is not shown");
+  expect(std::string(eventName({0, 10})) == "完成了一幅画", "old event meanings survive new rooms");
+  // Jump over unpowered days. The chapter needs two more real painting dates.
+  auto create = [&](unsigned day) {
+    const Time t{first.epoch + day * 86400};
+    world.tick(1000, t, false, false);
+    world.invite(Activity::Sketch);
+    for (unsigned i = 0; i < 40; ++i) world.tick(1000, t, false, false);
+  };
+  create(3);
+  expect(j.days == 2 && j.panels() == 2 && !j.panel(2) && !j.entry(2),
+         "offline days add no milestones");
+  create(4);
+  expect(j.panels() == 3 && j.panel(2) && j.panel(0)->motif != j.panel(1)->motif &&
+      j.panel(1)->motif != j.panel(2)->motif && j.panel(0)->motif != j.panel(2)->motif,
+      "three active days choose complementary motifs for a panorama");
+  for (int i = 0; i < 12; ++i) world.tick(1000, {first.epoch + 4 * 86400}, false, false);
+  expect(world.hasGallery() && world.action() == Activity::Gallery &&
+         std::string(eventName(*m.recent())) == "在阁楼看展", "she opens the loft herself after three real selections");
+  for (int i = 0; i < 5; ++i) store.checkpoint(world, 100 + 3000 * i, true);
+  const auto& sea = SD_MMC.files.at("/codex-desk/life/sea-01.bmp");
+  expect(store.caughtUp(m) && store.series() == 1 && sea.size() == 9270 && sea[18] == 96 &&
+         sea[22] == 32, "a three-day project becomes a verified 96 by 32 BMP");
+  bool same = true;
+  for (int i = 0; i < 3; ++i) {
+    const auto& bmp = SD_MMC.files.at(i == 0 ? "/codex-desk/life/art-01.bmp" :
+        i == 1 ? "/codex-desk/life/art-03.bmp" : "/codex-desk/life/art-04.bmp");
+    for (int y = 0; y < 32; ++y)
+      same &= std::memcmp(&sea[54 + y * 288 + i * 96], &bmp[54 + y * 96], 96) == 0;
+  }
+  expect(same, "every row matches the three selected artworks in chronological order");
+  World later;
+  LifeStore restart;
+  restart.load(later, true);
+  expect(later.memory().valid() && later.memory().journal.selections == 3 &&
+         later.memory().journal.panel(0)->seed == 42, "newer journal wins over LIF1 on reboot");
+  create(5);
+  expect(j.panels() == 1 && j.panels(1) == 3 && j.panel(0, 1)->seed == 42,
+         "a new volume retains the previous three panels");
+  for (unsigned day = 6; day <= 62; ++day) create(day);
+  for (int i = 0; i < 55; ++i) store.checkpoint(world, 50'000 + 3000 * i, true);
+  expect(j.days == 61 && j.selections == 61 && j.panels() == 1 && j.panels(5) == 3 &&
+         !j.panels(6) && !j.entry(kDiaryDays) && !j.pick(kPicks) && !m.latest(kAlbum) &&
+         store.caughtUp(m) && m.valid(), "bounded journals, artworks and volumes survive wraparound");
+
+  Journal preferences;
+  auto p = *j.panel(0);
+  p.palette = 3;
+  preferences.collect(p, 100);
+  expect(preferences.favoritePalette() < 0, "one painting cannot establish a taste");
+  preferences.collect(p, 101);
+  expect(preferences.favoritePalette() == 3, "repeated daily selections establish a taste");
+  p.palette = 2;
+  preferences.collect(p, 102);
+  preferences.collect(p, 103);
+  expect(preferences.favoritePalette() < 0 && !preferences.open(100), "ties and clock rollback are handled");
+
+  World power;
+  power.begin(first, 3);
+  power.invite(Activity::Sketch);
+  for (int i = 0; i < 6; ++i) power.tick(1000, first, false, false);
+  const auto draft = power.memory().draft.seed;
+  for (int i = 0; i < 180; ++i) power.tick(1000, first, false, false, true);
+  expect(power.action() == Activity::Rest && power.memory().work_ms == 6000,
+         "the board can conserve energy without losing a draft");
+  for (int i = 0; i < 8; ++i) power.tick(1000, first, false, false);
+  expect(power.action() == Activity::Sketch && power.memory().draft.seed == draft &&
+         power.memory().work_ms > 6000, "charging resumes the same draft");
+}
+
 void testGcmChunks() {
   codex::GcmChunkBuffers buffers;
   for (const std::size_t size : {1U, 15U, 16U, 17U, 4095U, 4096U, 4097U, 8193U, 524288U}) {
@@ -789,6 +900,7 @@ int main() {
   testUsbBackpressure();
   testLife();
   testLifeStore();
+  testLifeJournal();
   testGcmChunks();
   testAgentReadinessAndToolLeases();
   testAnimations();

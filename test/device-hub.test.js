@@ -48,6 +48,7 @@ test("standalone agent provisioning is encrypted USB-only and projects no creden
       received.push(command);
       if (command.command === "agent.status") return { lifeSaved: true, lifePose: 3, lifeRoom: -2,
         lifeActivity: "画画", lifeStoreError: 0, lifeCommitted: 8, lifeDmaBlock: 9836,
+        lifePanel: { seed: 22, motif: 2, palette: 1, stars: 0, finished: 1800000000, secret: "strip" },
         lifeClock: "wrong", lifeExtra: "untrusted", deepseekApiKey: "hidden" };
       return { enabled: true, configured: true, deepseekApiKey: "do-not-return", context: "private-context" };
     } });
@@ -61,7 +62,8 @@ test("standalone agent provisioning is encrypted USB-only and projects no creden
   assert.equal(wire.join("\n").includes("test-deepseek-secret"), false);
   assert.equal(wire.join("\n").includes("test-speech-secret"), false);
   assert.deepEqual(await hub.standaloneAgentCommand("tab5-agent", "agent.status"),
-    { lifeSaved: true, lifePose: 3, lifeActivity: "画画", lifeStoreError: 0, lifeCommitted: 8, lifeDmaBlock: 9836 });
+    { lifeSaved: true, lifePose: 3, lifeActivity: "画画", lifeStoreError: 0, lifeCommitted: 8, lifeDmaBlock: 9836,
+      lifePanel: { seed: 22, motif: 2, palette: 1, stars: 0, finished: 1800000000 } });
   device.close();
   await assert.rejects(() => hub.standaloneAgentCommand("tab5-agent", "agent.status"), /USB/);
 });

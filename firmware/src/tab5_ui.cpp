@@ -591,8 +591,11 @@ UiAction Tab5Ui::poll(
     const bool music = snapshot.bridge_connected && snapshot.assistant.media.status == "playing";
     const bool interrupted = phone_call_active_ || voice_recording_ || snapshot.approval.present ||
         snapshot.companion.awaitingConfirmation() || snapshot.assistant.event.present;
+    const auto level = snapshot.telemetry.battery_percent;
+    const bool low_battery = level > 0 && level <= 12 && !snapshot.telemetry.charging;
     room_->update(now_ms, {static_cast<std::uint32_t>(utc), offset}, music, interrupted,
-                 pet_store_->available() && !pet_store_->transferActive() && !camera_busy_);
+                  pet_store_->available() && !pet_store_->transferActive() && !camera_busy_,
+                  low_battery);
   }
   return pollTouch(snapshot, now_ms, paired);
 }
@@ -607,7 +610,7 @@ void Tab5Ui::render(
       !snapshot.approval.present && !snapshot.companion.awaitingConfirmation() &&
       !snapshot.assistant.event.present) {
     const auto dirty = room_->draw(canvas_, now_ms, !room_drawn_ || !normal_screen_rendered_);
-    if (dirty.width > kRegionBufferWidth) canvas_.pushSprite(0, 0);
+    if (dirty.width && (!region_pixels_ || dirty.width > kRegionBufferWidth)) canvas_.pushSprite(0, 0);
     else if (dirty.width) pushCanvasRegion(dirty);
     room_drawn_ = true;
     normal_screen_rendered_ = true;

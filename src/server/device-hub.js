@@ -825,14 +825,22 @@ export class DeviceHub extends EventEmitter {
     }
     if (Number.isSafeInteger(result.completedTurns) && result.completedTurns >= 0) safe.completedTurns = result.completedTurns;
     if (command === "agent.status") {
-      for (const name of ["lifeReady", "lifeSaved", "lifeVisible"]) {
+      for (const name of ["lifeReady", "lifeSaved", "lifeVisible", "lifeAway"]) {
         if (typeof result[name] === "boolean") safe[name] = result[name];
       }
       for (const name of ["lifeArt", "lifeExported", "lifeRows", "lifeGeneration", "lifeFrames",
-        "lifeStoreError", "lifeCommitted", "lifeDmaBlock",
+        "lifeStoreError", "lifeCommitted", "lifeDmaBlock", "lifeDays", "lifeSelections", "lifeSeries", "lifePage",
         "lifePose", "lifeRoom", "lifeView", "lifeClock", "lifeTimer", "lifeX", "lifeY", "lifeHour", "lifeDecodeErrors"]) {
         if (Number.isSafeInteger(result[name]) && result[name] >= 0 && result[name] <= 0xffffffff)
           safe[name] = result[name];
+      }
+      if (result.lifePanel && typeof result.lifePanel === "object") {
+        const { seed, motif, palette, stars, finished } = result.lifePanel;
+        const bounded = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
+        if (bounded(seed, 1, 0xffffffff) && bounded(motif, 0, 2) && bounded(palette, 0, 3) &&
+            bounded(stars, 0, 1) && bounded(finished, 1_700_000_001, 0xffffffff)) {
+          safe.lifePanel = { seed, motif, palette, stars, finished };
+        }
       }
       if (typeof result.lifeActivity === "string" && /^[\u4e00-\u9fff]{2,6}$/u.test(result.lifeActivity)) safe.lifeActivity = result.lifeActivity;
     }

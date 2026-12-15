@@ -7,7 +7,7 @@
 namespace codex::life {
 
 enum class Activity : std::uint8_t {
-  Hello, Window, Sketch, Exhibit, Read, Listen, Rest, Sleep, Wake, Build, Count
+  Hello, Window, Sketch, Exhibit, Read, Listen, Rest, Sleep, Wake, Build, Gallery, Count
 };
 enum class Reaction : std::uint8_t { None, Wave, Ouch, Pout, Pat, Sleepy };
 enum class Motif : std::uint32_t { Whale, Sail, Beacon, Count };
@@ -16,9 +16,11 @@ constexpr int kSide = 32;
 constexpr unsigned kLayers = 4;
 constexpr std::uint32_t kStrokeMs = 1'250;
 constexpr std::uint32_t kPaintingMs = kLayers * 8 * kStrokeMs;
-constexpr std::uint32_t kUnknownTime = 0;
 constexpr std::size_t kHistory = 24;
 constexpr std::size_t kAlbum = 48;
+constexpr std::size_t kDiaryDays = 30;
+constexpr std::size_t kPicks = 18;
+constexpr std::size_t kLegacySize = 1232;
 
 struct Picture {
   std::uint32_t seed = 0;
@@ -38,10 +40,35 @@ struct Event {
   std::uint32_t code = 0;
 };
 
+struct Day {
+  std::uint32_t date = 0;
+  std::uint32_t paintings = 0;
+  std::uint32_t pages = 0;
+  std::uint32_t listens = 0;
+  std::uint32_t naps = 0;
+  std::uint32_t visits = 0;
+};
+
+struct Journal {
+  std::uint32_t days = 0;
+  std::uint32_t selections = 0;
+  std::uint32_t selected_day = 0;
+  std::array<Day, kDiaryDays> entries{};
+  std::array<Picture, kPicks> picks{};
+
+  Day* open(std::uint32_t date);
+  const Day* entry(unsigned ago = 0) const;
+  void collect(const Picture& art, std::uint32_t date);
+  const Picture* pick(unsigned ago = 0) const;
+  unsigned panels(unsigned volume_ago = 0) const;
+  const Picture* panel(unsigned index, unsigned volume_ago = 0) const;
+  int favoritePalette() const;
+};
+
 // Fixed-width, little-endian on Tab5. Increment the format before changing fields.
 // Recipes, not paths or executable code, travel with the resident.
 struct Memory {
-  std::uint32_t format = 0x3146494c;  // LIF1
+  std::uint32_t format = 0x3246494c;  // LIF2
   std::uint32_t generation = 0;
   std::uint32_t random = 0;
   std::uint32_t birthday = 0;
@@ -58,8 +85,10 @@ struct Memory {
   Picture draft{};
   std::array<Picture, kAlbum> paintings{};
   std::array<Event, kHistory> history{};
+  Journal journal{};
   std::uint32_t checksum = 0;
 
+  bool restore(std::size_t size);
   void seal();
   bool valid() const;
   const Picture* latest(unsigned ago = 0) const;
@@ -79,7 +108,8 @@ struct Time {
 class World {
  public:
   void begin(Time time, std::uint32_t entropy);
-  void tick(std::uint32_t elapsed_ms, Time time, bool music_playing, bool interrupted);
+  void tick(std::uint32_t elapsed_ms, Time time, bool music_playing, bool interrupted,
+            bool low_battery = false);
   void touch(bool pat = false);
   void invite(Activity action);
   void toggleTimer();
@@ -94,11 +124,14 @@ class World {
   void saved() { dirty_ = false; }
   const char* bubble() const;
   bool inStudio() const;
+  bool hasGallery() const { return memory_.journal.selections >= 3; }
   bool sleeping() const { return action_ == Activity::Sleep || action_ == Activity::Rest; }
 
  private:
   void enter(Activity next);
   void decide();
+  void turnPage();
+  Motif chooseMotif();
   void note(unsigned code);
   std::uint32_t roll();
   void say(const char* line, unsigned duration = 4'500);
@@ -116,6 +149,7 @@ class World {
   unsigned energy_ = 8;
   const char* line_ = "";
   bool music_playing_ = false;
+  bool conserving_ = false;
   bool dirty_ = false;
 };
 

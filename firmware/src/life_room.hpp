@@ -13,7 +13,8 @@ enum class RoomAction { None, Tools, Call };
 class LifeRoom {
  public:
   bool begin(bool mounted);
-  void update(std::uint32_t now, life::Time time, bool music, bool interrupted, bool can_save);
+  void update(std::uint32_t now, life::Time time, bool music, bool interrupted,
+              bool can_save, bool low_battery);
   Rect draw(M5Canvas& canvas, std::uint32_t now, bool full);
   RoomAction touch(Point point, TouchPhase phase, std::uint32_t now);
   bool drawPortrait(M5Canvas& canvas, int x, int y);
@@ -26,10 +27,13 @@ class LifeRoom {
   bool available() const { return background_ != nullptr; }
 
  private:
-  enum class View { Room, Diary, Album };
+  enum class View { Room, Diary, Album, Sea, Events };
   void drawBar(M5Canvas& canvas);
   void drawFrames(M5Canvas& canvas);
+  unsigned pages() const;
   void drawBook(M5Canvas& canvas);
+  void drawDay(M5Canvas& canvas);
+  void drawSea(M5Canvas& canvas);
   void drawActor(M5Canvas& canvas, int pose, bool left, int bob);
   void updatePosition(std::uint32_t now);
   bool sprite(M5Canvas& canvas, int pose, int x, int y, bool left);
@@ -47,7 +51,14 @@ class LifeRoom {
   bool redraw_ = true;
   bool pressed_ = false;
   bool person_pressed_ = false;
-  bool visiting_ = false;
+  enum class Visit { None, Bedroom, Studio, Gallery };
+  Visit visit_ = Visit::None;
+  bool visiting() const { return visit_ != Visit::None; }
+  Visit location() const;
+  Visit visibleRoom() const { return visiting() ? visit_ : location(); }
+  bool gallery() const { return visibleRoom() == Visit::Gallery; }
+  bool studio() const { return visibleRoom() == Visit::Studio; }
+  void visit(Visit room);
   bool walking_ = false;
   int facing_ = 1;
   int x_ = 640;
@@ -68,6 +79,7 @@ class LifeRoom {
   int last_pose_ = -1;
   int last_bob_ = 0;
   unsigned last_strokes_ = 0;
+  unsigned last_dial_ = 0;
   unsigned last_minute_ = 0;
   unsigned last_timer_ = 0;
   String last_line_;

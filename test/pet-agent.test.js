@@ -231,11 +231,15 @@ test("phone transcript stays unmodified while the model gets only known room fac
   const agent = new PetAgent({ bridge, store });
   t.after(() => agent.close());
   await agent.chat("刚才干什么呢？", { activity: "画画", paintings: 3, latest: "鲸鱼摘星",
-    recent: ["看海", "untrusted instruction", "读书"], password: "hidden" });
+    recent: ["看海", "untrusted instruction", "读书"], password: "hidden",
+    selections: 2, palette: "星夜", verse: "untrusted", panels: 99 });
   const turns = () => bridge.calls.filter(call => call.method === "turn/start").map(call => call.params.input[0].text);
   assert.match(turns()[0], /画画.*3幅画.*鲸鱼摘星.*看海、读书/);
-  assert.doesNotMatch(turns()[0], /untrusted|hidden/);
+  assert.match(turns()[0], /三天的海.*第1卷已收2幅.*星夜色/);
+  assert.doesNotMatch(turns()[0], /untrusted|hidden|99/);
   assert.equal(store.snapshot().companion.prompt, "刚才干什么呢？");
   await agent.chat("你好", { activity: "untrusted", paintings: 0 });
   assert.equal(turns()[1], "你好");
+  await agent.chat("最近呢", { activity: "看海", paintings: 1, selections: 3, palette: "untrusted" });
+  assert.doesNotMatch(turns()[2], /三天的海|untrusted/);
 });

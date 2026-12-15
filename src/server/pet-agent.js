@@ -49,8 +49,8 @@ function publicInteraction(interaction) {
   } : null;
 }
 
-const activities = ["打招呼", "看海", "画画", "欣赏新画", "读书", "听歌", "打盹", "睡觉", "伸懒腰", "做小钟"];
-const events = [...activities, "完成了一幅画", "做好了自己的小钟", "专注计时结束", "你来打了个招呼", "你摸了摸我的头"];
+const activities = ["打招呼", "看海", "画画", "欣赏新画", "读书", "听歌", "打盹", "睡觉", "伸懒腰", "做小钟", "看展"];
+const events = [...activities, "完成了一幅画", "做好了自己的小钟", "专注计时结束", "你来打了个招呼", "你摸了摸我的头", "在阁楼看展"];
 const titles = ["守夜的光", "白塔来信", "星海夜航", "顺风的小船", "鲸鱼摘星", "蓝鲸的午后"];
 
 // Never put arbitrary device-supplied text into the model context or UI transcript.
@@ -59,6 +59,14 @@ function withHomeContext(prompt, home) {
       home.paintings < 0 || home.paintings > 0xffffffff) return prompt;
   const facts = [`接通前在${home.activity}`, `已完成${home.paintings}幅画`];
   if (home.paintings && titles.includes(home.latest)) facts.push(`最近一幅《${home.latest}》`);
+  if (Number.isSafeInteger(home.selections) && home.selections > 0 && home.selections <= home.paintings) {
+    const volume = Math.ceil(home.selections / 3);
+    const panels = (home.selections - 1) % 3 + 1;
+    facts.push(`《三天的海》每天收当天第一幅，第${volume}卷已收${panels}幅，共需3幅`);
+    if (home.selections >= 2 && ["晴蓝", "晚霞", "星夜", "青绿"].includes(home.palette)) {
+      facts.push(`最近入选的画常用${home.palette}色`);
+    }
+  }
   if (Array.isArray(home.recent)) {
     const recent = home.recent.slice(0, 4).filter(value => events.includes(value));
     if (recent.length) facts.push(`近况从新到旧为${recent.join("、")}`);

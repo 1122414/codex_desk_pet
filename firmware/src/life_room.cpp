@@ -18,6 +18,7 @@ using A = life::Activity;
 using R = life::Reaction;
 constexpr Rect screen{0, 0, 1280, 720};
 constexpr Rect clock_button{20, 18, 196, 58};
+constexpr Rect loft_button{646, 18, 114, 58};
 constexpr Rect room_button{770, 18, 114, 58};
 constexpr Rect diary_button{894, 18, 114, 58};
 constexpr Rect call_button{1018, 18, 114, 58};
@@ -26,6 +27,9 @@ constexpr Rect close_button{1004, 106, 132, 60};
 constexpr Rect previous{160, 545, 148, 64};
 constexpr Rect next{972, 545, 148, 64};
 constexpr Rect book_tab{526, 548, 228, 58};
+constexpr Rect events_tab{326, 548, 180, 58};
+constexpr Rect sea_tab{774, 548, 180, 58};
+constexpr Rect pin{129, 235, 89, 89};
 constexpr Rect frame{307, 162, 180, 180};
 constexpr int frame_step = 245;
 constexpr std::uint16_t ink = 0x21c9;
@@ -76,13 +80,13 @@ int poseFor(const life::World& world, bool walking, unsigned now) {
   switch (world.action()) {
     case A::Sleep: case A::Rest: return 6;
     case A::Wake: return 15;
-    case A::Window: return 2;
+    case A::Window: case A::Gallery: return 2;
     case A::Listen: return now / 1900 % 2 ? 3 : 12;
     case A::Sketch: case A::Build: return now / 1100 % 2 ? 4 : 13;
     case A::Read: return now % 7200 < 1200 ? 17 : 16;
     case A::Exhibit: {
       const auto* art = world.memory().latest();
-      if (art && art->motif == life::Motif::Whale) return art->stars ? 14 : 5;
+      if (art) return art->stars ? 14 : 5;
       return 0;
     }
     default: return 0;
@@ -126,7 +130,8 @@ bool LifeRoom::begin(bool mounted) {
 #endif
 }
 
-void LifeRoom::update(std::uint32_t now, life::Time time, bool music, bool interrupted, bool can_save) {
+void LifeRoom::update(std::uint32_t now, life::Time time, bool music, bool interrupted,
+                      bool can_save, bool low_battery) {
   if (!available()) return;
   time_ = time;
   if (!started_) {
@@ -143,10 +148,32 @@ void LifeRoom::update(std::uint32_t now, life::Time time, bool music, bool inter
   }
   hint_ms_ -= std::min(hint_ms_, elapsed);
   const auto was_saved = store_.writable();
-  world_.tick(elapsed, time, music, interrupted || person_pressed_ || view_ != View::Room);
+  const auto before = world_.memory().completed;
+  world_.tick(elapsed, time, music, interrupted || person_pressed_, low_battery);
+  if (view_ == View::Album && before && before != world_.memory().completed) {
+    // Keep the open page still when she finishes something in the background.
+    if (index_ + 1 < pages()) ++index_;
+    redraw_ = true;
+  }
   if (!interrupted) store_.checkpoint(world_, now, can_save);
   if (was_saved != store_.writable()) redraw_ = true;
-  if (!time.bedtime()) visiting_ = false;
+  if (visit_ == location()) visit(Visit::None);
+}
+
+LifeRoom::Visit LifeRoom::location() const {
+  if (world_.action() == A::Gallery) return Visit::Gallery;
+  return world_.inStudio() ? Visit::Studio : Visit::Bedroom;
+}
+
+void LifeRoom::visit(Visit room) {
+  visit_ = room == location() ? Visit::None : room;
+  hint_ms_ = 0;
+  redraw_ = true;
+  if (!visiting()) return;
+  if (world_.sleeping()) showHint("她在休息，房间里静悄悄的。");
+  else if (room == Visit::Studio) showHint("她在别处。点画架，可以邀她来画画。");
+  else if (room == Visit::Gallery) showHint("点长卷，看看它是哪几天画的。");
+  else showHint("她正忙着呢。点「找她」去看看。");
 }
 
 void LifeRoom::showHint(const char* text) {
@@ -167,13 +194,13 @@ RoomAction LifeRoom::touch(Point point, TouchPhase phase, std::uint32_t now) {
   hint_ms_ = 0;
   if (view_ != View::Room) {
     redraw_ = true;
-    const auto total = view_ == View::Album ? std::min<unsigned>(world_.memory().completed, life::kAlbum) :
-        (std::min<unsigned>(world_.memory().events, life::kHistory) + 5) / 6;
     if (close_button.contains(point)) view_ = View::Room;
-    else if (book_tab.contains(point)) {
-      view_ = view_ == View::Album ? View::Diary : View::Album;
+    else if (book_tab.contains(point) || events_tab.contains(point) || sea_tab.contains(point)) {
+      const auto target = book_tab.contains(point) ? View::Album :
+          events_tab.contains(point) ? View::Events : View::Sea;
+      view_ = view_ == target ? View::Diary : target;
       index_ = 0;
-    } else if (previous.contains(point) && index_ + 1 < total) ++index_;
+    } else if (previous.contains(point) && index_ + 1 < pages()) ++index_;
     else if (next.contains(point) && index_) --index_;
     return RoomAction::None;
   }
@@ -187,13 +214,22 @@ RoomAction LifeRoom::touch(Point point, TouchPhase phase, std::uint32_t now) {
     index_ = 0;
     redraw_ = true;
   } else if (room_button.contains(point)) {
-    if (time_.bedtime()) visiting_ = !visiting_;
-    else world_.invite(world_.inStudio() ? A::Window : A::Sketch);
+    visit(visiting() ? Visit::None : studio() ? Visit::Bedroom : Visit::Studio);
+  } else if (world_.hasGallery() && loft_button.contains(point)) {
+    visit(gallery() ? Visit::Bedroom : Visit::Gallery);
+  } else if (!gallery() && !studio() && pin.contains(point) &&
+             world_.memory().journal.selections) {
+    view_ = View::Sea;
+    index_ = 0;
     redraw_ = true;
-  } else if (!visiting_ && std::abs(point.x - x_) < 119 &&
+  } else if (!visiting() && std::abs(point.x - x_) < 119 &&
              point.y >= y_ - 246 && point.y < y_ + 10) {
     person_pressed_ = true;
-  } else if (world_.inStudio() || visiting_) {
+  } else if (gallery()) {
+    view_ = View::Sea;
+    index_ = world_.memory().journal.panels() == 3 ? 0 : 1;
+    redraw_ = true;
+  } else if (studio()) {
     for (unsigned i = 0; i < 3; ++i) {
       if (std::abs(point.x - (frame.x + static_cast<int>(i) * frame_step + 90)) < 108 &&
           point.y > 140 && point.y < 360) {
@@ -205,13 +241,17 @@ RoomAction LifeRoom::touch(Point point, TouchPhase phase, std::uint32_t now) {
         return RoomAction::None;
       }
     }
-    if (!visiting_) world_.invite(A::Sketch);
+    if (point.x > 1020 && point.y > 304) {
+      if (world_.sleeping()) showHint("等她醒来再画吧。");
+      else world_.invite(A::Sketch);
+    } else showHint("点墙上的画框，或者右边的画架。");
   } else if (point.x < 305 && point.y > 315) world_.invite(A::Rest);
   else if (point.x > 925 && point.x < 1030 && point.y > 310 && point.y < 425) world_.invite(A::Listen);
   else if (point.x > 1030 && point.y > 300) world_.invite(A::Sketch);
   else if (point.x >= 698 && point.x < 830 && point.y > 330 && point.y < 445) world_.invite(A::Read);
   else if (point.x > 415 && point.x < 855 && point.y < 440) world_.invite(A::Window);
   else showHint("摸摸头，或点窗户、床、书和画本。");
+  if (visit_ == location()) visit(Visit::None);
   return RoomAction::None;
 }
 
@@ -219,11 +259,12 @@ void LifeRoom::updatePosition(std::uint32_t now) {
   int tx = 640, ty = 638;
   switch (world_.action()) {
     case A::Window: tx = 630; ty = 523; break;
-    case A::Sketch: case A::Build: tx = 846; ty = 666; break;
+    case A::Sketch: case A::Build: tx = 730; ty = 666; break;
     case A::Read: tx = 423; ty = 625; break;
     case A::Sleep: case A::Rest: case A::Wake: tx = 138; ty = 475; break;
     case A::Listen: tx = 876; ty = 626; break;
     case A::Exhibit: ty = 669; break;
+    case A::Gallery: tx = 638; ty = 660; break;
     default: break;
   }
   if (last_pose_ < 0 || last_activity_ == A::Count || (world_.sleeping() && time_.bedtime())) {
@@ -253,7 +294,8 @@ bool LifeRoom::sprite(M5Canvas& c, int pose, int x, int y, bool left) {
     data = mirror_;
   }
   c.setSwapBytes(true);
-  c.pushImage(x, y, side, side, data, 0xf81f);
+  // A plain int selects M5GFX's RGB888 conversion instead of the RGB565 key.
+  c.pushImage(x, y, side, side, data, std::uint16_t{0xf81f});
   c.setSwapBytes(false);
   return true;
 }
@@ -272,19 +314,40 @@ void LifeRoom::artwork(M5Canvas& c, const life::Picture& art, int x, int y, int 
 
 void LifeRoom::drawFrames(M5Canvas& c) {
   const auto& mem = world_.memory();
-  if (world_.inStudio() || visiting_) {
+  if (gallery()) {
+    const auto volume = mem.journal.panels() == 3 ? 0 : 1;
+    for (unsigned i = 0; i < 3; ++i) {
+      if (const auto* piece = mem.journal.panel(i, volume))
+        artwork(c, *piece, 357 + 206 * i, 200, 5);
+    }
+  } else if (studio()) {
     for (int i = 0; i < 3; ++i) {
       if (const auto* picture = mem.latest(i))
         artwork(c, *picture, frame.x + frame_step * i + 10, frame.y + 10, 5);
     }
-    if (world_.action() == A::Sketch) {
+    if (!visiting() && world_.action() == A::Sketch) {
+      c.fillEllipse(497, 649, 110, 11, 0x9b67);
+      c.fillTriangle(424, 602, 445, 602, 414, 653, wood);
+      c.fillTriangle(549, 602, 570, 602, 580, 653, wood);
       c.fillRoundRect(401, 407, 192, 212, 9, wood);
       c.fillRoundRect(405, 411, 184, 204, 6, ivory);
       artwork(c, mem.draft, 417, 422, 5, world_.strokes());
       label(c, 497, 600, title(mem.draft), ink, true);
+    } else if (world_.action() == A::Build) {
+      const auto* art = mem.latest();
+      c.fillCircle(493, 540, 86, wood);
+      c.fillCircle(493, 540, 77, clock_colors[art->palette]);
+      c.fillCircle(493, 540, 65, ivory);
+      c.fillRect(489, 494, 8, 49, ink);
+      c.fillRect(491, 536, 36, 8, ink);
+      c.fillCircle(493, 540, 8, wood);
+      for (unsigned i = 0; i < 12 && i <= world_.age() / 1500; ++i) {
+        static constexpr int dx[] = {0,28,48,55,48,28,0,-28,-48,-55,-48,-28};
+        c.fillCircle(493 + dx[i], 540 - dx[(i + 3) % 12], 3, teal);
+      }
     }
-  } else if (const auto* latest = mem.latest()) {
-    artwork(c, *latest, 141, 247, 2);
+  } else if (const auto* pinned = mem.journal.pick()) {
+    artwork(c, *pinned, 141, 247, 2);
   }
 }
 
@@ -300,11 +363,81 @@ void LifeRoom::drawBar(M5Canvas& c) {
     text += "  |  " + String(m.clock_minutes) + "分";
   }
   button(c, clock_button, text, m.clock_minutes ? clock_colors[m.clock_palette] : ink);
-  button(c, room_button, world_.inStudio() || visiting_ ? "卧室" : "画室", ivory, ink);
+  if (world_.hasGallery()) button(c, loft_button, gallery() ? "卧室" : "阁楼", wood);
+  button(c, room_button, visiting() ? "找她" : studio() ? "卧室" : "画室", ivory, ink);
   button(c, diary_button, "手记");
   button(c, call_button, "聊聊");
   button(c, tool_button, "工具");
   if (!store_.writable()) button(c, {230,18,152,58}, "临时生活", wood);
+}
+
+unsigned LifeRoom::pages() const {
+  const auto& mem = world_.memory();
+  switch (view_) {
+    case View::Album: return std::min<unsigned>(mem.completed, life::kAlbum);
+    case View::Diary: return std::min<unsigned>(mem.journal.days, life::kDiaryDays);
+    case View::Sea: return std::min<unsigned>((mem.journal.selections + 2) / 3, life::kPicks / 3);
+    case View::Events: return (std::min<unsigned>(mem.events, life::kHistory) + 5) / 6;
+    default: return 0;
+  }
+}
+
+void LifeRoom::drawDay(M5Canvas& c) {
+  const auto& mem = world_.memory();
+  const auto* day = mem.journal.entry(index_);
+  if (!day) {
+    label(c, 640, 340, "等时钟对好，再记下今天的事。", ink);
+    return;
+  }
+  const auto date = dateText(day->date * 86400, 0, true).substring(0, 5);
+  label(c, 302, 242, date, wood);
+  label(c, 302, 286, String("第 ") + (mem.journal.days - index_) + " 页", teal);
+  c.drawFastVLine(422, 216, 288, 0xdc72);
+  const life::Picture* chosen = nullptr;
+  for (unsigned i = 0; const auto* p = mem.journal.pick(i); ++i) {
+    if (life::Time{p->finished, time_.offset_minutes}.local() / 86400 == day->date) {
+      chosen = p;
+      break;
+    }
+  }
+  if (chosen) {
+    artwork(c, *chosen, 238, 336, 4);
+    label(c, 302, 487, title(*chosen), ink, true);
+  }
+  int y = 234;
+  const auto write = [&](const String& text) {
+    label(c, 774, y, text, ink);
+    c.drawFastHLine(480, y + 26, 588, 0xe5f4);
+    y += 57;
+  };
+  if (day->paintings) {
+    write(String("画了 ") + day->paintings + " 幅画。");
+    if (chosen) write(String("留给长卷的是《") + title(*chosen) + "》。");
+  } else if (!index_ && mem.draft.seed) write("画还没画完，我把草稿收好了。");
+  if (day->pages) write(String("在窗边翻了 ") + day->pages + " 页小诗。");
+  if (day->listens) write("听歌的时候，想到了星星。");
+  if (day->visits) write("你也来过我的房间。");
+  else if (day->naps) write("在床上打了个盹。");
+  if (y == 234) write("这一页还空着。");
+}
+
+void LifeRoom::drawSea(M5Canvas& c) {
+  const auto& book = world_.memory().journal;
+  const auto count = book.panels(index_);
+  if (count) label(c, 783, 137, String("第 ") + ((book.selections + 2) / 3 - index_) + " 卷", wood);
+  for (unsigned i = 0; i < 3; ++i) {
+    const int x = 228 + 300 * i;
+    c.fillRoundRect(x - 8, 206, 240, 240, 8, 0xe5f4);
+    if (const auto* p = book.panel(i, index_)) {
+      artwork(c, *p, x, 214, 7);
+      label(c, x + 112, 470, String(title(*p)) + "  " +
+          dateText(p->finished, time_.offset_minutes, true).substring(0, 5), ink);
+    } else {
+      c.drawRoundRect(x, 214, 224, 224, 8, 0xc4ca);
+      label(c, x + 112, 327, i ? "留给另一天" : "等第一幅画", wood);
+    }
+  }
+  label(c, 640, 512, count == 3 ? "三次落笔，三天的海。" : "每天的第一幅画，我想留在这里。", teal);
 }
 
 void LifeRoom::drawBook(M5Canvas& c) {
@@ -312,12 +445,17 @@ void LifeRoom::drawBook(M5Canvas& c) {
   const bool album = view_ == View::Album;
   c.fillRoundRect(114, 96, 1052, 552, 32, ink);
   c.fillRoundRect(120, 95, 1040, 544, 28, ivory);
-  label(c, 322, 138, album ? "大肥鱼的画册" : "大肥鱼的手记", ink);
+  label(c, 322, 138, album ? "大肥鱼的画册" :
+      view_ == View::Sea ? "三天的海" : view_ == View::Events ? "最近的事" : "大肥鱼的手记", ink);
   button(c, close_button, "合上");
   c.drawFastHLine(164, 177, 952, 0xdc72);
-  const auto total = album ? std::min<unsigned>(m.completed, life::kAlbum) :
-      (std::min<unsigned>(m.events, life::kHistory) + 5) / 6;
-  if (album) {
+  const auto total = pages();
+  if (view_ == View::Diary) {
+    label(c, 800, 138, String("生日  ") + dateText(m.birthday, time_.offset_minutes, true), wood, true);
+    drawDay(c);
+  } else if (view_ == View::Sea) {
+    drawSea(c);
+  } else if (album) {
     if (const auto* art = m.latest(index_)) {
       artwork(c, *art, 298, 215, 10);
       label(c, 842, 280, String("《") + title(*art) + "》", ink);
@@ -325,7 +463,6 @@ void LifeRoom::drawBook(M5Canvas& c) {
       label(c, 842, 414, String("第 ") + (m.completed - index_) + " 幅", teal);
     } else label(c, 640, 350, "第一张画还在路上。", ink);
   } else {
-    label(c, 800, 138, String("初见  ") + dateText(m.birthday, time_.offset_minutes, true), wood, true);
     for (unsigned i = 0; i < 6; ++i) {
       if (const auto* event = m.recent(index_ * 6 + i)) {
         const int y = 209 + 56 * i;
@@ -337,13 +474,27 @@ void LifeRoom::drawBook(M5Canvas& c) {
   }
   if (index_ + 1 < total) button(c, previous, "更早");
   if (index_) button(c, next, "更新");
+  button(c, events_tab, view_ == View::Events ? "看手记" : "最近的事", wood);
   button(c, book_tab, album ? "看手记" : String("看画册  ") + m.completed, teal);
+  button(c, sea_tab, view_ == View::Sea ? "看手记" : "三天的海", teal);
 }
 
 void LifeRoom::drawActor(M5Canvas& c, int pose, bool left, int bob) {
-  if (!visiting_) {
+  if (!visiting()) {
     c.fillEllipse(x_, y_ - 8, 76, 10, cached_room_ == 1 ? ink : 0xb3ea);
     sprite(c, pose, x_ - 128, y_ - 248 - bob, left);
+    if ((pose == 5 || pose == 14) && world_.memory().latest()) {
+      // Let her hold up the picture that actually reached the album.
+      life::paint(*world_.memory().latest(), life::kSide, pixels_);
+      const int y = y_ - 112 - bob;
+      c.fillRect(x_ - 24, y, 56, 44, 0xffde);
+      for (int row = 0; row < 44; ++row) {
+        for (int col = 0; col < 44; ++col) {
+          const auto pixel = pixels_[row * 32 / 44 * 32 + col * 32 / 44];
+          c.drawPixel(x_ - 18 + col, y + row, pixel);
+        }
+      }
+    }
     if (world_.reaction() == R::Pat) {
       const int x = x_ + 75, y = y_ - 213 - bob;
       c.fillCircle(x - 7, y, 9, 0xf30d);
@@ -358,31 +509,38 @@ void LifeRoom::drawActor(M5Canvas& c, int pose, bool left, int bob) {
       c.fillTriangle(x + 7, y - 26, x + 7, y - 15, x + 19, y - 12, ink);
     }
   }
-  const char* line = hint_ms_ ? hint_ : visiting_ ? "" : world_.bubble();
+  const char* line = hint_ms_ ? hint_ : visiting() ? "" : world_.bubble();
   if (!*line) return;
   c.setFont(&fonts::efontCN_24);
+  if (c.textWidth(line) > 618) line = "没接通。点「工具」看看连接情况吧。";
   const int width = std::clamp<int>(c.textWidth(line) + 52, 168, 670);
-  const int x = std::clamp(x_ - width / 2, 14, 1266 - width);
-  const int y = y_ - 320;
+  const int x = visiting() ? (1280 - width) / 2 : std::clamp(x_ - width / 2, 14, 1266 - width);
+  const int y = visiting() ? 626 : y_ - 320;
   c.fillRoundRect(x, y + 3, width, 56, 20, wood);
   c.fillRoundRect(x, y, width, 56, 20, ivory);
-  c.fillTriangle(x_ - 10, y + 54, x_ + 10, y + 54, x_, y + 66, ivory);
+  if (!visiting()) c.fillTriangle(x_ - 10, y + 54, x_ + 10, y + 54, x_, y + 66, ivory);
   label(c, x + width / 2, y + 28, line, ink);
 }
 
 Rect LifeRoom::draw(M5Canvas& c, std::uint32_t now, bool full) {
 #if defined(CODEX_HAS_ROOM_ART)
-  const int room = visiting_ || world_.inStudio() ? 2 : time_.known() &&
+  const int room = gallery() ? 3 : studio() ? 2 : time_.known() &&
       (time_.hour() >= 19 || time_.hour() < 6) ? 1 : 0;
+  static_assert(sizeof(room_art::rooms) / sizeof(room_art::Blob) == 4 &&
+                sizeof(room_art::poses) / sizeof(room_art::Blob) == 18,
+                "Regenerate the local room pack using scripts/build-life-room.mjs");
+  const unsigned dial = world_.action() == A::Build ? world_.age() / 1500 : 0;
   const unsigned minute = time_.epoch / 60;
   const unsigned timer = (world_.timerMs() + 999) / 1000;
-  full = full || redraw_ || room != cached_room_ || minute != last_minute_ ||
+  full = full || redraw_ || dial != last_dial_ || room != cached_room_ || minute != last_minute_ ||
          world_.action() != last_activity_ || timer != last_timer_ || last_strokes_ != world_.strokes();
   if (!full && (view_ != View::Room || now - last_frame_ < 80)) return {};
   updatePosition(now);
   const int pose = poseFor(world_, walking_, now);
   const int bob = walking_ ? (now / 80 % 2) * 3 : std::abs(static_cast<int>(now / 360 % 6) - 3);
-  const auto* line = hint_ms_ ? hint_ : world_.bubble();
+  const auto* line = hint_ms_ ? hint_ : visiting() ? "" : world_.bubble();
+  if (visiting() && last_line_ != line) full = true;
+  if (visiting() && !full) return {};
   if (!full && last_x_ == x_ && last_y_ == y_ && last_pose_ == pose && last_bob_ == bob &&
       last_line_ == line) return {};
   last_frame_ = now;
@@ -397,9 +555,11 @@ Rect LifeRoom::draw(M5Canvas& c, std::uint32_t now, bool full) {
     cached_room_ = room;
   }
   const int margin = *line || last_line_.length() ? 342 : 130;
-  const int x = std::max(0, std::min(last_x_, x_) - margin);
+  // At the bed a wide bubble shifts toward the centre to stay on screen.
+  // Include that shift both when drawing the text and when erasing it.
+  const int x = std::clamp(std::min(last_x_, x_) - margin, 0, 1280 - margin * 2);
   const int y = std::max(0, std::min(last_y_, y_) - 326);
-  const int w = std::min(1280, std::max(last_x_, x_) + margin) - x;
+  const int w = std::clamp(std::max(last_x_, x_) + margin, margin * 2, 1280) - x;
   const int h = std::min(720, std::max(last_y_, y_) + 16) - y;
   // Both buffers hold native 16-bit pixels with a 1280-pixel stride.
   if (full) std::memcpy(surface, background_, room_bytes);
@@ -423,6 +583,7 @@ Rect LifeRoom::draw(M5Canvas& c, std::uint32_t now, bool full) {
   last_line_ = line;
   last_strokes_ = world_.strokes();
   last_minute_ = minute;
+  last_dial_ = dial;
   last_timer_ = timer;
   last_activity_ = world_.action();
   if (full) return screen;
@@ -437,11 +598,25 @@ void LifeRoom::describe(JsonObject result) const {
   result["lifeDecodeErrors"] = decode_errors_;
   result["lifeHour"] = time_.known() ? time_.hour() : 24;
   result["lifeReady"] = available() && started_;
-  result["lifeSaved"] = store_.writable() && !world_.dirty() && store_.exported() == world_.memory().completed;
+  result["lifeSaved"] = store_.writable() && !world_.dirty() && store_.caughtUp(world_.memory());
   result["lifeStoreError"] = static_cast<unsigned>(store_.error());
   result["lifeCommitted"] = store_.committed();
   result["lifeDmaBlock"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
   result["lifeActivity"] = life::activityName(world_.action());
+  const auto& journal = world_.memory().journal;
+  result["lifeAway"] = visiting();
+  result["lifeDays"] = journal.days;
+  result["lifeSelections"] = journal.selections;
+  result["lifeSeries"] = store_.series();
+  result["lifePage"] = index_;
+  if (const auto* first = journal.panel(0)) {
+    auto art = result["lifePanel"].to<JsonObject>();
+    art["seed"] = first->seed;
+    art["motif"] = static_cast<unsigned>(first->motif);
+    art["palette"] = first->palette;
+    art["stars"] = first->stars;
+    art["finished"] = first->finished;
+  }
   result["lifeArt"] = world_.memory().completed;
   result["lifeExported"] = store_.exported();
   result["lifeRows"] = world_.strokes();
