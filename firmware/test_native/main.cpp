@@ -127,16 +127,32 @@ void testLife() {
   World sim;
   sim.begin({midnight}, 8765);
   unsigned violations = 0;
+  std::array<std::uint32_t, 3> first_paintings{};
+  bool visited_gallery = false;
   for (unsigned s = 0; s < 72U * 3600; ++s) {
     const Time t{midnight + s};
+    const auto before = sim.memory().completed;
     sim.tick(1000, t, false, false);
+    auto& first_today = first_paintings[s / 86400];
+    if (!first_today && sim.memory().completed > before) first_today = sim.memory().latest()->seed;
+    if (sim.action() == A::Gallery) visited_gallery = true;
     if ((sim.action() == A::Sleep) != t.bedtime() ||
         sim.memory().drawn_today > 3 || sim.action() == A::Listen ||
-        sim.memory().work_ms >= kPaintingMs) ++violations;
+        sim.memory().work_ms >= kPaintingMs || sim.hasGallery() != (first_paintings[2] != 0)) ++violations;
   }
   expect(!violations && sim.memory().completed >= 3 &&
       sim.memory().completed <= 9 && !sim.memory().recent(kHistory),
       "72 hours offline respect sleep, wake, record and autonomous limits");
+  const auto& book = sim.memory().journal;
+  expect(visited_gallery && book.days == 3 && book.selections == 3 && sim.memory().past.boats == 3,
+      "she finishes and visits her own first exhibition without an invitation");
+  for (unsigned i = 0; i < first_paintings.size(); ++i) {
+    const auto* panel = book.panel(i);
+    const auto* notes = sim.memory().notes(2 - i);
+    expect(panel && panel->seed == first_paintings[i] && notes && notes->boat == i + 1 &&
+        notes->games && !notes->together && notes->written,
+        "each real painting date contributes its first work and an independent diary");
+  }
   Pixels partial, full, repeat;
   paint(first, 8, partial);
   paint(first, 32, full);
