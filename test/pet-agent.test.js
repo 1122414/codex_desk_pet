@@ -242,4 +242,12 @@ test("phone transcript stays unmodified while the model gets only known room fac
   assert.equal(turns()[1], "你好");
   await agent.chat("最近呢", { activity: "看海", paintings: 1, selections: 3, palette: "untrusted" });
   assert.doesNotMatch(turns()[2], /三天的海|untrusted/);
+  await agent.chat("那艘船呢", { activity: "翻贝壳", paintings: 4, boats: 2,
+    boatArt: "鲸鱼摘星", boatVerse: "小船把晚霞装进空口袋。", boatStar: true, games: 3, together: 1 });
+  assert.match(turns()[3], /翻贝壳.*第2艘纸船.*鲸鱼摘星.*小船把晚霞装进空口袋。.*画的星.*3局.*1局/);
+  await agent.chat("你在读什么", { activity: "读书", paintings: 1, boats: 1,
+    boatArt: "顺风的小船", boatVerse: "untrusted", boatStar: "true", games: 1, together: 2,
+    verse: "天亮时，鲸鱼吹了一声汽笛。" });
+  assert.match(turns()[4], /正在读“天亮时，鲸鱼吹了一声汽笛。”/);
+  assert.doesNotMatch(turns()[4], /untrusted|画的星|局/);
 });

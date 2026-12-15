@@ -27,13 +27,14 @@ class LifeRoom {
   bool available() const { return background_ != nullptr; }
 
  private:
-  enum class View { Room, Diary, Album, Sea, Events };
+  enum class View { Room, Diary, Album, Sea, Events, Boat };
   void drawBar(M5Canvas& canvas);
   void drawFrames(M5Canvas& canvas);
   unsigned pages() const;
   void drawBook(M5Canvas& canvas);
   void drawDay(M5Canvas& canvas);
   void drawSea(M5Canvas& canvas);
+  void drawBoat(M5Canvas& canvas);
   void drawActor(M5Canvas& canvas, int pose, bool left, int bob);
   void updatePosition(std::uint32_t now);
   bool sprite(M5Canvas& canvas, int pose, int x, int y, bool left);
@@ -80,6 +81,8 @@ class LifeRoom {
   int last_bob_ = 0;
   unsigned last_strokes_ = 0;
   unsigned last_dial_ = 0;
+  unsigned last_tiles_ = 0;
+  unsigned last_boats_ = 0;
   unsigned last_minute_ = 0;
   unsigned last_timer_ = 0;
   String last_line_;

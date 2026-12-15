@@ -330,6 +330,167 @@ void testLifeJournal() {
          power.memory().work_ms > 6000, "charging resumes the same draft");
 }
 
+void testShellGame() {
+  using namespace codex::life;
+  bool solved = true, no_peek = true;
+  for (unsigned seed = 1; seed <= 1024; ++seed) {
+    ShellGame game;
+    game.deal(seed);
+    for (unsigned i = 0; i < 20 && !game.won(); ++i) {
+      const auto choice = game.choose(seed + i);
+      auto other = game;
+      unsigned unseen = kShells;
+      for (unsigned j = 0; j < kShells; ++j) {
+        if (game.seen & (1U << j)) continue;
+        if (unseen < kShells) std::swap(other.tiles[unseen], other.tiles[j]);
+        unseen = j;
+      }
+      no_peek &= other.choose(seed + i) == choice;
+      solved &= game.valid() && choice < kShells && game.reveal(choice, false);
+      solved &= game.visible(choice) && !game.reveal(choice, true);
+      game.resolve();
+    }
+    solved &= game.valid() && game.won() && !game.shared && !game.reveal(kShells, true);
+  }
+  expect(solved && no_peek, "1,024 deals finish using only remembered faces");
+  ShellGame game;
+  game.deal(63);
+  game.reveal(2, true);
+  auto second = game.choose(8);
+  expect(game.shared && second != 2 && !game.visible(second), "the guest picks the first tile");
+  game.reveal(second, false);
+  expect(!game.reveal(4, true), "cannot flip three tiles at once");
+  game.resolve();
+  game.tiles[1] = 99;
+  expect(!game.valid(), "bad tile ID is rejected");
+}
+
+void testPastimes() {
+  using namespace codex::life;
+  using codex::firmware::LifeStore;
+  // LIF2 byte layout, CRC computed independently with zlib.
+  std::array<std::uint32_t, kJournalSize / 4> old{};
+  old[0] = 0x3246494c;
+  old[1] = 75;
+  old[2] = 19853;
+  old[3] = 2'000'000'000;
+  old[9] = 2;
+  old[307] = 1;
+  old[310] = 23148;
+  old[312] = 2;
+  old.back() = 0x5bc9a87f;
+  SD_MMC = {};
+  const auto* bytes = reinterpret_cast<const std::uint8_t*>(old.data());
+  auto& file = SD_MMC.files["/codex-desk/life/home-a.bin"];
+  file.assign(bytes, bytes + kJournalSize);
+  const auto original = file;
+  World world;
+  LifeStore store;
+  store.load(world, true);
+  expect(store.committed() == 75 && world.memory().valid() && world.memory().journal.entry() &&
+      world.memory().journal.entry()->pages == 2 && !world.memory().past.boats,
+      "LIF2 days survive and no boats are backfilled");
+  file[77] ^= 1;
+  World damaged;
+  LifeStore broken;
+  broken.load(damaged, true);
+  expect(broken.error() == LifeStore::Error::Damaged, "damaged LIF2 data stays untouched");
+  old[9] = old[312] = 0;
+  old[311] = 2;  // Two paintings in the journal but none in the album.
+  old.back() = 0xe65ba4d5;
+  file.assign(bytes, bytes + kJournalSize);
+  LifeStore inconsistent;
+  inconsistent.load(damaged, true);
+  expect(inconsistent.error() == LifeStore::Error::Damaged, "reject inconsistent LIF2 even with a good CRC");
+  file = original;
+  constexpr auto backup = "/codex-desk/life/backup-v2-0000004b.bin";
+  SD_MMC.fail = backup;
+  world.begin({2'000'000'000}, 45);
+  store.checkpoint(world, 1000, true);
+  expect(store.error() == LifeStore::Error::Backup && file == original && world.dirty() &&
+      !SD_MMC.exists("/codex-desk/life/home-b.bin"), "a short backup does not rotate either slot");
+  SD_MMC.fail.clear();
+  store.checkpoint(world, 16'500, true);
+  expect(store.backupGeneration() == 75 && store.committed() == 76 &&
+      SD_MMC.files.at(backup) == original && file == original,
+      "retry preserves the exact legacy bytes before the first new checkpoint");
+  world.touch(true);
+  store.checkpoint(world, 20'000, true);
+  expect(store.committed() == 77 && file != original && SD_MMC.files.at(backup) == original,
+      "the independent backup survives rotation of both normal slots");
+
+  SD_MMC = {};
+  const Time morning{21000U * 86400U + 3600U};
+  World fish;
+  LifeStore card;
+  card.load(fish, true);
+  fish.begin(morning, 42);
+  unsigned now = 0;
+  auto run = [&](World& w, unsigned seconds, bool blocked = false) {
+    for (unsigned i = 0; i < seconds; ++i)
+      w.tick(1000, {morning.epoch + ++now}, false, blocked);
+  };
+  while (fish.action() != Activity::Fold && now < 600) run(fish, 1);
+  run(fish, 31);
+  const auto& past = fish.memory().past;
+  const auto source = past.folding.source.seed;
+  expect(fish.memory().page == 1 && source && past.folding_ms == 31'000 &&
+         source == fish.memory().latest()->seed, "first poem and actual art inspire a boat");
+  run(fish, 120, true);
+  expect(past.folding_ms == 31'000, "a call suspends the project");
+  card.checkpoint(fish, now * 1000, true);
+  World again;
+  LifeStore reopened;
+  reopened.load(again, true);
+  again.begin({morning.epoch + now}, 81);
+  run(again, 35);
+  const auto& m = again.memory();
+  const auto* boat = m.past.boat();
+  expect(boat && boat->source.seed == source && !boat->verse && boat->finished &&
+      m.notes() && m.notes()->boat == 1 && !m.past.boat(1) && !m.past.folding_ms,
+      "restart folds the remaining 29 seconds without inventing an extra boat");
+  expect(!again.sign(1) && again.sign(0) && !again.sign(0), "signing a real boat is optional and idempotent");
+  again.invite(Activity::Sketch);
+  expect(m.draft.stars && !m.past.pending_star, "the next new work includes the guest star");
+  run(again, 41);
+  again.invite(Activity::Play);
+  expect(again.flip(5) && !again.flip(5), "a guest can join but cannot double flip a tile");
+  reopened.checkpoint(again, now * 1000, true);
+  LifeStore restored;
+  World both;
+  restored.load(both, true);
+  both.begin({morning.epoch + now}, 27);
+  run(both, 6);
+  expect(both.action() == Activity::Play && both.memory().past.shells.first == 5 &&
+      both.memory().past.boat() && both.memory().past.boat()->signed_star, "guest move and signed boat survive restart");
+  run(both, 130);
+  const auto* note = both.memory().notes();
+  expect(note && note->games == 1 && note->together == 1 && !both.memory().past.shells.active(),
+      "one shared game finishes without further input");
+  auto bad = both.memory();
+  bad.past.shells.first = 10;
+  bad.seal();
+  expect(!bad.valid(), "invalid shell state is rejected even with a current CRC");
+
+  for (unsigned seed : {42U, 38752U, 85109U}) {
+    World alone;
+    alone.begin(morning, seed);
+    now = 0;
+    unsigned saves = 0;
+    for (unsigned s = 0; s < 14 * 3600; ++s) {
+      run(alone, 1);
+      if (alone.dirty()) {
+        ++saves;
+        alone.saved();
+      }
+    }
+    const auto& day = alone.memory();
+    expect(day.page > 0 && day.page <= 6 && day.past.boats == 1 && saves < 800 &&
+        day.notes() && day.notes()->games > 0 && !day.notes()->together && day.notes()->written,
+        "an unattended day produces one boat, independent games and a bounded reading journal");
+  }
+}
+
 void testGcmChunks() {
   codex::GcmChunkBuffers buffers;
   for (const std::size_t size : {1U, 15U, 16U, 17U, 4095U, 4096U, 4097U, 8193U, 524288U}) {
@@ -901,6 +1062,8 @@ int main() {
   testLife();
   testLifeStore();
   testLifeJournal();
+  testShellGame();
+  testPastimes();
   testGcmChunks();
   testAgentReadinessAndToolLeases();
   testAnimations();

@@ -22,6 +22,10 @@ constexpr auto white = rgb(0xfff8e2);
 
 }  // namespace
 
+std::uint16_t skyColor(const Picture& p) {
+  return palettes[p.palette % 4][0];
+}
+
 const char* title(const Picture& p) {
   if (p.motif == Motif::Beacon) return p.stars ? "守夜的光" : "白塔来信";
   if (p.motif == Motif::Sail) return p.stars ? "星海夜航" : "顺风的小船";

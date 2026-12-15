@@ -609,6 +609,16 @@ void writeLifeContext(JsonObject home, const life::World& resident) {
     if (color >= 0) home["palette"] = palettes[color];
   }
   if (resident.action() == life::Activity::Read) home["verse"] = life::pageText(mem.page);
+  if (const auto* boat = mem.past.boat()) {
+    home["boats"] = mem.past.boats;
+    home["boatArt"] = life::title(boat->source);
+    home["boatStar"] = boat->signed_star != 0;
+    home["boatVerse"] = life::pageText(boat->verse);
+  }
+  if (const auto* day = mem.notes(); day && day->games) {
+    home["games"] = day->games;
+    home["together"] = day->together;
+  }
   auto recent = home["recent"].to<JsonArray>();
   for (unsigned i = 0; i < 4; ++i)
     if (const auto* e = mem.recent(i)) recent.add(life::eventName(*e));

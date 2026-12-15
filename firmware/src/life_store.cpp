@@ -12,11 +12,12 @@ namespace {
 constexpr const char* root = "/codex-desk/life";
 constexpr const char* slots[] = {"/codex-desk/life/home-a.bin", "/codex-desk/life/home-b.bin"};
 
-bool readSlot(int slot, life::Memory& memory) {
+bool readSlot(int slot, life::Memory& memory, std::size_t* length = nullptr) {
   auto f = SD_MMC.open(slots[slot], FILE_READ);
   if (!f || f.isDirectory()) return false;
   const auto bytes = f.size();
-  return (bytes == sizeof(memory) || bytes == life::kLegacySize) &&
+  if (length) *length = bytes;
+  return (bytes == sizeof(memory) || bytes == life::kLegacySize || bytes == life::kJournalSize) &&
       f.read(reinterpret_cast<std::uint8_t*>(&memory), bytes) == bytes &&
       memory.restore(bytes);
 }
@@ -31,9 +32,10 @@ void LifeStore::load(life::World& world, bool mounted) {
   const bool first = SD_MMC.exists(slots[0]);
   const bool second = SD_MMC.exists(slots[1]);
   auto& memory = world.storage();
-  const bool a = first && readSlot(0, scratch_);
+  std::size_t size_a = 0, size_b = 0;
+  const bool a = first && readSlot(0, scratch_, &size_a);
   if (a) memory = scratch_;
-  const bool b = second && readSlot(1, scratch_);
+  const bool b = second && readSlot(1, scratch_, &size_b);
   active_ = newestPointerSlot({a, memory.generation}, {b, scratch_.generation});
   if (active_ == 1) memory = scratch_;
   // If neither existing copy validates, do not destroy recovery evidence.
@@ -43,6 +45,26 @@ void LifeStore::load(life::World& world, bool mounted) {
   }
   error_ = Error::None;
   committed_ = memory.generation;
+  const auto size = active_ == 1 ? size_b : size_a;
+  if (active_ >= 0 && size != sizeof(memory)) legacy_bytes_ = size;
+}
+
+bool LifeStore::backupPrevious() {
+  // Save the original encoding, including its old CRC, before either slot
+  // is rotated. Reuse the export buffer instead of allocating on the loop stack.
+  static_assert(sizeof(bitmap_) >= sizeof(life::Memory));
+  auto f = SD_MMC.open(slots[active_], FILE_READ);
+  if (!f || f.size() != legacy_bytes_ || f.read(bitmap_, legacy_bytes_) != legacy_bytes_) return false;
+  f.close();
+  std::memcpy(&scratch_, bitmap_, legacy_bytes_);
+  if (!scratch_.restore(legacy_bytes_) || scratch_.generation != committed_) return false;
+  char path[56];
+  snprintf(path, sizeof(path), "%s/backup-v%u-%08lx.bin", root,
+           legacy_bytes_ == life::kLegacySize ? 1U : 2U, static_cast<unsigned long>(committed_));
+  if (writeVerified(path, legacy_bytes_) != Error::None) return false;
+  backup_ = committed_;
+  legacy_bytes_ = 0;
+  return true;
 }
 
 void LifeStore::checkpoint(life::World& world, std::uint32_t now, bool available) {
@@ -50,6 +72,10 @@ void LifeStore::checkpoint(life::World& world, std::uint32_t now, bool available
       !available || (!world.dirty() && caughtUp(world.memory()))) return;
   if (last_attempt_ && now - last_attempt_ < (writable() ? 2'000U : 15'000U)) return;
   last_attempt_ = now;
+  if (legacy_bytes_ && !backupPrevious()) {
+    error_ = Error::Backup;
+    return;
+  }
   if (world.dirty()) {
     const int target = active_ == 0 ? 1 : 0;
     auto& mem = world.storage();
@@ -124,6 +150,11 @@ LifeStore::Error LifeStore::exportPicture(const life::Memory& mem, unsigned numb
   const unsigned capacity = panorama ? life::kPicks / 3 : life::kAlbum;
   snprintf(path, sizeof(path), "%s/%s-%02u.bmp", root, panorama ? "sea" : "art",
            (number - 1) % capacity + 1);
+  return writeVerified(path, size);
+}
+
+LifeStore::Error LifeStore::writeVerified(const char* path, std::size_t size) {
+  const auto* bmp = bitmap_;
   const auto matches = [&]() {
     auto check = SD_MMC.open(path, FILE_READ);
     std::uint8_t chunk[128];

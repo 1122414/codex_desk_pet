@@ -7,7 +7,8 @@
 namespace codex::life {
 
 enum class Activity : std::uint8_t {
-  Hello, Window, Sketch, Exhibit, Read, Listen, Rest, Sleep, Wake, Build, Gallery, Count
+  Hello, Window, Sketch, Exhibit, Read, Listen, Rest, Sleep, Wake, Build, Gallery,
+  Tea, Watch, Play, Fold, Write, Shell, Count
 };
 enum class Reaction : std::uint8_t { None, Wave, Ouch, Pout, Pat, Sleepy };
 enum class Motif : std::uint32_t { Whale, Sail, Beacon, Count };
@@ -21,6 +22,9 @@ constexpr std::size_t kAlbum = 48;
 constexpr std::size_t kDiaryDays = 30;
 constexpr std::size_t kPicks = 18;
 constexpr std::size_t kLegacySize = 1232;
+constexpr std::size_t kJournalSize = 2324;
+constexpr std::uint32_t kFoldMs = 60'000;
+constexpr unsigned kShells = 8;
 
 struct Picture {
   std::uint32_t seed = 0;
@@ -31,6 +35,7 @@ struct Picture {
 };
 using Pixels = std::array<std::uint16_t, kSide * kSide>;
 void paint(const Picture& picture, unsigned strokes, Pixels& pixels);
+std::uint16_t skyColor(const Picture& picture);
 const char* title(const Picture& picture);
 const char* activityName(Activity action);
 const char* pageText(std::uint32_t page);
@@ -65,10 +70,56 @@ struct Journal {
   int favoritePalette() const;
 };
 
+struct ShellGame {
+  std::array<std::uint8_t, kShells> tiles{};
+  std::uint32_t seen = 0;
+  std::uint32_t matched = 0;
+  std::uint32_t first = kShells;
+  std::uint32_t second = kShells;
+  std::uint32_t shared = 0;
+
+  void deal(std::uint32_t seed);
+  bool active() const { return tiles[0] != 0; }
+  bool won() const { return matched == (1U << kShells) - 1; }
+  bool valid() const;
+  bool reveal(unsigned index, bool guest);
+  bool visible(unsigned index) const;
+  unsigned choose(std::uint32_t random) const;
+  void resolve();
+};
+
+struct Boat {
+  Picture source{};
+  std::uint32_t verse = 0;
+  std::uint32_t finished = 0;
+  std::uint32_t signed_star = 0;
+};
+
+struct DayNotes {
+  std::uint32_t date = 0;
+  std::uint32_t games = 0;
+  std::uint32_t together = 0;
+  std::uint32_t boat = 0;
+  std::uint32_t written = 0;
+};
+
+struct Pastimes {
+  std::uint32_t boats = 0;
+  std::uint32_t folding_ms = 0;
+  std::uint32_t last_read = 0;
+  std::uint32_t last_game = 0;
+  std::uint32_t pending_star = 0;
+  Boat folding{};
+  std::array<Boat, 3> shelf{};
+  ShellGame shells{};
+  std::array<DayNotes, kDiaryDays> log{};
+  const Boat* boat(unsigned ago = 0) const;
+};
+
 // Fixed-width, little-endian on Tab5. Increment the format before changing fields.
 // Recipes, not paths or executable code, travel with the resident.
 struct Memory {
-  std::uint32_t format = 0x3246494c;  // LIF2
+  std::uint32_t format = 0x3346494c;  // LIF3
   std::uint32_t generation = 0;
   std::uint32_t random = 0;
   std::uint32_t birthday = 0;
@@ -86,6 +137,7 @@ struct Memory {
   std::array<Picture, kAlbum> paintings{};
   std::array<Event, kHistory> history{};
   Journal journal{};
+  Pastimes past{};
   std::uint32_t checksum = 0;
 
   bool restore(std::size_t size);
@@ -93,6 +145,7 @@ struct Memory {
   bool valid() const;
   const Picture* latest(unsigned ago = 0) const;
   const Event* recent(unsigned ago = 0) const;
+  const DayNotes* notes(unsigned ago = 0) const;
 };
 const char* eventName(const Event& event);
 
@@ -112,6 +165,8 @@ class World {
             bool low_battery = false);
   void touch(bool pat = false);
   void invite(Activity action);
+  bool flip(unsigned index);
+  bool sign(unsigned ago);
   void toggleTimer();
   const Memory& memory() const { return memory_; }
   Memory& storage() { return memory_; }
@@ -131,6 +186,10 @@ class World {
   void enter(Activity next);
   void decide();
   void turnPage();
+  DayNotes* todayNotes();
+  void chooseBreak();
+  void play(unsigned elapsed);
+  unsigned flip_ms_ = 0;
   Motif chooseMotif();
   void note(unsigned code);
   std::uint32_t roll();

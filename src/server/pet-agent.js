@@ -49,16 +49,39 @@ function publicInteraction(interaction) {
   } : null;
 }
 
-const activities = ["打招呼", "看海", "画画", "欣赏新画", "读书", "听歌", "打盹", "睡觉", "伸懒腰", "做小钟", "看展"];
-const events = [...activities, "完成了一幅画", "做好了自己的小钟", "专注计时结束", "你来打了个招呼", "你摸了摸我的头", "在阁楼看展"];
+const activities = ["打招呼", "看海", "画画", "欣赏新画", "读书", "听歌", "打盹", "睡觉", "伸懒腰", "做小钟", "看展",
+  "喝茶", "眺望", "翻贝壳", "折纸船", "写手记", "听海螺"];
+const events = [...activities, "完成了一幅画", "做好了自己的小钟", "专注计时结束", "你来打了个招呼", "你摸了摸我的头", "在阁楼看展",
+  "把纸船放上窗台", "自己翻完了一局贝壳", "一起翻完了一局贝壳", "你在纸船上画了一颗星"];
 const titles = ["守夜的光", "白塔来信", "星海夜航", "顺风的小船", "鲸鱼摘星", "蓝鲸的午后"];
+
+// Only verses from the built-in booklet may appear in a call.
+const verses = new Set([
+  "海在信封上，贴了一枚贝壳。", "小船把晚霞装进空口袋。", "鲸鱼浮出水面，换了一口月光。",
+  "灯塔眨一下眼，小岛就近了一点。", "星星落水了。捞起来，是一尾鱼。", "退潮以后，沙滩上全是逗号。",
+  "寄给海的信，我没写地址。", "我把它折成了一条船。", "潮水把小船推回我手边。",
+  "拆开一看，多了一粒细沙。", "原来海回信这么快。", "我把回信收进了玻璃瓶。",
+  "灯塔今天给自己放了假。", "它请月亮替它值一晚班。", "月亮说，好呀，可我有点弯。",
+  "那就只照回家的那一半吧。", "另一半海，留给鲸鱼做梦。", "天亮时，鲸鱼吹了一声汽笛。",
+]);
 
 // Never put arbitrary device-supplied text into the model context or UI transcript.
 function withHomeContext(prompt, home) {
   if (!activities.includes(home?.activity) || !Number.isSafeInteger(home.paintings) ||
       home.paintings < 0 || home.paintings > 0xffffffff) return prompt;
   const facts = [`接通前在${home.activity}`, `已完成${home.paintings}幅画`];
+  if (home.activity === "读书" && verses.has(home.verse)) facts.push(`正在读“${home.verse}”`);
   if (home.paintings && titles.includes(home.latest)) facts.push(`最近一幅《${home.latest}》`);
+  if (Number.isSafeInteger(home.boats) && home.boats > 0 && home.boats <= home.paintings &&
+      titles.includes(home.boatArt)) {
+    facts.push(`窗台上第${home.boats}艘纸船用了《${home.boatArt}》的颜色`);
+    if (verses.has(home.boatVerse)) facts.push(`船里折着“${home.boatVerse}”`);
+    if (home.boatStar === true) facts.push("这艘船上有用户画的星");
+  }
+  if (Number.isSafeInteger(home.games) && home.games > 0 && home.games <= 0xffffffff &&
+      Number.isSafeInteger(home.together) && home.together >= 0 && home.together <= home.games) {
+    facts.push(`最近一页手记里翻完${home.games}局贝壳，其中${home.together}局有人一起玩`);
+  }
   if (Number.isSafeInteger(home.selections) && home.selections > 0 && home.selections <= home.paintings) {
     const volume = Math.ceil(home.selections / 3);
     const panels = (home.selections - 1) % 3 + 1;

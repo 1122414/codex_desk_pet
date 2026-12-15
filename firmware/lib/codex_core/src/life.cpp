@@ -14,14 +14,21 @@ constexpr unsigned kTimerDone = kMadeClock + 1;
 constexpr unsigned kTouch = kTimerDone + 1;
 constexpr unsigned kPat = kTouch + 1;
 constexpr unsigned kGallery = kPat + 1;
+constexpr unsigned kFinishedBoat = 22;
+static_assert(kGallery + kActivities - static_cast<unsigned>(A::Gallery) == kFinishedBoat);
+constexpr unsigned kPlayed = kFinishedBoat + 1;
+constexpr unsigned kTogether = kPlayed + 1;
+constexpr unsigned kSigned = kTogether + 1;
 constexpr const char* actions[] = {
-    "打招呼", "看海", "画画", "欣赏新画", "读书", "听歌", "打盹", "睡觉", "伸懒腰", "做小钟", "看展"};
+    "打招呼", "看海", "画画", "欣赏新画", "读书", "听歌", "打盹", "睡觉", "伸懒腰", "做小钟", "看展",
+    "喝茶", "眺望", "翻贝壳", "折纸船", "写手记", "听海螺"};
 static_assert(sizeof(actions) / sizeof(*actions) == kActivities);
 
 std::uint32_t crc(const Memory& mem, std::size_t size = offsetof(Memory, checksum)) {
   static_assert(std::is_trivially_copyable_v<Memory>);
   static_assert(offsetof(Memory, journal) + 4 == kLegacySize);
-  static_assert(sizeof(Memory) == kLegacySize + (3 + kDiaryDays * 6 + kPicks * 5) * 4);
+  static_assert(offsetof(Memory, past) + 4 == kJournalSize);
+  static_assert(sizeof(Memory) == 3100);
   const auto* bytes = reinterpret_cast<const unsigned char*>(&mem);
   std::uint32_t sum = ~0U;
   for (std::size_t i = 0; i < size; ++i) {
@@ -62,6 +69,8 @@ const char* pageText(std::uint32_t page) {
 
 const char* eventName(const Event& e) {
   if (e.code < kFinished) return actions[e.code];
+  if (e.code > kGallery && e.code < kFinishedBoat)
+    return actions[static_cast<unsigned>(A::Gallery) + e.code - kGallery];
   switch (e.code) {
     case kFinished: return "完成了一幅画";
     case kMadeClock: return "做好了自己的小钟";
@@ -69,6 +78,10 @@ const char* eventName(const Event& e) {
     case kTouch: return "你来打了个招呼";
     case kPat: return "你摸了摸我的头";
     case kGallery: return "在阁楼看展";
+    case kFinishedBoat: return "把纸船放上窗台";
+    case kPlayed: return "自己翻完了一局贝壳";
+    case kTogether: return "一起翻完了一局贝壳";
+    case kSigned: return "你在纸船上画了一颗星";
     default: return "";
   }
 }
@@ -84,11 +97,14 @@ const Event* Memory::recent(unsigned ago) const {
 }
 
 bool Memory::restore(std::size_t size) {
-  if (size == kLegacySize && format == 0x3146494c) {
-    // The first word of the new journal occupies the old CRC's position.
-    if (journal.days != crc(*this, kLegacySize - 4)) return false;
-    journal = {};
-    format = 0x3246494c;
+  // Each extension starts where the preceding record stored its CRC.
+  if (size == kLegacySize || size == kJournalSize) {
+    const bool first = size == kLegacySize;
+    if (format != (first ? 0x3146494cU : 0x3246494cU) ||
+        (first ? journal.days : past.boats) != crc(*this, size - 4)) return false;
+    if (first) journal = {};
+    past = {};
+    format = 0x3346494c;
     checksum = crc(*this);
   } else if (size != sizeof(*this)) return false;
   return valid();
@@ -100,7 +116,7 @@ void Memory::seal() {
 }
 
 bool Memory::valid() const {
-  if (format != 0x3246494c || !generation || !random || crc(*this) != checksum ||
+  if (format != 0x3346494c || !generation || !random || crc(*this) != checksum ||
       work_ms >= kPaintingMs || (work_ms && !draft.seed) ||
       clock_palette >= 4 || (clock_minutes && clock_minutes != 15 && clock_minutes != 25) ||
       drawn_today > completed || music > 1) return false;
@@ -118,7 +134,14 @@ bool Memory::valid() const {
     if (!day->date || day->date > 50'000 || day->paintings > completed ||
         (i && day->date >= journal.entry(i - 1)->date)) return false;
   }
-  for (const auto& e : history) if (e.code > kGallery) return false;
+  if (!past.shells.valid() || past.pending_star > 1 || past.folding_ms >= kFoldMs ||
+      (past.folding_ms && !past.folding.source.seed) || !safe(past.folding.source) ||
+      past.folding.finished || past.folding.signed_star || past.boats > journal.days) return false;
+  for (unsigned i = 0; const auto* b = past.boat(i); ++i)
+    if (!safe(b->source) || !b->source.seed || !b->finished || b->signed_star > 1) return false;
+  for (const auto& n : past.log)
+    if (n.together > n.games || n.boat > past.boats || n.written > 1) return false;
+  for (const auto& e : history) if (e.code > kSigned) return false;
   return true;
 }
 
@@ -132,6 +155,7 @@ std::uint32_t World::roll() {
 
 void World::turnPage() {
   ++memory_.page;
+  memory_.past.last_read = time_.epoch;
   if (auto* date = memory_.journal.open(time_.local() / 86400)) ++date->pages;
   dirty_ = true;
 }
@@ -161,7 +185,13 @@ const char* World::bubble() const {
       default:
         if (action_ == A::Sketch) return "这笔先留着，等会儿接着画。";
         if (action_ == A::Read) return "我先把这一页夹好。";
-        if (action_ == A::Window) return "看那片云，像不像鲸鱼？";
+        if (action_ == A::Window) return time_.hour() >= 19 ? "你看，灯塔在月亮下面。" : "看那片云，像不像鲸鱼？";
+        if (action_ == A::Tea) return "我给你留了窗边的位置。";
+        if (action_ == A::Watch) return "想借我的望远镜吗？";
+        if (action_ == A::Play) return "来，帮我翻一张。";
+        if (action_ == A::Fold) return "嘘，船头就差一点点。";
+        if (action_ == A::Shell) return "把它贴在耳边，听。";
+        if (action_ == A::Write) return "让我想想，今天最想记住什么。";
         if (action_ == A::Listen) return "要分你一只耳机吗？";
         return "嗯？我在呀。";
     }
@@ -184,7 +214,7 @@ void World::begin(Time time, std::uint32_t entropy) {
 }
 
 bool World::inStudio() const {
-  return action_ == A::Sketch || action_ == A::Exhibit || action_ == A::Build;
+  return action_ == A::Sketch || action_ == A::Exhibit || action_ == A::Build || action_ == A::Fold;
 }
 
 Motif World::chooseMotif() {
@@ -212,16 +242,18 @@ void World::enter(A next) {
     case A::Hello:
       duration_ = 6'000;
       say(memory_.draft.seed ? "我的画还差几笔，接着来。" :
+          memory_.past.folding.source.seed ? "那艘纸船，我还没折完呢。" :
+          memory_.past.shells.active() ? "地毯上还有一局贝壳。" :
           memory_.completed ? "你来啦。画室里还挂着我的画。" :
           "嗨，我是大肥鱼。陪我看看海吧。", 5'500);
       break;
     case A::Window:
-      duration_ = memory_.completed ? 38'000 + roll() % 65'000 : 10'000;
+      duration_ = memory_.completed ? 52'000 + roll() % 109'000 : 10'000;
       if (!memory_.completed) say("这片海，我想画下来。");
       else if (!memory_.drawn_today && memory_.journal.selections % 3 == 2)
         say("今天把那幅长卷的最后一格画完吧。");
-      else if (roll() % 4 == 0)
-        say(time_.hour() >= 19 ? "海上那一点光，慢慢往左走了。" : "这朵云好像一条鱼。");
+      else if (roll() % 8 == 0)
+        say(time_.hour() >= 19 ? "灯塔亮了。小船该回家了。" : "这朵云好像一条鱼。");
       break;
     case A::Sketch: {
       auto& draft = memory_.draft;
@@ -231,7 +263,8 @@ void World::enter(A next) {
         const auto favorite = memory_.journal.favoritePalette();
         draft.palette = time_.known() && time_.hour() >= 19 ? 2 :
             favorite >= 0 && roll() % 3 == 0 ? static_cast<unsigned>(favorite) : roll() % 4;
-        draft.stars = memory_.music || draft.palette == 2;
+        draft.stars = memory_.music || draft.palette == 2 || memory_.past.pending_star;
+        memory_.past.pending_star = 0;
         memory_.music = 0;
         memory_.started_day = time_.local() / 86400;
       }
@@ -261,19 +294,50 @@ void World::enter(A next) {
     case A::Sleep: break;
     case A::Wake:
       duration_ = 6'000;
-      say("让我醒醒……");
+      if (energy_ == 8 && time_.hour() == 9) say("早呀。让我醒醒……");
       break;
     case A::Build:
       duration_ = 18'000;
       say("想用画里的颜色做个小钟。", 6'000);
       break;
     case A::Gallery:
-      duration_ = 36'000 + roll() % 35'000;
-      say("挂在这里，刚好能看见三天的海。", 5'000);
+      duration_ = 75'000 + roll() % 90'000;
+      if (memory_.journal.panels() == 3 && memory_.journal.pick()->seed == memory_.latest()->seed)
+        say("挂在这里，刚好能看见三天的海。", 5'000);
+      break;
+    case A::Tea:
+      duration_ = 90'000 + roll() % 155'000;
+      if (roll() % 9 == 0) say("杯子暖暖的。");
+      break;
+    case A::Watch:
+      duration_ = 68'000 + roll() % 97'000;
+      if (roll() % 6 == 0) say(time_.hour() >= 19 ? "望远镜里，月亮有点歪。" : "远处的帆，大概有指甲那么小。");
+      break;
+    case A::Play:
+      if (!memory_.past.shells.active()) memory_.past.shells.deal(roll());
+      flip_ms_ = 4'500;
+      if (!memory_.past.last_game) say("翻两张，找一对。你也可以翻哦。", 7'000);
+      break;
+    case A::Fold: {
+      auto& past = memory_.past;
+      if (!past.folding.source.seed) {
+        past.folding = {*memory_.latest(), memory_.page - 1};
+        say("把刚读的那句诗，折进一艘纸船里。", 6'000);
+      }
+      duration_ = kFoldMs - past.folding_ms;
+      break;
+    }
+    case A::Write:
+      duration_ = 78'000;
+      say("该挑一件今天的事，写进手记了。");
+      break;
+    case A::Shell:
+      duration_ = 46'000 + roll() % 66'000;
+      if (roll() % 11 == 0) say("海螺里的浪，比窗外慢一点。");
       break;
     case A::Count: return;
   }
-  note(next == A::Gallery ? kGallery : static_cast<unsigned>(next));
+  note(static_cast<unsigned>(next) + (next >= A::Gallery ? kGallery - static_cast<unsigned>(A::Gallery) : 0));
 }
 
 void World::touch(bool pat) {
@@ -290,10 +354,56 @@ void World::invite(A next) {
     say("等你在电脑放首歌，我就一起听。");
     return;
   }
-  if (next != A::Window && next != A::Sketch && next != A::Read &&
+  if (next != A::Window && next != A::Sketch && next != A::Read && next != A::Play &&
+      next != A::Tea && next != A::Watch &&
       next != A::Listen && next != A::Rest && !(next == A::Gallery && hasGallery())) return;
   if (next == action_) return touch();
   enter(next);
+}
+
+bool World::flip(unsigned index) {
+  if (action_ != A::Play || !memory_.past.shells.reveal(index, true)) return false;
+  flip_ms_ = memory_.past.shells.second < kShells ? 1'500 : 4'500;
+  dirty_ = true;
+  return true;
+}
+
+bool World::sign(unsigned ago) {
+  auto& past = memory_.past;
+  const auto* boat = past.boat(ago);
+  if (!boat || boat->signed_star) return false;
+  past.shelf[(past.boats - 1 - ago) % past.shelf.size()].signed_star = 1;
+  past.pending_star = 1;
+  note(kSigned);
+  return true;
+}
+
+void World::play(unsigned elapsed) {
+  flip_ms_ -= std::min(flip_ms_, elapsed);
+  if (flip_ms_) return;
+  auto& past = memory_.past;
+  auto& game = past.shells;
+  if (game.won()) {
+    game = {};
+    return decide();
+  }
+  if (game.second == kShells) {
+    game.reveal(game.choose(roll()), false);
+    flip_ms_ = game.second == kShells ? 3'600 : 1'800;
+    return;
+  }
+  game.resolve();
+  dirty_ = true;
+  flip_ms_ = 3'800;
+  if (!game.won()) return;
+  past.last_game = time_.epoch;
+  if (auto* today = todayNotes()) {
+    ++today->games;
+    if (game.shared) ++today->together;
+  }
+  note(game.shared ? kTogether : kPlayed);
+  if (game.shared) say("最后一对也找到了！一人一半。", 5'500);
+  flip_ms_ = 6'000;
 }
 
 void World::toggleTimer() {
@@ -307,8 +417,12 @@ void World::decide() {
     energy_ = 8;
     return enter(A::Wake);
   }
-  if (action_ == A::Hello || action_ == A::Wake)
-    return enter(memory_.draft.seed ? A::Sketch : A::Window);
+  if (action_ == A::Hello || action_ == A::Wake) {
+    if (memory_.draft.seed) return enter(A::Sketch);
+    if (memory_.past.folding.source.seed && time_.known()) return enter(A::Fold);
+    if (memory_.past.shells.active()) return enter(A::Play);
+    return enter(A::Window);
+  }
   if (action_ == A::Sketch) {
     auto& work = memory_.draft;
     work.finished = time_.epoch;
@@ -332,6 +446,27 @@ void World::decide() {
   if (action_ == A::Exhibit && memory_.journal.panels() == 3 &&
       memory_.journal.pick()->seed == memory_.latest()->seed) return enter(A::Gallery);
   if (action_ == A::Read) turnPage();
+  if (action_ == A::Fold) {
+    auto& past = memory_.past;
+    auto* today = todayNotes();
+    if (!today) {
+      past.folding_ms = kFoldMs - 1;
+      return enter(A::Window);
+    }
+    past.folding.finished = time_.epoch;
+    past.shelf[past.boats % past.shelf.size()] = past.folding;
+    today->boat = ++past.boats;
+    past.folding = {};
+    past.folding_ms = 0;
+    note(kFinishedBoat);
+    enter(A::Window);
+    say("纸船停在窗台了。点开看看里面的诗吧。", 8'000);
+    return;
+  }
+  if (action_ == A::Write) {
+    if (auto* today = todayNotes()) today->written = 1;
+    dirty_ = true;
+  }
   if (memory_.completed && !memory_.clock_minutes) return enter(A::Build);
   if (!energy_) return enter(A::Rest);
   --energy_;
@@ -339,14 +474,15 @@ void World::decide() {
   if (action_ == A::Window && memory_.drawn_today < 3) {
     const auto last = memory_.latest()->finished;
     const auto since = last && time_.epoch > last ? time_.epoch - last : 0;
+    // Keep the urge to revisit today's picture stable across naps and resets.
+    // A real song can still interrupt a quiet day with another idea.
+    const auto* piece = memory_.journal.pick();
+    const auto appetite = piece ? 1U + (piece->seed >> 12) % 3 : 1U;
     if (!memory_.drawn_today || (memory_.music && since >= 1'200) ||
-        (since >= 3 * 3600 && roll() % 8 == 0)) return enter(A::Sketch);
+        (memory_.drawn_today < appetite && since >= 3 * 3600 && roll() % 8 == 0))
+      return enter(A::Sketch);
   }
-  if (music_playing_ && action_ != A::Listen && roll() % 2) return enter(A::Listen);
-  if (action_ == A::Window) return enter(A::Read);
-  if (action_ == A::Read && hasGallery() && roll() % 7 == 0) return enter(A::Gallery);
-  if (action_ == A::Read && roll() % 5 == 0) return enter(A::Rest);
-  enter(A::Window);
+  chooseBreak();
 }
 
 void World::tick(std::uint32_t elapsed, Time time, bool playing, bool interrupted, bool low_battery) {
@@ -401,16 +537,18 @@ void World::tick(std::uint32_t elapsed, Time time, bool playing, bool interrupte
     return enter(A::Listen);
   // Never simulate a missed day on resume. A delayed update can make at most one transition.
   elapsed = std::min<std::uint32_t>(elapsed, 1'000U);
-  const auto prior = age_;
   age_ += elapsed;
+  if (action_ == A::Play) return play(elapsed);
+  if (action_ == A::Fold) {
+    auto& progress = memory_.past.folding_ms;
+    const auto before = progress / 15'000;
+    progress += elapsed;
+    if (before != progress / 15'000) dirty_ = true;
+  }
   if (action_ == A::Sketch) {
     const auto before = strokes() / 8;
     memory_.work_ms += elapsed;
     if (before != strokes() / 8) dirty_ = true;
-  }
-  if (action_ == A::Read && prior / 18'000 != age_ / 18'000) {
-    turnPage();
-    say(pageText(memory_.page), 7'000);
   }
   if (age_ >= duration_) decide();
 }

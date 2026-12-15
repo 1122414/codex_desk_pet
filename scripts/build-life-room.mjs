@@ -19,12 +19,12 @@ function pack(group, data) {
 }
 
 for (const name of ["day", "night", "studio", "loft"]) {
-  pack("rooms", await image(name).resize(1280, 720).jpeg({ quality: 88, progressive: false }).toBuffer());
+  pack("rooms", await image(name).resize(1280, 720).jpeg({ quality: 84, progressive: false }).toBuffer());
 }
 
 const size = 256;
 const previews = [];
-for (const sheet of ["poses", "extra"]) {
+for (const sheet of ["poses", "extra", "daily"]) {
   const { width, height, hasAlpha } = await image(sheet).metadata();
   if (!hasAlpha || width !== 1254 || height !== width) throw new Error("Expected the approved 3×3 RGBA sheet");
   for (let i = 0; i < 9; i++) {
@@ -50,7 +50,7 @@ for (const [name, entries] of Object.entries(groups)) {
 }
 output.push("}  // namespace codex::room_art");
 await mkdir(new URL("../output/life/", import.meta.url), { recursive: true });
-await sharp({ create: { width: size * 6, height: size * 3, channels: 3, background: "#f4c995" } })
+await sharp({ create: { width: size * 6, height: size * Math.ceil(previews.length / 6), channels: 3, background: "#f4c995" } })
   .composite(previews).png().toFile(new URL("../output/life/poses.png", import.meta.url).pathname);
 await writeFile(new URL("room.hpp", root), output.join("\n") + "\n");
-console.log("Packed 4 backgrounds and 18 verified 256×256 poses,", total, "bytes.");
+console.log("Packed 4 backgrounds and", previews.length, "verified 256×256 poses,", total, "bytes.");
