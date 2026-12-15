@@ -19,7 +19,7 @@ void sendBinaryChunkAcknowledgement(const std::size_t next_offset) {
       sizeof(line),
       "CDUA%08lX\n",
       static_cast<unsigned long>(next_offset));
-  if (bytes == 13) {
+  if (bytes == 13 && Serial.availableForWrite() >= bytes) {
     Serial.write(reinterpret_cast<const std::uint8_t*>(line), bytes);
   }
 }
@@ -47,7 +47,9 @@ void UsbTransport::prepareSerialBuffers() {
 }
 
 void UsbTransport::begin() {
-  Serial.setTxTimeoutMs(500);
+  // HWCDC can wait up to 20 timeouts per call when a plugged-in host
+  // stops reading. Leave the watchdog budget for the rest of the loop.
+  Serial.setTxTimeoutMs(10);
   receive_buffer_.reserve(1'024);
   if (binary_buffer_ == nullptr) {
     binary_buffer_ = static_cast<std::uint8_t*>(heap_caps_malloc(
@@ -64,7 +66,9 @@ bool UsbTransport::connected() const {
 }
 
 void UsbTransport::poll(const MessageHandler& handler) {
-  while (Serial.available() > 0) {
+  std::size_t budget = kMaximumLineBytes;
+  while (budget && Serial.available() > 0) {
+    --budget;
     const auto value = Serial.read();
     if (value < 0) {
       break;
@@ -185,6 +189,9 @@ bool UsbTransport::sendText(const String& message) {
   if (!connected() || message.length() > kMaximumLineBytes) {
     return false;
   }
+  // This transport is the only writer. Avoid entering a blocking driver
+  // call unless its entire newline-terminated frame fits in the TX ring.
+  if (Serial.availableForWrite() < static_cast<int>(message.length() + 1U)) return false;
   String frame;
   if (!frame.reserve(message.length() + 1U)) return false;
   frame = message;

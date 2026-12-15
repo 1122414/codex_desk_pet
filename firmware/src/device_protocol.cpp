@@ -2196,6 +2196,9 @@ void DeviceProtocolClient::retryPending(const std::uint64_t now_ms) {
           250U << std::min<std::uint8_t>(pending.attempts - 1, 4));
       pending.next_retry_at = now_ms + delay;
       last_sent_at_ = now_ms;
+    } else if (strcmp(transport_->kind(), "usb") == 0) {
+      pending.next_retry_at = now_ms + 250;
+      return;
     }
   }
 }

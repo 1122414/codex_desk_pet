@@ -16,6 +16,7 @@
 #include "codex_core/life.hpp"
 #include "../src/life_store.hpp"
 #include <SD_MMC.h>
+#include "transports/usb_transport.hpp"
 #include "codex_core/reconnect.hpp"
 #include "codex_core/resource.hpp"
 #include "codex_core/sequence.hpp"
@@ -32,6 +33,29 @@ void expect(const bool condition, const std::string& message) {
     ++failures;
     std::cerr << "FAIL: " << message << '\n';
   }
+}
+
+void testUsbBackpressure() {
+  using codex::firmware::UsbTransport;
+  UsbTransport usb;
+  Serial = {};
+  UsbTransport::prepareSerialBuffers();
+  usb.begin();
+  expect(Serial.timeout <= 10, "a single CDC write cannot consume the loop watchdog budget");
+  Serial.space = 4;
+  unsigned blocked = 0;
+  for (int i = 0; i < 1000; ++i) if (!usb.sendText("1234")) ++blocked;
+  expect(blocked == 1000 && Serial.calls == 0, "even the newline must fit before entering the CDC driver");
+  Serial.space = 5;
+  expect(usb.sendText("1234") && Serial.calls == 1 && Serial.output == "1234\n",
+         "CDC drains and accepts a complete frame exactly once");
+  Serial.input = "\n" + std::string(Serial.rx_size, 'a') + "\n";
+  unsigned messages = 0;
+  auto handle = [&](const String& line) { if (line.size() == Serial.rx_size) ++messages; };
+  usb.poll(handle);
+  expect(usb.consumeWakeRequest() && Serial.available(), "a continuous USB reader yields to the UI");
+  usb.poll(handle);
+  expect(messages == 1 && !Serial.available(), "a partial line survives the poll budget");
 }
 
 void testLife() {
@@ -762,6 +786,7 @@ void testStressCycles() {
 }  // namespace
 
 int main() {
+  testUsbBackpressure();
   testLife();
   testLifeStore();
   testGcmChunks();
