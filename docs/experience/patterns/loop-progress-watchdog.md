@@ -52,7 +52,7 @@ U4 was subsequently corrected on the host with a double-newline wake, without ch
 
 ## Repair and acceptance matrix
 
-This table covers the inspected connection/recovery paths, not a whole-project audit. The separate unimplemented F1/F2 boundaries and F3 hypothesis have their own [scope, risks and next checks](../unresolved.md).
+This table covers the inspected connection/recovery paths, not a whole-project audit. The separate F1 boundary, remaining F2 cases and F3 hypothesis have their own [scope, risks and next checks](../unresolved.md).
 
 | ID / priority | Problem and evidence | Before | Handling | Expected after | Risks and status |
 | --- | --- | --- | --- | --- | --- |
@@ -70,3 +70,13 @@ This table covers the inspected connection/recovery paths, not a whole-project a
 | U4 | Empty/partial JSON wake regression; repeat 20 abrupt opens, 50 commands each, close and stat. | Observed semantic regression failed; live baseline 11 slow cycles/52 pre-authentication errors. | First wake recovers text framing without ten-second retry. | Final 20 cycles/1,000 commands, zero session errors; full cycles 2.163–2.540 seconds, then six ready dual-link samples. |
 | U1/U2/C1/U4 | `npm run check`; `npm run build:firmware`. | Not a newly measured full-suite failing baseline. | No regressions; actual P4 SDK compatible. | Final 395 Node tests plus native firmware checks passed; P4 build passed and flashed app hash matched. |
 | U3 | Original trigger, multi-day/sleep-wake and slow SD/camera/Wi-Fi timing. | Physical freeze observed; stack unavailable. | Capture a discriminating cause and validate realistic duration bounds. | Not completed; current bounded tests and the user's screen confirmation do not substitute for these checks. |
+
+## U5 / P1. USB host stops draining while power stays on
+
+On 2026-12-15, an early room image reported reset 6, raw 12, previous stage 3 (USB) twice during tests with no reader. The second check after about 70 seconds found only 19,185 ms uptime. This is a narrower situation than the historical U3 incident. The stage marker cannot identify a specific blocking call.
+
+The installed Arduino ESP32 3.3.11 HWCDC driver can wait across consecutive timeouts. The earlier 500 ms TX timeout, repeated pending sends and an unbounded read loop could consume the loop watchdog budget. The regression in `testUsbBackpressure` failed four checks before `44d0ef1`. The transport now preflights space for the entire text frame including its newline, applies a 10 ms timeout, and gives the UI a chance to run after a bounded RX batch. USB pending-send retries yield for 250 ms on failure. A disconnected reader can still increment failed-send counters. Acknowledged delivery and uninterrupted UI progress require separate checks.
+
+A post-fix test left the device powered with no serial owner for over two minutes. Uptime advanced from 7,136 to 144,919 ms, reset 11 remained unchanged, frames advanced from 32 to 435 and the committed generation from 25 to 31. Subsequent sampling got 48/48 USB responses, 47/48 BLE-ready samples including one initial handshake, and 48 advancing frame counts. This verifies the tested pause and reconnect once. It does not establish the prior U3 root cause or guarantee arbitrary host or driver failures.
+
+For application-only tests, verify the running offset from fresh diagnostics, protect the old partition image, and verify the new image size and hash before writing. The tested partition map is in `firmware/partitions.csv`. See [Espressif's P4 read, write and image checks](https://docs.espressif.com/projects/esptool/en/latest/esp32p4/esptool/basic-commands.html). A factory image can also overwrite other partitions.

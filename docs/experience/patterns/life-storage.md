@@ -1,0 +1,29 @@
+# Board state advances while SD files lag
+
+## Signals and isolation
+
+L1 / P1. In the first room build, 24 checks over roughly 117 seconds showed two completed paintings but just one exported bitmap. The reported generation moved from 17 to 19 while the saved flag stayed false. The device had about 20 MB free in PSRAM, yet one sample had only 84 bytes in the largest suitable internal DMA block. A mounted card, a rendered picture and an attempted generation are three different observations.
+
+Read the whitelisted `agent.status` values documented in [the protocol](../../device-protocol.md#板端房间). Compare `lifeCommitted` with `lifeGeneration`, `lifeExported` with `lifeArt`, and `lifeSeries` with completed groups of three actual dates. During startup the export check advances one item per pass. A transient pending checkpoint while transferring a theme or taking a picture is expected.
+
+## Handling
+
+- In `fbfa72c`, the room buffers and the BLE and remote audio queue data moved to PSRAM. The playback buffers feeding the driver retain their original requirements. Check [allocation capabilities](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32p4/api-reference/system/mem_alloc.html) and pair the [capability-aware queue allocation and release functions](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32p4/api-reference/system/freertos_additions.html). The link between internal fragmentation and the original write error is plausible. The original failed allocation site was never captured.
+- `firmware/src/life_store.cpp` validates the inactive slot before advancing its committed generation, then checks retained bitmaps in order. A failed earlier export cannot be skipped by a new painting. Existing correct images are compared without rewriting them. Preserve both files if neither slot validates.
+- A CRC covers the exact serialized checkpoint. Work can advance between writes. For a power-loss probe restore the last saved bytes. An in-memory object after an uncommitted action may have a stale CRC. An initial long-run harness made this error, then passed after using the last checkpoint.
+- `LIF1`, `LIF2` and `LIF3` use 1,232, 2,324 and 3,100 bytes. Check the original size, version, CRC and invariants before importing. On migration in `1904b3c`, make a byte-identical copy of the selected legacy slot and verify it before rotating either slot. A backup write failure leaves the original slots intact for retry. Do not downgrade an active card without making a separate copy first.
+
+## Evidence and limits
+
+`firmware/test_native/main.cpp` covers torn writes, older export repair, corruption in both slots, old event codes, 61 active days, every row of a three-panel bitmap, failed backup writes, and recovery of an unfinished fold and a shared game. See `testLifeStore`, `testLifeJournal`, `testPastimes` and `testShellGame`.
+
+On one Tab5, the LIF1 → LIF2 update kept the three same-day works, selected one and verified three bitmaps. The LIF2 → LIF3 update reported backup generation 133, committed 134, the same first painting and a 15-minute clock. The first independently completed paper boat reached generation 142. One verified hardware migration per encoding. The trigger of an arbitrary future SD controller failure, damage beyond the retained copies and migration to another physical device are outside these checks.
+
+## Pace and persistence
+
+R1 / P2. Count finished activities and write requests over a full day. High frame counts can coexist with a nearly identical short activity loop. A 14-hour simulation of the earlier room turned over 1,300 pages of a short book. Giving the resident a daily reading budget, time between games and a reason to paint again reduced this churn. A deliberate invitation can still start another picture.
+
+- `testPastimes` advances 14 waking hours with three fixed seeds. The observed days each had one boat, three or four read pages and 598–601 dirty checkpoints. These are logical requests, not measurements of flash wear.
+- In `9def3a0`, `testLife` independently records the first painting of each of three full simulated dates. It checks when the gallery opens, what appears in it, solo games and written entries without injecting touches. `testLifeJournal` checks gaps and storage wraparound separately.
+- A longer host probe advanced one second at a time over 65 dates. Quiet play (seed 3) yielded 131 pictures and continuous media playback (seed 104) yielded 195. A third run with interruptions and 662 restores from sealed records retained 65 selections and 65 boats. These checks exercised the state machine in memory. They do not represent real days of hardware use.
+- On one physical Tab5 running `1904b3c`, 115 status reads over 580 seconds showed frames advancing from 120 to 1,816 and committed generations from 137 to 153. Both links were ready at each sample. The boat was first seen complete at 19:53:54, the fourth pair and first completed game at 19:57:28 and writing at 19:57:38 (UTC+8, 2026-12-15). Every sample had three exported pictures and no decode or storage error. Polling does not determine exact transition times.

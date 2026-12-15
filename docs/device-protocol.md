@@ -192,6 +192,24 @@ CDSF | v2 | JPEG | flags | streamId | frameId | 1280 | 720 | 密文长度 | nonc
 - 固件先写 `<pet>.part` 和可恢复区间清单；重复区间必须与已写字节逐字节一致，否则拒绝。
 - 整包 SHA‑256 通过后才重命名为以完整 hash 命名的不可变资源。active 指针使用两个带 generation 的槽位交替发布；更新任一槽位时另一个已验证槽位保持不动，断电后选择最高的可用 generation，损坏则回退上一槽或内置 Pet。
 
+## 板端房间
+
+「聊聊」发起的 `voice.start` 在 `mode=phone` 时可携带 `home`。它描述接通前的活动、作品数、最近的画名、长卷进度、常用配色、当前诗句、窗台纸船、最近一页的贝壳局数及最近四件事。设备只发送跟当前经历有关的字段。没有房间的固件可以省略整个对象。
+
+Bridge 只接受已知的活动、画名、诗句、事件和有限数值，按入选总数重新计算卷数和格数。房间事实只加入模型输入，不改用户转写，也不作为设备命令。板端独立助手使用同一份本地事实。日常活动不发起语音会话。
+
+已配对的加密 USB 通道可通过 `agent.status` 读取以下可选项。用 `node scripts/standalone-agent.mjs status` 检查时只保留必要的诊断字段，完整响应可能包含对话内容。
+
+| 字段 | 说明 |
+| --- | --- |
+| `lifeReady`、`lifeVisible`、`lifeFrames`、`lifeDecodeErrors` | 房间初始化、最近是否显示房间、成功绘制次数和背景解码错误次数。打开册页时可暂停重画。计数不能证明屏幕已显示。 |
+| `lifeActivity`、`lifeHour`、`lifePose`、`lifeX`、`lifeY` | 当前活动、本地小时（24 表示时间未知）、最近的姿势与脚底坐标。 |
+| `lifeRoom`、`lifeView`、`lifePage`、`lifeAway` | 场景号 0 至 3 分别为白天、夜晚、画室、阁楼。视图号 0 至 5 分别为房间、手记、画册、长卷、事件、纸船。页码从 0 开始。独自参观其他房间时 `lifeAway` 为真。 |
+| `lifeArt`、`lifeRows`、`lifeDays`、`lifeSelections`、`lifePanel` | 总作品数、当前草稿行数、累计有记录的日期数、累计入选数。可选的 `lifePanel` 仅含当前卷首幅的种子、题材、色板、星光标记和完成时间。 |
+| `lifeClock`、`lifeTimer`、`lifeBoats`、`lifeFold`、`lifePairs`、`lifeGames` | 小钟分钟数、倒计时剩余秒数、已完成的纸船总数、当前折船秒数、当前已配对数和最近一页完成的贝壳局数。 |
+| `lifeGeneration`、`lifeCommitted`、`lifeBackup` | 最近尝试写入的版本、已回读确认的版本、本次开机迁移时已核对的旧存档版本。普通重启的备份计数为 0。 |
+| `lifeSaved`、`lifeExported`、`lifeSeries`、`lifeStoreError`、`lifeDmaBlock` | 最近存档点与位图是否写齐、已检查的作品和长卷序号、存储错误枚举、当前最大连续内部 DMA 块字节数。错误 0 表示正常，其他值见 [LifeStore](../firmware/src/life_store.hpp)。 |
+
 ## 语音、视觉与主动关怀
 
 当前默认 AI 提供方 DeepSeek 只接受文本，因此 Bridge 不会宣告视觉运行能力，也不会启动主动摄像头调度。以下图片消息和安全规则仍是已实现的设备协议，供以后接入明确支持视觉输入的提供方使用。
