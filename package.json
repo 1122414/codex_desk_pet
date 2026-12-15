@@ -22,6 +22,7 @@
     "test:stability": "node scripts/run-stability.mjs && node scripts/check-firmware.mjs",
     "acceptance:hardware": "node scripts/run-hardware-care-acceptance.mjs",
     "test:firmware": "node scripts/check-firmware.mjs",
+    "test:life-room": "node scripts/check-life-room.mjs",
     "setup:local-voice": "node scripts/setup-local-voice.mjs",
     "setup:firmware-tts": "node scripts/setup-esp-tts.mjs",
     "setup:voice-transcription": "node scripts/setup-local-whisper.mjs",
