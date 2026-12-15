@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "codex_core/sequence.hpp"
+#include "codex_core/life.hpp"
 #include "codex_core/reconnect.hpp"
 #include "codex_core/resource.hpp"
 #include "codex_core/types.hpp"
@@ -73,7 +74,7 @@ class DeviceProtocolClient {
   bool sendPetSelection(const String& pet_id);
   bool sendApprovalDecision(const String& request_id, bool accept);
   bool sendCompanionDecision(const String& request_id, bool accept);
-  bool sendVoiceStart(const String& mode);
+  bool sendVoiceStart(const String& mode, const life::World* resident);
   bool sendAssistantVoiceStart();
   bool sendVoiceAudio(
       const std::uint8_t* pcm,

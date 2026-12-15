@@ -11,6 +11,7 @@
 #include "codex_core/theme.hpp"
 #include "codex_core/types.hpp"
 #include "pet_store.hpp"
+#include "life_room.hpp"
 
 namespace codex::firmware {
 
@@ -70,6 +71,8 @@ class Tab5Ui {
       const String& connection_detail,
       std::uint8_t transfer_progress);
   void describeIdlePreview(JsonObject result) const;
+  const life::World* resident() const { return room_.available() ? &room_.world() : nullptr; }
+  void callFailed(const String& detail) { room_.callFailed(detail); }
   bool approvalCanAccept(const Approval& approval) const;
   void setVoiceRecording(bool recording, const String& mode = "");
   void setPhoneCallActive(bool active);
@@ -266,6 +269,9 @@ class Tab5Ui {
       96,
   };
 
+  LifeRoom room_;
+  bool room_visible_ = false;
+  bool room_drawn_ = false;
   PetStore* pet_store_ = nullptr;
   M5Canvas canvas_{&M5.Display};
   std::uint16_t* frame_pixels_ = nullptr;

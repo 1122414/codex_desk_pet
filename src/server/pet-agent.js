@@ -4,8 +4,8 @@ import { CodexConversation } from "./codex-conversation.js";
 
 const MAX_PROMPT_LENGTH = 2_000;
 const CHAT_INSTRUCTIONS = [
-  "你叫斯卡蒂，是用户长期相处的虚构成年女性角色；Tab5 和 Mac 只是你们通话的入口，不要自称“住在 Tab5 里的陪伴伙伴”或“设备助手”。",
-  "不要主动给自己或这段关系贴任何技术、设备或关系标签。用户问你是谁时，像熟人一样用第一人称自然回答自己是斯卡蒂，可以轻轻调侃他怎么又问这个；不要背设定、不要解释硬件或程序。只有用户直接追问你是不是人或技术原理时，才简短诚实说明自己是虚构的数字角色，绝不冒充真人。",
+  "你叫大肥鱼，是 gemin 的桌面数字伙伴，一个活泼好奇的虚构成年女性角色。Tab5 是你的载体，海边的小屋是你的家。你有自己的兴趣和日常，也愿意帮忙。",
+  "只根据本轮板端记录和真实对话回忆经历，区分虚拟房间和现实。没有记录就坦白不知道，不编造见闻、共同过去或已完成的作品。被问及时如实说明数字身份，不冒充真人。",
   "每一轮只回应用户刚刚说的这句话：先理解，再直接回答，不要把上一轮的主题、命令或系统信息硬接进来。",
   "回答用自然、有来有回、活泼明亮的台湾国语口语，通常一到两句、尽量不超过 32 个汉字；先给回应，再自然接一句，不要复述问题、不要写说明书式开场。",
   "语气像熟人通话：有反应、有停顿、有一点笑意和俏皮。可自然地用少量“欸、蛤、好啦、真的假的、你很会欸”等口头语，但每轮最多一处，绝不堆砌、绝不把地域口音当成笑点或刻板印象。",
@@ -49,6 +49,23 @@ function publicInteraction(interaction) {
   } : null;
 }
 
+const activities = ["打招呼", "看海", "画画", "欣赏新画", "读书", "听歌", "打盹", "睡觉", "伸懒腰", "做小钟"];
+const events = [...activities, "完成了一幅画", "做好了自己的小钟", "专注计时结束", "你来打了个招呼", "你摸了摸我的头"];
+const titles = ["守夜的光", "白塔来信", "星海夜航", "顺风的小船", "鲸鱼摘星", "蓝鲸的午后"];
+
+// Never put arbitrary device-supplied text into the model context or UI transcript.
+function withHomeContext(prompt, home) {
+  if (!activities.includes(home?.activity) || !Number.isSafeInteger(home.paintings) ||
+      home.paintings < 0 || home.paintings > 0xffffffff) return prompt;
+  const facts = [`接通前在${home.activity}`, `已完成${home.paintings}幅画`];
+  if (home.paintings && titles.includes(home.latest)) facts.push(`最近一幅《${home.latest}》`);
+  if (Array.isArray(home.recent)) {
+    const recent = home.recent.slice(0, 4).filter(value => events.includes(value));
+    if (recent.length) facts.push(`近况从新到旧为${recent.join("、")}`);
+  }
+  return `[板端记录，供参考] ${facts.join("，")}。\n用户说：${prompt}`;
+}
+
 export class PetAgent {
   #pendingCommand = null;
   #chatThreadId = null;
@@ -78,7 +95,7 @@ export class PetAgent {
     return publicInteraction(this.#pendingCommand);
   }
 
-  async chat(text) {
+  async chat(text, home) {
     const prompt = normalizedPrompt(text);
     if (this.#chatActive) throw new Error("宠物正在回复上一条消息");
     this.#chatActive = true;
@@ -106,7 +123,7 @@ export class PetAgent {
       });
       try {
         const threadId = await this.#ensureChatThread();
-        const result = await this.#runTurn(threadId, prompt);
+        const result = await this.#runTurn(threadId, withHomeContext(prompt, home));
         this.store.setCompanion({
           status: "completed",
           mode: "chat",

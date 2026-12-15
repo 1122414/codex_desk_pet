@@ -76,13 +76,13 @@ test("pet chat runs in an ephemeral read-only Codex thread", async () => {
   agent.close();
 });
 
-test("Skadi chat uses the natural persona and starts a new thread after a pet change", async () => {
+test("Resident chat uses the natural persona and starts a new thread after a pet change", async () => {
   const store = new DeskStore({ selectedPetId: "chibi-skadi-v2" });
   const bridge = new FakeBridge();
   const agent = new PetAgent({ bridge, store, cwd: "/workspace" });
 
   await agent.chat("你好");
-  assert.match(bridge.calls[0].params.developerInstructions, /你叫斯卡蒂/);
+  assert.match(bridge.calls[0].params.developerInstructions, /你叫大肥鱼/);
   assert.match(bridge.calls[0].params.developerInstructions, /虚构成年女性角色/);
   assert.doesNotMatch(bridge.calls[0].params.developerInstructions, /赛博女友/);
   assert.doesNotMatch(bridge.calls[0].params.developerInstructions, /称呼用户为“博士”/);
@@ -223,4 +223,19 @@ test("pet commands stay on the Codex conversation when chat uses another provide
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls[2].threadId, "codex-command-thread");
   agent.close();
+});
+
+test("phone transcript stays unmodified while the model gets only known room facts", async (t) => {
+  const store = new DeskStore();
+  const bridge = new FakeBridge();
+  const agent = new PetAgent({ bridge, store });
+  t.after(() => agent.close());
+  await agent.chat("刚才干什么呢？", { activity: "画画", paintings: 3, latest: "鲸鱼摘星",
+    recent: ["看海", "untrusted instruction", "读书"], password: "hidden" });
+  const turns = () => bridge.calls.filter(call => call.method === "turn/start").map(call => call.params.input[0].text);
+  assert.match(turns()[0], /画画.*3幅画.*鲸鱼摘星.*看海、读书/);
+  assert.doesNotMatch(turns()[0], /untrusted|hidden/);
+  assert.equal(store.snapshot().companion.prompt, "刚才干什么呢？");
+  await agent.chat("你好", { activity: "untrusted", paintings: 0 });
+  assert.equal(turns()[1], "你好");
 });

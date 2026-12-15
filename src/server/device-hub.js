@@ -824,6 +824,17 @@ export class DeviceHub extends EventEmitter {
       if (typeof result[name] === "string") safe[name] = result[name].slice(0, 240);
     }
     if (Number.isSafeInteger(result.completedTurns) && result.completedTurns >= 0) safe.completedTurns = result.completedTurns;
+    if (command === "agent.status") {
+      for (const name of ["lifeReady", "lifeSaved", "lifeVisible"]) {
+        if (typeof result[name] === "boolean") safe[name] = result[name];
+      }
+      for (const name of ["lifeArt", "lifeExported", "lifeRows", "lifeGeneration", "lifeFrames",
+        "lifePose", "lifeRoom", "lifeView", "lifeClock", "lifeTimer", "lifeX", "lifeY", "lifeHour", "lifeDecodeErrors"]) {
+        if (Number.isSafeInteger(result[name]) && result[name] >= 0 && result[name] <= 0xffffffff)
+          safe[name] = result[name];
+      }
+      if (typeof result.lifeActivity === "string" && /^[\u4e00-\u9fff]{2,6}$/u.test(result.lifeActivity)) safe.lifeActivity = result.lifeActivity;
+    }
     return safe;
   }
 
@@ -1061,7 +1072,7 @@ export class DeviceHub extends EventEmitter {
         return { accepted: true };
       case "voice.start":
         if (!this.voiceAgent) throw new Error("语音服务不可用");
-        return this.voiceAgent.start(session, { mode: payload.mode });
+        return this.voiceAgent.start(session, { mode: payload.mode, home: payload.home });
       case "voice.stop":
         if (!this.voiceAgent) throw new Error("语音服务不可用");
         return payload.cancel === true

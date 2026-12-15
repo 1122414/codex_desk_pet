@@ -595,13 +595,23 @@ bool DeviceProtocolClient::sendCompanionDecision(
       });
 }
 
-bool DeviceProtocolClient::sendVoiceStart(const String& mode) {
+bool DeviceProtocolClient::sendVoiceStart(const String& mode, const life::World* resident) {
   if (
       mode != "chat" && mode != "command" && mode != "care" &&
       mode != "phone") return false;
   return sendCommand(
       "voice.start",
-      [&mode](JsonObject payload) { payload["mode"] = mode; });
+      [&mode, resident](JsonObject payload) {
+        payload["mode"] = mode;
+        if (mode != "phone" || !resident) return;
+        auto home = payload["home"].to<JsonObject>();
+        home["activity"] = life::activityName(resident->action());
+        home["paintings"] = resident->memory().completed;
+        if (const auto* art = resident->memory().latest()) home["latest"] = life::title(*art);
+        auto recent = home["recent"].to<JsonArray>();
+        for (unsigned i = 0; i < 4; ++i)
+          if (const auto* e = resident->memory().recent(i)) recent.add(life::eventName(*e));
+      });
 }
 
 bool DeviceProtocolClient::sendAssistantVoiceStart() {

@@ -26,7 +26,8 @@ class DeviceVoice {
       DeviceProtocolClient& client,
       const String& mode,
       bool automatic_stop = false,
-      std::uint8_t maximum_duration_seconds = 20);
+      std::uint8_t maximum_duration_seconds = 20,
+      const life::World* resident = nullptr);
   bool startLocal(const String& mode, AudioHandler handler, std::uint8_t maximum_duration_seconds = 20);
   void poll();
   bool stop(VoiceStopReason reason = VoiceStopReason::Manual);

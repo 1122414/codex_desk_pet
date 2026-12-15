@@ -620,3 +620,19 @@ test("disconnect cancels a pending local transcription without acting", async (t
   assert.deepEqual(fixture.commandCalls, []);
   assert.equal(fixture.store.snapshot().voice.status, "idle");
 });
+
+test("only phone sessions pass the board's current room context into ordinary chat", async (t) => {
+  const fixture = createFixture();
+  t.after(() => fixture.agent.close());
+  const facts = { activity: "画画", paintings: 1 };
+  const received = [];
+  fixture.agent.petAgent.chat = async (text, home) => {
+    received.push({ text, home });
+    return { reply: "在画画" };
+  };
+  for (const mode of ["phone", "chat"]) {
+    await fixture.agent.start(fixture.session, { mode, home: facts });
+    await finishTurn(fixture, "在干嘛呀");
+  }
+  assert.deepEqual(received, [{ text: "在干嘛呀", home: facts }, { text: "在干嘛呀", home: undefined }]);
+});

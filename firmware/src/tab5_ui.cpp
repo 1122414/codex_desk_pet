@@ -19,10 +19,10 @@
 namespace codex::firmware {
 namespace {
 
-#if defined(CODEX_HAS_IDLE_PREVIEW)
-constexpr Rect kIdleArt{18, 180, 384, 416};
 constexpr Rect kThemeChoice{16, 88, 186, 72};
 constexpr Rect kGeminChoice{218, 88, 186, 72};
+#if defined(CODEX_HAS_IDLE_PREVIEW)
+constexpr Rect kIdleArt{18, 180, 384, 416};
 constexpr std::uint16_t kIdlePaper = 0xe77e;  // RGB565 of #e7edf7
 
 std::uint8_t idlePose(const std::uint64_t now_ms) {
@@ -519,6 +519,7 @@ bool Tab5Ui::begin(
   device_id_ = device_id;
   setup_code_ = setup_code;
   canvas_.setPsram(true);
+  canvas_.setColorDepth(16);
   if (canvas_.createSprite(kScreenWidth, kScreenHeight) == nullptr) return false;
   canvas_.setFont(&fonts::efontCN_16);
   frame_pixels_ = static_cast<std::uint16_t*>(heap_caps_malloc(
@@ -546,6 +547,8 @@ bool Tab5Ui::begin(
   M5.Display.setBrightness(128);
   M5.Speaker.setVolume(kDefaultSpeakerVolume);
   bundled_pet_ready_ = SPIFFS.begin(false);
+  room_visible_ = room_.begin(pet_store.available());
+  if (room_visible_) idle_preview_visible_ = false;
   return frame_pixels_ != nullptr && region_pixels_ != nullptr &&
       theme_scene_pixels_ != nullptr;
 }
@@ -570,6 +573,15 @@ UiAction Tab5Ui::poll(
     const Snapshot& snapshot,
     const std::uint64_t now_ms,
     const bool paired) {
+  if (paired && room_.available()) {
+    const auto utc = currentUnixSeconds(snapshot, now_ms);
+    const int offset = snapshot.clock.unix_ms ? snapshot.clock.utc_offset_minutes : 480;
+    const bool music = snapshot.bridge_connected && snapshot.assistant.media.status == "playing";
+    const bool interrupted = phone_call_active_ || voice_recording_ || snapshot.approval.present ||
+        snapshot.companion.awaitingConfirmation() || snapshot.assistant.event.present;
+    room_.update(now_ms, {static_cast<std::uint32_t>(utc), offset}, music, interrupted,
+                 pet_store_->available() && !pet_store_->transferActive() && !camera_busy_);
+  }
   return pollTouch(snapshot, now_ms, paired);
 }
 
@@ -579,6 +591,21 @@ void Tab5Ui::render(
     const bool paired,
     const String& connection_detail,
     const std::uint8_t transfer_progress) {
+  if (paired && room_visible_ && page_ == UiPage::Home && !phone_call_active_ &&
+      !snapshot.approval.present && !snapshot.companion.awaitingConfirmation() &&
+      !snapshot.assistant.event.present) {
+    const auto dirty = room_.draw(canvas_, now_ms, !room_drawn_ || !normal_screen_rendered_);
+    if (dirty.width > kRegionBufferWidth) canvas_.pushSprite(0, 0);
+    else if (dirty.width) pushCanvasRegion(dirty);
+    room_drawn_ = true;
+    normal_screen_rendered_ = true;
+    pairing_screen_rendered_ = false;
+    return;
+  }
+  if (room_drawn_) {
+    room_drawn_ = false;
+    invalidate();
+  }
   if (!paired) {
     if (pairing_screen_rendered_ &&
         rendered_connection_detail_ == connection_detail) {
@@ -590,7 +617,7 @@ void Tab5Ui::render(
     }
   } else {
     // The Tab5 display and streamed speaker output share a tight hardware
-    // budget. Preserve the last complete frame while Skadi is speaking, then
+    // budget. Preserve the last complete frame while a call is playing, then
     // redraw it atomically when playback finishes.
     if (speech_playback_active_ && normal_screen_rendered_) return;
     const auto minute_bucket = currentUnixSeconds(snapshot, now_ms) / 60;
@@ -670,7 +697,7 @@ void Tab5Ui::render(
           } else {
             pushThemeMotionRegions(snapshot);
           }
-        } else if (phone_call_active_) {
+        } else if (phone_call_active_ && !room_.available()) {
           const auto frame_index = frameIndex(snapshot, now_ms);
           if (frame_index == rendered_pet_frame_index_) return;
           canvas_.fillRect(
@@ -1084,6 +1111,23 @@ UiAction Tab5Ui::dispatchTouch(
     return mapInputAction(input_.onTouch(
         phase, point, now_ms, true, safe));
   }
+  if (room_visible_ && page_ == UiPage::Home && !phone_call_active_ &&
+      !snapshot.assistant.event.present) {
+    input_.cancel();
+    page_touch_active_ = false;
+    const auto action = room_.touch(point, phase, now_ms);
+    if (action == RoomAction::Call) return {UiActionType::VoiceStart, "phone"};
+    if (action == RoomAction::Tools) {
+      room_visible_ = false;
+      invalidate();
+    }
+    return {};
+  }
+  if (phone_call_active_ && room_.available() && !snapshot.assistant.event.present) {
+    if (pressed && (kPhoneCallButton.contains(point) || kPetSpriteArea.contains(point)))
+      return {UiActionType::VoiceEndCall, {}};
+    return {};
+  }
   const auto was_page_touch = page_touch_active_;
   const auto page_action = pageTouch(snapshot, point, phase, now_ms);
   if (was_page_touch || page_touch_active_ || page_action.type != UiActionType::None) {
@@ -1214,6 +1258,11 @@ UiAction Tab5Ui::pageTouch(
     return {};
   }
   if (page_ == UiPage::Home) {
+    if (room_.available() && !phone_call_active_ && kGeminChoice.contains(point)) {
+      room_visible_ = true;
+      invalidate();
+      return {};
+    }
 #if defined(CODEX_HAS_IDLE_PREVIEW)
     if (!phone_call_active_ && phase == TouchPhase::Pressed &&
         (kThemeChoice.contains(point) || kGeminChoice.contains(point))) {
@@ -1472,6 +1521,17 @@ void Tab5Ui::drawPetPanel(
     const std::uint64_t now_ms) {
   canvas_.fillRoundRect(
       kPetArea.x, kPetArea.y, kPetArea.width, kPetArea.height, 20, kPanel);
+  if (room_.available()) {
+    room_.drawPortrait(canvas_, 100, 196);
+    canvas_.setFont(&fonts::efontCN_24);
+    canvas_.setTextDatum(middle_center);
+    canvas_.setTextColor(kText, kPanel);
+    canvas_.drawString("大肥鱼", 228, 510);
+    drawActionButton(kPhoneCallButton, phone_call_active_ ? "挂断" : "呼叫", kRed);
+    canvas_.setFont(&fonts::efontCN_16);
+    canvas_.setTextDatum(top_left);
+    return;
+  }
   drawPet(snapshot, now_ms);
   canvas_.fillRoundRect(
       kPreviousPetButton.x, kPreviousPetButton.y,
@@ -1498,6 +1558,8 @@ void Tab5Ui::drawPetPanel(
 }
 
 void Tab5Ui::describeIdlePreview(JsonObject result) const {
+  room_.describe(result);
+  result["lifeVisible"] = room_drawn_;
 #if defined(CODEX_HAS_IDLE_PREVIEW)
   result["idlePreviewSelected"] = idle_preview_visible_;
   result["idlePoseDraws"] = idle_preview_draws_;
@@ -1531,7 +1593,7 @@ void Tab5Ui::drawIdlePreviewSwitch() {
     canvas_.drawString(label, r.x + r.width / 2, r.y + r.height / 2);
   };
   choice(kThemeChoice, "原主题", !idle_preview_visible_);
-  choice(kGeminChoice, "大肥鱼", idle_preview_visible_);
+  choice(kGeminChoice, room_.available() ? "回家" : "大肥鱼", idle_preview_visible_);
   canvas_.setFont(&fonts::efontCN_16);
   canvas_.setTextDatum(top_left);
 }
@@ -1753,6 +1815,8 @@ bool Tab5Ui::drawThemeScene(
   drawThemeMotion(snapshot, now_ms);
 #if defined(CODEX_HAS_IDLE_PREVIEW)
   if (page_ == UiPage::Home) drawIdlePreviewSwitch();
+#else
+  if (page_ == UiPage::Home && room_.available()) drawActionButton(kGeminChoice, "回家", kBlue);
 #endif
   rendered_theme_motion_frame_ = static_cast<std::uint8_t>((now_ms / 700) % 8);
   return rebuilt;
@@ -3238,7 +3302,7 @@ void Tab5Ui::drawConversation(
   canvas_.setTextDatum(top_left);
   canvas_.setTextColor(kText, kPanel);
   canvas_.setTextSize(2);
-  canvas_.drawString(phone_call_active_ ? "正在通话" : "和斯卡蒂聊聊", 500, 126);
+  canvas_.drawString(phone_call_active_ ? "正在通话" : "和大肥鱼聊聊", 500, 126);
   canvas_.setTextSize(1);
   canvas_.setTextColor(kMuted, kPanel);
   canvas_.drawString(
@@ -3261,7 +3325,7 @@ void Tab5Ui::drawConversation(
   } else if (has_reply) {
     message = String(snapshot.companion.reply.c_str());
   } else if (!phone_call_active_ && message.isEmpty()) {
-    message = snapshot.bridge_connected ? "斯卡蒂在这里。" : "正在等连接恢复。";
+    message = snapshot.bridge_connected ? "大肥鱼在这里。" : "正在等连接恢复。";
   }
   if (has_heard_text) {
     canvas_.setTextColor(kMuted, kPanelLight);
@@ -3269,7 +3333,7 @@ void Tab5Ui::drawConversation(
     canvas_.drawString("你说：", 536, 250);
     drawTruncated(String(snapshot.companion.prompt.c_str()), 596, 248, 584);
     canvas_.setTextColor(kGreen, kPanelLight);
-    canvas_.drawString("斯卡蒂：", 536, 298);
+    canvas_.drawString("大肥鱼：", 536, 298);
     canvas_.setTextColor(kText, kPanelLight);
     canvas_.setTextSize(2);
     drawWrapped(message, 536, 334, 644, 3, 38);
@@ -3292,7 +3356,7 @@ void Tab5Ui::drawPairing(const String& connection_detail) {
   canvas_.setTextDatum(top_center);
   canvas_.setTextColor(kText, kBackground);
   canvas_.setTextSize(3);
-  canvas_.drawString("斯卡蒂配对", kScreenWidth / 2, 52);
+  canvas_.drawString("大肥鱼配对", kScreenWidth / 2, 52);
   canvas_.setTextSize(1);
   canvas_.setTextColor(kMuted, kBackground);
   canvas_.drawString("先用 USB-C 数据线连接电脑，在电脑端生成 6 位配对码", kScreenWidth / 2, 118);
@@ -3500,7 +3564,7 @@ void Tab5Ui::drawFallbackPet(const Animation animation, const std::uint8_t frame
       stateColor(animation == Animation::Failed ? PresentationState::Blocked : PresentationState::Ready),
       kPanelLight);
   canvas_.setTextSize(2);
-  canvas_.drawString("斯卡蒂", cx, cy + 143);
+  canvas_.drawString("大肥鱼", cx, cy + 143);
   canvas_.setTextSize(1);
   canvas_.setTextDatum(top_left);
 }

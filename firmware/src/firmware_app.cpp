@@ -183,7 +183,7 @@ void FirmwareApp::setup() {
   configureProtocol(usb_client_);
   configureProtocol(wifi_client_);
   configureProtocol(ble_client_);
-  connection_detail_ = paired() ? "斯卡蒂在这里" : "请通过 USB 连接电脑并输入配对码";
+  connection_detail_ = paired() ? "大肥鱼在这里" : "请通过 USB 连接电脑并输入配对码";
 }
 
 bool FirmwareApp::captureWithReleasedStorage(
@@ -320,7 +320,10 @@ void FirmwareApp::loop() {
     return;
   }
   setLoopStage(LoopStage::Ui);
-  handleUiAction(ui_.poll(model_.snapshot(), now_ms, paired()));
+  const auto action = ui_.poll(model_.snapshot(), now_ms, paired());
+  handleUiAction(action);
+  if (action.type == UiActionType::VoiceStart && action.value == "phone" && !phone_call_active_)
+    ui_.callFailed(connection_detail_);
 
   const auto& snapshot = model_.snapshot();
   const auto& selected_pet_id = snapshot.selected_pet_id;
@@ -357,7 +360,7 @@ void FirmwareApp::configureProtocol(DeviceProtocolClient& client) {
       [this, &client](const bool connected, const String&) {
         if (connected && primaryClient() == &client) model_.beginSnapshotSession();
         if (connected || primaryClient() == nullptr) {
-          connection_detail_ = connected ? "斯卡蒂在这里" : "正在尝试连接。";
+          connection_detail_ = connected ? "大肥鱼在这里" : "正在尝试连接。";
         }
       });
   client.setCommandHandler(
@@ -467,7 +470,7 @@ bool FirmwareApp::handleDeviceCommand(
     ui_.clearRemotePointer();
     result["streamId"] = stream_text;
     result["stopped"] = was_active;
-    connection_detail_ = "斯卡蒂在这里";
+    connection_detail_ = "大肥鱼在这里";
     return true;
   }
   if (command == "display.stream.start") {
@@ -706,6 +709,17 @@ void FirmwareApp::handleSnapshot(const Snapshot& snapshot) {
     display_snapshot.telemetry = local_telemetry_;
   }
   if (!model_.applySnapshot(display_snapshot)) return;
+  // A paired Bridge can seed a cold RTC even on a board without Wi-Fi.
+  const auto seconds = snapshot.clock.unix_ms / 1000;
+  if (!rtc_synced_ && seconds > 1'700'000'000 && seconds < 4'102'444'800ULL) {
+    const auto utc = static_cast<std::time_t>(seconds);
+    timeval tv{utc, 0};
+    settimeofday(&tv, nullptr);
+    std::tm date{};
+    gmtime_r(&utc, &date);
+    if (M5.Rtc.isEnabled()) M5.Rtc.setDateTime(&date);
+    rtc_synced_ = true;
+  }
   requested_pet_ = "";
   pet_request_not_before_ = millis() + kPetRequestSettlingMs;
 }
@@ -979,7 +993,7 @@ void FirmwareApp::startPendingPhoneListening() {
           *client,
           "phone",
           true,
-          pending_phone_listen_seconds_)) {
+          pending_phone_listen_seconds_, ui_.resident())) {
     ui_.setVoiceRecording(true, "phone");
     connection_detail_ = "我在听，你慢慢说。";
     return;
@@ -1065,7 +1079,7 @@ void FirmwareApp::handleUiAction(const UiAction& action) {
                 *client,
                 action.value,
                 phone_mode,
-                phone_mode ? 20 : 60)) {
+                phone_mode ? 20 : 60, phone_mode ? ui_.resident() : nullptr)) {
           ui_.setVoiceRecording(true, action.value);
           phone_call_active_ = phone_mode;
           ui_.setPhoneCallActive(phone_call_active_);
@@ -1310,7 +1324,15 @@ String FirmwareApp::standaloneDeviceContext() const {
   context["wifiConnected"] = WiFi.status() == WL_CONNECTED;
   context["brightness"] = (M5.Display.getBrightness() * 100U + 127U) / 255U;
   context["volume"] = (M5.Speaker.getVolume() * 100U + 127U) / 255U;
-  context["pet"] = model_.snapshot().selected_pet_id;
+  if (const auto* resident = ui_.resident()) {
+    context["pet"] = "大肥鱼";
+    context["activity"] = life::activityName(resident->action());
+    context["paintings"] = resident->memory().completed;
+    if (const auto* latest = resident->memory().latest()) context["latest"] = life::title(*latest);
+    auto history = context["recent"].to<JsonArray>();
+    for (unsigned i = 0; i < 4; ++i)
+      if (const auto* entry = resident->memory().recent(i)) history.add(life::eventName(*entry));
+  } else context["pet"] = model_.snapshot().selected_pet_id;
   context["unixTime"] = time(nullptr);
   String encoded;
   serializeJson(context, encoded);

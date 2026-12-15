@@ -46,6 +46,8 @@ test("standalone agent provisioning is encrypted USB-only and projects no creden
   const device = new DeviceSession({ role: "device", transport: transports.right, deviceId: "tab5-agent", secret,
     commandHandler: async (command) => {
       received.push(command);
+      if (command.command === "agent.status") return { lifeSaved: true, lifePose: 3, lifeRoom: -2,
+        lifeActivity: "画画", lifeClock: "wrong", lifeExtra: "untrusted", deepseekApiKey: "hidden" };
       return { enabled: true, configured: true, deepseekApiKey: "do-not-return", context: "private-context" };
     } });
   t.after(() => device.close());
@@ -57,6 +59,8 @@ test("standalone agent provisioning is encrypted USB-only and projects no creden
   assert.equal(received[0].configuration.deepseekApiKey, "test-deepseek-secret");
   assert.equal(wire.join("\n").includes("test-deepseek-secret"), false);
   assert.equal(wire.join("\n").includes("test-speech-secret"), false);
+  assert.deepEqual(await hub.standaloneAgentCommand("tab5-agent", "agent.status"),
+    { lifeSaved: true, lifePose: 3, lifeActivity: "画画" });
   device.close();
   await assert.rejects(() => hub.standaloneAgentCommand("tab5-agent", "agent.status"), /USB/);
 });

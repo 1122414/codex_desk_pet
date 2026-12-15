@@ -21,7 +21,8 @@ bool DeviceVoice::start(
     DeviceProtocolClient& client,
     const String& mode,
     const bool automatic_stop,
-    const std::uint8_t maximum_duration_seconds) {
+    const std::uint8_t maximum_duration_seconds,
+    const life::World* resident) {
   if (
       recording_ ||
       (mode != "chat" && mode != "command" && mode != "care" &&
@@ -34,7 +35,7 @@ bool DeviceVoice::start(
   }
   if (!(mode == "assistant"
             ? client.sendAssistantVoiceStart()
-            : client.sendVoiceStart(mode))) return false;
+            : client.sendVoiceStart(mode, resident))) return false;
   client_ = &client;
   local_audio_handler_ = nullptr;
   return beginMicrophone(mode, automatic_stop, maximum_duration_seconds);

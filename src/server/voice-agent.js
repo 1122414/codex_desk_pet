@@ -121,7 +121,7 @@ export class VoiceAgent {
     );
   }
 
-  async start(session, { mode = "chat" } = {}) {
+  async start(session, { mode = "chat", home } = {}) {
     if (!session?.ready || typeof session.deviceId !== "string") {
       throw new Error("设备语音会话未认证");
     }
@@ -143,6 +143,7 @@ export class VoiceAgent {
       deviceId: session.deviceId,
       session,
       mode,
+      home: mode === "phone" ? home : undefined,
       audioChunks: [],
       audioBytes: 0,
       stopping: false,
@@ -353,7 +354,7 @@ export class VoiceAgent {
       this.store.setCare({ status: "idle" });
       return;
     }
-    const result = await this.petAgent.chat(transcript);
+    const result = await this.petAgent.chat(transcript, entry.home);
     if (phoneMode && !this.#active(entry)) return;
     this.store.setVoice({ status: "completed" });
     const reply = this.#boundedDeviceText(result.reply);

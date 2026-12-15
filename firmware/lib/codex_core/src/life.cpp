@@ -198,7 +198,7 @@ void World::enter(A next) {
 
 void World::touch(bool pat) {
   if (pat || !reaction_ms_) note(pat ? kPat : kTouch);
-  taps_ = pat ? 0 : reaction_ms_ ? std::min(3U, taps_ + 1) : 1;
+  taps_ = pat ? 0 : reaction_ms_ ? std::min<std::uint32_t>(3U, taps_ + 1) : 1;
   reaction_ = sleeping() ? Reaction::Sleepy : pat ? Reaction::Pat :
       taps_ == 1 ? Reaction::Wave : taps_ == 2 ? Reaction::Ouch : Reaction::Pout;
   reaction_ms_ = sleeping() ? 5'000 : 3'200;
@@ -275,7 +275,7 @@ void World::tick(std::uint32_t elapsed, Time time, bool playing, bool interrupte
     dirty_ = true;
   }
   if (timer_ms_) {
-    timer_ms_ -= std::min(timer_ms_, elapsed);
+    timer_ms_ -= std::min<std::uint32_t>(timer_ms_, elapsed);
     if (!timer_ms_) {
       note(kTimerDone);
       if (!sleeping()) say("到时间了，看看远处吧。", 8'000);
@@ -290,17 +290,17 @@ void World::tick(std::uint32_t elapsed, Time time, bool playing, bool interrupte
   }
   if (interrupted) return;
   if (reaction_ms_) {
-    reaction_ms_ -= std::min(reaction_ms_, elapsed);
+    reaction_ms_ -= std::min<std::uint32_t>(reaction_ms_, elapsed);
     if (!reaction_ms_) reaction_ = Reaction::None;
     return;
   }
-  speech_ms_ -= std::min(speech_ms_, elapsed);
+  speech_ms_ -= std::min<std::uint32_t>(speech_ms_, elapsed);
   if (action_ == A::Sleep) return;
   if (action_ == A::Listen && !playing) return enter(memory_.draft.seed ? A::Sketch : A::Window);
   if (new_music && (action_ == A::Read || action_ == A::Window || action_ == A::Sketch))
     return enter(A::Listen);
   // Never simulate a missed day on resume. A delayed update can make at most one transition.
-  elapsed = std::min(elapsed, 1'000U);
+  elapsed = std::min<std::uint32_t>(elapsed, 1'000U);
   const auto prior = age_;
   age_ += elapsed;
   if (action_ == A::Sketch) {
