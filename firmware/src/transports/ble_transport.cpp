@@ -5,6 +5,8 @@
 #include <BLEService.h>
 #include <WiFi.h>
 #include <mbedtls/sha256.h>
+#include <esp_heap_caps.h>
+#include <freertos/idf_additions.h>
 
 #include <algorithm>
 #include <array>
@@ -114,20 +116,22 @@ class BleTransport::TransmitCallbacks final : public BLECharacteristicCallbacks 
 
 bool BleTransport::begin(const String& device_id) {
   if (available_) return true;
-  receive_queue_ = xQueueCreate(64, sizeof(FragmentPacket));
+  // Packets are copied between two tasks, never consumed directly by DMA.
+  receive_queue_ = xQueueCreateWithCaps(64, sizeof(FragmentPacket),
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (receive_queue_ == nullptr) return false;
 
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
   if (
       !WiFi.setPins(12, 13, 11, 10, 9, 8, 15) ||
       !WiFi.mode(WIFI_STA)) {
-    vQueueDelete(receive_queue_);
+    vQueueDeleteWithCaps(receive_queue_);
     receive_queue_ = nullptr;
     return false;
   }
 #endif
   if (!BLEDevice::init(advertisedName(device_id))) {
-    vQueueDelete(receive_queue_);
+    vQueueDeleteWithCaps(receive_queue_);
     receive_queue_ = nullptr;
     return false;
   }
@@ -290,7 +294,7 @@ void BleTransport::close() {
   subscribed_.store(false, std::memory_order_release);
   resetReassembly();
   if (receive_queue_ != nullptr) {
-    vQueueDelete(receive_queue_);
+    vQueueDeleteWithCaps(receive_queue_);
     receive_queue_ = nullptr;
   }
   delete transmit_callbacks_;

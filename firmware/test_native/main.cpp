@@ -14,6 +14,8 @@
 #include "codex_core/gcm_chunks.hpp"
 #include "codex_core/model.hpp"
 #include "codex_core/life.hpp"
+#include "../src/life_store.hpp"
+#include <SD_MMC.h>
 #include "codex_core/reconnect.hpp"
 #include "codex_core/resource.hpp"
 #include "codex_core/sequence.hpp"
@@ -127,6 +129,70 @@ void testLife() {
   expect(!unknown.memory().birthday && unknown.action() == A::Hello, "missing RTC isn't 00:00");
   unknown.tick(500, night, false, false);
   expect(unknown.action() == A::Sleep && unknown.memory().birthday == night.epoch, "accept clock sync");
+}
+
+void testLifeStore() {
+  using namespace codex::life;
+  using codex::firmware::LifeStore;
+  const Time day{2'000'000'000};
+  constexpr auto slotA = "/codex-desk/life/home-a.bin";
+  constexpr auto slotB = "/codex-desk/life/home-b.bin";
+  constexpr auto art1 = "/codex-desk/life/art-01.bmp";
+  constexpr auto art2 = "/codex-desk/life/art-02.bmp";
+  World fish;
+  LifeStore store;
+  SD_MMC = {};
+  store.load(fish, true);
+  fish.begin(day, 51);
+  store.checkpoint(fish, 100, false);
+  expect(!SD_MMC.writes && fish.dirty(), "a busy SD bus does not lose the pending save");
+  store.checkpoint(fish, 200, true);
+  expect(store.committed() == 1 && !fish.dirty(), "first slot read back");
+  SD_MMC.fail = slotB;
+  fish.touch();
+  store.checkpoint(fish, 3'000, true);
+  expect(store.error() == LifeStore::Error::Write && store.committed() == 1 && fish.dirty(),
+         "torn write never advances the confirmed generation");
+  LifeStore restart;
+  World another;
+  restart.load(another, true);
+  expect(restart.committed() == 1 && another.memory().valid(), "load ignores the partial newer slot");
+  auto finish = [&]() {
+    fish.invite(Activity::Sketch);
+    for (unsigned i = 0; i < 40; ++i) fish.tick(1000, day, false, false);
+  };
+  SD_MMC.fail = art1;
+  finish();
+  store.checkpoint(fish, 45'000, true);
+  expect(store.error() == LifeStore::Error::Export && !fish.dirty() && !store.exported(),
+         "BMP failure is distinct from a failed journal write");
+  finish();
+  SD_MMC.fail.clear();
+  store.checkpoint(fish, 90'000, true);
+  expect(store.exported() == 1 && !SD_MMC.exists(art2), "an older failed export gets priority");
+  store.checkpoint(fish, 93'000, true);
+  const auto& bmp = SD_MMC.files.at(art1);
+  expect(store.exported() == 2 && bmp.size() == 3126 && bmp[0] == 'B' && bmp[1] == 'M' &&
+         SD_MMC.files.at(art2) != bmp, "two valid distinct bitmap files");
+  const auto original = bmp;
+  SD_MMC.files[art1][58] ^= 8;
+  const auto writes = SD_MMC.writes;
+  World loaded;
+  LifeStore recovery;
+  recovery.load(loaded, true);
+  recovery.checkpoint(loaded, 1'000, true);
+  recovery.checkpoint(loaded, 4'000, true);
+  expect(loaded.memory().completed == 2 && recovery.exported() == 2 && SD_MMC.writes == writes + 1 &&
+         bmp == original, "restart repairs corrupted BMP without rewriting valid art");
+  SD_MMC.files[slotA][0] ^= 1;
+  SD_MMC.files[slotB][0] ^= 1;
+  LifeStore damaged;
+  World temp;
+  damaged.load(temp, true);
+  temp.begin(day, 7);
+  damaged.checkpoint(temp, 100, true);
+  expect(damaged.error() == LifeStore::Error::Damaged && SD_MMC.writes == writes + 1,
+         "two damaged slots are preserved");
 }
 
 void testGcmChunks() {
@@ -697,6 +763,7 @@ void testStressCycles() {
 
 int main() {
   testLife();
+  testLifeStore();
   testGcmChunks();
   testAgentReadinessAndToolLeases();
   testAnimations();

@@ -829,6 +829,7 @@ export class DeviceHub extends EventEmitter {
         if (typeof result[name] === "boolean") safe[name] = result[name];
       }
       for (const name of ["lifeArt", "lifeExported", "lifeRows", "lifeGeneration", "lifeFrames",
+        "lifeStoreError", "lifeCommitted", "lifeDmaBlock",
         "lifePose", "lifeRoom", "lifeView", "lifeClock", "lifeTimer", "lifeX", "lifeY", "lifeHour", "lifeDecodeErrors"]) {
         if (Number.isSafeInteger(result[name]) && result[name] >= 0 && result[name] <= 0xffffffff)
           safe[name] = result[name];

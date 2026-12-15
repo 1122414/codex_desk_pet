@@ -1,6 +1,7 @@
 #include "device_audio.hpp"
 
 #include <esp_heap_caps.h>
+#include <freertos/idf_additions.h>
 #include <esp_partition.h>
 #include <esp_rom_crc.h>
 
@@ -28,7 +29,10 @@ bool DeviceAudio::begin() {
   if (queue_ != nullptr) return voice_ready_;
   queue_ = xQueueCreate(1, sizeof(AudioRequest));
   if (queue_ == nullptr) return false;
-  remote_queue_ = xQueueCreate(kRemoteAudioQueueDepth, sizeof(RemoteAudioChunk));
+  // Only the playback buffers feed the speaker. Keep the 24 KiB backlog
+  // off the internal heap shared with SDMMC and the radio.
+  remote_queue_ = xQueueCreateWithCaps(kRemoteAudioQueueDepth, sizeof(RemoteAudioChunk),
+                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (remote_queue_ == nullptr) {
     vQueueDelete(queue_);
     queue_ = nullptr;
@@ -44,7 +48,7 @@ bool DeviceAudio::begin() {
       2,
       &task_);
   if (created != pdPASS) {
-    vQueueDelete(remote_queue_);
+    vQueueDeleteWithCaps(remote_queue_);
     remote_queue_ = nullptr;
     vQueueDelete(queue_);
     queue_ = nullptr;

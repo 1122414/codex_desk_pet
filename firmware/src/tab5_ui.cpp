@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <new>
 
 namespace codex::firmware {
 namespace {
@@ -547,8 +548,19 @@ bool Tab5Ui::begin(
   M5.Display.setBrightness(128);
   M5.Speaker.setVolume(kDefaultSpeakerVolume);
   bundled_pet_ready_ = SPIFFS.begin(false);
-  room_visible_ = room_.begin(pet_store.available());
-  if (room_visible_) idle_preview_visible_ = false;
+  // The resident owns two copies of the journal plus a pixel work area.
+  // Keep all three in PSRAM for the lifetime of the display.
+  if (void* storage = heap_caps_malloc(sizeof(LifeRoom), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) {
+    auto* room = new (storage) LifeRoom();
+    if (room->begin(pet_store.available())) {
+      room_ = room;
+      room_visible_ = true;
+      idle_preview_visible_ = false;
+    } else {
+      room->~LifeRoom();
+      heap_caps_free(storage);
+    }
+  }
   return frame_pixels_ != nullptr && region_pixels_ != nullptr &&
       theme_scene_pixels_ != nullptr;
 }
@@ -573,13 +585,13 @@ UiAction Tab5Ui::poll(
     const Snapshot& snapshot,
     const std::uint64_t now_ms,
     const bool paired) {
-  if (paired && room_.available()) {
+  if (paired && room_ != nullptr) {
     const auto utc = currentUnixSeconds(snapshot, now_ms);
     const int offset = snapshot.clock.unix_ms ? snapshot.clock.utc_offset_minutes : 480;
     const bool music = snapshot.bridge_connected && snapshot.assistant.media.status == "playing";
     const bool interrupted = phone_call_active_ || voice_recording_ || snapshot.approval.present ||
         snapshot.companion.awaitingConfirmation() || snapshot.assistant.event.present;
-    room_.update(now_ms, {static_cast<std::uint32_t>(utc), offset}, music, interrupted,
+    room_->update(now_ms, {static_cast<std::uint32_t>(utc), offset}, music, interrupted,
                  pet_store_->available() && !pet_store_->transferActive() && !camera_busy_);
   }
   return pollTouch(snapshot, now_ms, paired);
@@ -594,7 +606,7 @@ void Tab5Ui::render(
   if (paired && room_visible_ && page_ == UiPage::Home && !phone_call_active_ &&
       !snapshot.approval.present && !snapshot.companion.awaitingConfirmation() &&
       !snapshot.assistant.event.present) {
-    const auto dirty = room_.draw(canvas_, now_ms, !room_drawn_ || !normal_screen_rendered_);
+    const auto dirty = room_->draw(canvas_, now_ms, !room_drawn_ || !normal_screen_rendered_);
     if (dirty.width > kRegionBufferWidth) canvas_.pushSprite(0, 0);
     else if (dirty.width) pushCanvasRegion(dirty);
     room_drawn_ = true;
@@ -697,7 +709,7 @@ void Tab5Ui::render(
           } else {
             pushThemeMotionRegions(snapshot);
           }
-        } else if (phone_call_active_ && !room_.available()) {
+        } else if (phone_call_active_ && room_ == nullptr) {
           const auto frame_index = frameIndex(snapshot, now_ms);
           if (frame_index == rendered_pet_frame_index_) return;
           canvas_.fillRect(
@@ -1115,7 +1127,7 @@ UiAction Tab5Ui::dispatchTouch(
       !snapshot.assistant.event.present) {
     input_.cancel();
     page_touch_active_ = false;
-    const auto action = room_.touch(point, phase, now_ms);
+    const auto action = room_->touch(point, phase, now_ms);
     if (action == RoomAction::Call) return {UiActionType::VoiceStart, "phone"};
     if (action == RoomAction::Tools) {
       room_visible_ = false;
@@ -1123,7 +1135,7 @@ UiAction Tab5Ui::dispatchTouch(
     }
     return {};
   }
-  if (phone_call_active_ && room_.available() && !snapshot.assistant.event.present) {
+  if (phone_call_active_ && room_ != nullptr && !snapshot.assistant.event.present) {
     if (pressed && (kPhoneCallButton.contains(point) || kPetSpriteArea.contains(point)))
       return {UiActionType::VoiceEndCall, {}};
     return {};
@@ -1258,7 +1270,7 @@ UiAction Tab5Ui::pageTouch(
     return {};
   }
   if (page_ == UiPage::Home) {
-    if (room_.available() && !phone_call_active_ && kGeminChoice.contains(point)) {
+    if (room_ != nullptr && !phone_call_active_ && kGeminChoice.contains(point)) {
       room_visible_ = true;
       invalidate();
       return {};
@@ -1521,8 +1533,8 @@ void Tab5Ui::drawPetPanel(
     const std::uint64_t now_ms) {
   canvas_.fillRoundRect(
       kPetArea.x, kPetArea.y, kPetArea.width, kPetArea.height, 20, kPanel);
-  if (room_.available()) {
-    room_.drawPortrait(canvas_, 100, 196);
+  if (room_ != nullptr) {
+    room_->drawPortrait(canvas_, 100, 196);
     canvas_.setFont(&fonts::efontCN_24);
     canvas_.setTextDatum(middle_center);
     canvas_.setTextColor(kText, kPanel);
@@ -1558,7 +1570,8 @@ void Tab5Ui::drawPetPanel(
 }
 
 void Tab5Ui::describeIdlePreview(JsonObject result) const {
-  room_.describe(result);
+  if (room_) room_->describe(result);
+  else result["lifeReady"] = false;
   result["lifeVisible"] = room_drawn_;
 #if defined(CODEX_HAS_IDLE_PREVIEW)
   result["idlePreviewSelected"] = idle_preview_visible_;
@@ -1593,7 +1606,7 @@ void Tab5Ui::drawIdlePreviewSwitch() {
     canvas_.drawString(label, r.x + r.width / 2, r.y + r.height / 2);
   };
   choice(kThemeChoice, "原主题", !idle_preview_visible_);
-  choice(kGeminChoice, room_.available() ? "回家" : "大肥鱼", idle_preview_visible_);
+  choice(kGeminChoice, room_ != nullptr ? "回家" : "大肥鱼", idle_preview_visible_);
   canvas_.setFont(&fonts::efontCN_16);
   canvas_.setTextDatum(top_left);
 }
@@ -1816,7 +1829,7 @@ bool Tab5Ui::drawThemeScene(
 #if defined(CODEX_HAS_IDLE_PREVIEW)
   if (page_ == UiPage::Home) drawIdlePreviewSwitch();
 #else
-  if (page_ == UiPage::Home && room_.available()) drawActionButton(kGeminChoice, "回家", kBlue);
+  if (page_ == UiPage::Home && room_ != nullptr) drawActionButton(kGeminChoice, "回家", kBlue);
 #endif
   rendered_theme_motion_frame_ = static_cast<std::uint8_t>((now_ms / 700) % 8);
   return rebuilt;

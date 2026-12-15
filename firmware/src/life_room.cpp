@@ -437,7 +437,10 @@ void LifeRoom::describe(JsonObject result) const {
   result["lifeDecodeErrors"] = decode_errors_;
   result["lifeHour"] = time_.known() ? time_.hour() : 24;
   result["lifeReady"] = available() && started_;
-  result["lifeSaved"] = store_.writable() && !world_.dirty();
+  result["lifeSaved"] = store_.writable() && !world_.dirty() && store_.exported() == world_.memory().completed;
+  result["lifeStoreError"] = static_cast<unsigned>(store_.error());
+  result["lifeCommitted"] = store_.committed();
+  result["lifeDmaBlock"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
   result["lifeActivity"] = life::activityName(world_.action());
   result["lifeArt"] = world_.memory().completed;
   result["lifeExported"] = store_.exported();

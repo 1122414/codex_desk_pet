@@ -569,6 +569,8 @@ try {
     "-Werror",
     "-I",
     coreDirectory,
+    "-I", path.join(root, "firmware", "test_native", "fakes"),
+    path.join(root, "firmware", "src", "life_store.cpp"),
     ...sources,
     testSource,
     "-o",

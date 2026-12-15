@@ -71,8 +71,8 @@ class Tab5Ui {
       const String& connection_detail,
       std::uint8_t transfer_progress);
   void describeIdlePreview(JsonObject result) const;
-  const life::World* resident() const { return room_.available() ? &room_.world() : nullptr; }
-  void callFailed(const String& detail) { room_.callFailed(detail); }
+  const life::World* resident() const { return room_ ? &room_->world() : nullptr; }
+  void callFailed(const String& detail) { if (room_) room_->callFailed(detail); }
   bool approvalCanAccept(const Approval& approval) const;
   void setVoiceRecording(bool recording, const String& mode = "");
   void setPhoneCallActive(bool active);
@@ -269,7 +269,7 @@ class Tab5Ui {
       96,
   };
 
-  LifeRoom room_;
+  LifeRoom* room_ = nullptr;
   bool room_visible_ = false;
   bool room_drawn_ = false;
   PetStore* pet_store_ = nullptr;
