@@ -648,6 +648,116 @@ test("an idle unauthenticated transport is closed after the handshake deadline",
   assert.equal(transports.left.open, false);
 });
 
+function sendBleHello({ device, transports }, sequence) {
+  transports.right.send(createEnvelope({
+    sequence,
+    type: "hello",
+    payload: {
+      deviceId: device.deviceId,
+      deviceNonce: randomUUID(),
+      transport: "ble",
+      deviceInfo: device.deviceInfo,
+      deviceInfoHash: device.deviceInfoHash,
+    },
+  }));
+}
+
+test("fresh BLE hellos every ten seconds cannot keep an unanswered challenge open forever", async (t) => {
+  const pair = createSessions({ transportKind: "ble", sessionOptions: { retry: undefined } });
+  const { bridge, transports, clock } = pair;
+  t.after(() => bridge.close());
+  const timeouts = [];
+  const challenges = [];
+  bridge.on("timeout", ({ phase }) => timeouts.push(phase));
+  transports.right.on("message", (message) => {
+    if (message.type === "challenge") challenges.push(message.sequence);
+  });
+  bridge.start({ autoTick: false });
+  for (let sequence = 1; sequence <= 3; sequence += 1) {
+    sendBleHello(pair, sequence);
+    await waitFor(() => challenges.includes(sequence));
+    assert.equal(bridge.pendingAcknowledgements, 1);
+    assert.equal(bridge.ready, false);
+    clock.value += 10_000;
+    bridge.tick();
+  }
+  assert.deepEqual(timeouts, ["handshake"]);
+  assert.equal(bridge.state, "closed");
+  assert.equal(transports.left.open, false);
+  assert.equal(bridge.pendingAcknowledgements, 0);
+});
+
+test("BLE reauthentication after a healthy session gets its own bounded deadline", async (t) => {
+  const pair = createSessions({ transportKind: "ble", sessionOptions: { snapshotProvider: null } });
+  const { bridge, device, clock, transports } = pair;
+  t.after(() => bridge.close());
+  let online = 0;
+  bridge.on("ready", () => { online += 1; });
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.ready);
+  transports.left.dropNext(2);
+  clock.value += 60_000;
+  sendBleHello(pair, 3);
+  await waitFor(() => bridge.state === "handshaking");
+  bridge.tick();
+  assert.equal(transports.left.open, true);
+  clock.value += bridge.handshakeTimeoutMs;
+  bridge.tick();
+  assert.equal(bridge.state, "closed");
+  assert.equal(online, 1);
+});
+
+test("a lost BLE ready followed by new hellos expires the gap without accepting a skipped sequence", async (t) => {
+  const pair = createSessions({ transportKind: "ble" });
+  const { bridge, device, clock, transports } = pair;
+  t.after(() => bridge.close());
+  const gaps = [];
+  let online = 0;
+  const send = transports.left.send.bind(transports.left);
+  transports.left.send = (frame) => {
+    if (frame.type !== "ready") send(frame);
+  };
+  bridge.on("ready", () => { online += 1; });
+  bridge.on("remoteError", (error) => gaps.push(error));
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.state === "confirming");
+  // The board restarts its handshake on the same connection, retaining both windows.
+  for (const sequence of [3, 4]) {
+    clock.value += 10_000;
+    sendBleHello(pair, sequence);
+    await waitFor(() => gaps.length === sequence - 2);
+    assert.equal(gaps.at(-1).code, "RESYNC_REQUIRED");
+    assert.equal(gaps.at(-1).expectedSequence, 2);
+    assert.equal(gaps.at(-1).receivedSequence, sequence);
+  }
+  clock.value += 10_000;
+  bridge.tick();
+  assert.equal(bridge.state, "closed");
+  assert.equal(online, 0);
+  assert.equal(device.ready, false);
+});
+
+test("a credential lookup resolving after the BLE deadline cannot reopen the closed session", async (t) => {
+  let finish;
+  const pair = createSessions({ transportKind: "ble", sessionOptions: {
+    secretResolver: () => new Promise((resolve) => { finish = resolve; }),
+  } });
+  const { bridge, clock } = pair;
+  t.after(() => bridge.close());
+  bridge.start({ autoTick: false });
+  sendBleHello(pair, 1);
+  await waitFor(() => !!finish);
+  clock.value += bridge.handshakeTimeoutMs;
+  bridge.tick();
+  assert.equal(bridge.state, "closed");
+  finish(SECRET);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(bridge.state, "closed");
+  assert.equal(bridge.pendingAcknowledgements, 0);
+});
+
 test("an unauthenticated error is not answered with another error", async (t) => {
   const transports = createMemoryTransportPair();
   const bridge = new DeviceSession({

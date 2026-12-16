@@ -667,6 +667,7 @@ export class DeviceSession extends EventEmitter {
 
     if (envelope.type === "hello" && this.role === "bridge") {
       const secret = await this.secretResolver(payload.deviceId);
+      if (!this.#started) return;
       if (!secret) {
         this.state = "rejected";
         this.#send("error", { code: "DEVICE_NOT_PAIRED" }, false);
@@ -674,9 +675,11 @@ export class DeviceSession extends EventEmitter {
         return;
       }
       const bridgeNonce = this.nonceFactory();
+      // A BLE peer can restart every 10 s, clearing the outbox before retries
+      // expire. Keep one deadline until the encrypted ready ACK succeeds.
+      if (this.transport.kind !== "ble" || this.ready) this.#handshakeStartedAt = this.now();
       this.state = "handshaking";
       this.sessionId = null;
-      this.#handshakeStartedAt = this.now();
       this.#rejectDeliveryWaiters(new Error("Session restarted before device confirmation"));
       this.#outbox.clear();
       this.#readyEnvelopeId = null;
