@@ -16,6 +16,8 @@ The earlier session scan and USB discovery experience was checked against curren
 
 ## Verification and reproducibility
 
+**Later scope check for R3 and R5.** The [Mac inbox](tide-interactions.md) caps the actual file read through `src/server/tide/journal.js` and supplies a cancellation signal to the public media client. In `9219c1c`, `test/bounded-https-client.test.js` verified that cancelling during a pending DNS lookup releases the caller and prevents a late connection. The OS lookup may still finish. Malformed redirect handling is also covered. Existing clients without an explicit cancellation deadline still have the original R5 limitation. This change does not repair the other file readers.
+
 | ID | Bounded probe / command | Baseline expectation and observed result | Future acceptance / status |
 | --- | --- | --- | --- |
 | R1 | Instantiate exported `JsonLineDecoder`; call `push(Buffer.alloc(65536, 120))` 128 times, then inspect `flush()[0].length`. | Predicted no rejection; observed 8,388,608 retained bytes. Ran in a separate Node process, not the live service. | Reject/terminate at configured bound; normal JSON still parses. Future fix not tested. |

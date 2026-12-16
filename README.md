@@ -6,6 +6,8 @@ Codex Desk Buddy 运行在 M5Stack Tab5 Kit（K145，ESP32-P4 + ESP32-C6）上�
 
 v0.5 的 Bridge 继续提供日历、提醒、媒体、专注和可选的 Codex 集成。设备可通过 USB-C、BLE 或 Wi-Fi 连接电脑。首次配对和 Wi-Fi 配置仍通过加密认证的 USB 数据线完成。
 
+**在 Mac 上陪她聊一会儿。** 打开[潮汐信箱](http://127.0.0.1:4317/mail)，可以回复她的私信、看看她自己找到的内容、选择她能看到哪些日常和能用哪些软件。点消息旁的头像查看来源。信箱可以使用本机模型，不依赖云端对话密钥。安装、隐私和停用方法见[潮汐信箱说明](docs/tide.md)。
+
 ## 当前已经实现
 
 新增板端独立 Agent 模式：Tab5 自己调用 DeepSeek、维护有界上下文并执行亮度/音量/状态等白名单工具；录音直接发送到硅基流动转写，回答使用板上中文 TTS。配置和真机验收状态见 [独立语音助手](docs/standalone-agent.md)。正常对话不依赖 Mac Bridge，但需要 Wi-Fi 和有效的两套 API 配置；软件验证与实际声画验收分别记录。
@@ -48,7 +50,7 @@ v0.5 的 Bridge 继续提供日历、提醒、媒体、专注和可选的 Codex 
 
 ## 快速启动
 
-启动电脑端的模型对话需要 Node.js 22 或更高版本，以及从 [DeepSeek 开放平台](https://platform.deepseek.com/) 创建的 API Key。默认模型为 `deepseek-v4-flash`，请求发送到官方 `https://api.deepseek.com/chat/completions`。项目不读取 `OPENAI_API_KEY`；语音识别仍由电脑本地 Whisper 完成。
+启动电脑端的 DeepSeek 对话需要 Node.js 22 或更高版本，以及从 [DeepSeek 开放平台](https://platform.deepseek.com/) 创建的 API Key。默认模型为 `deepseek-v4-flash`，请求发送到官方 `https://api.deepseek.com/chat/completions`。项目不读取 `OPENAI_API_KEY`，语音识别仍由电脑本地 Whisper 完成。
 
 只使用 DeepSeek、完全不启动 Codex 集成：
 
