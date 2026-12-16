@@ -29,6 +29,8 @@ test("only canonical provider IDs, no redirects or arbitrary site-supplied media
   for (const [source, id] of [["nasa", "../.ssh"], ["bili", "BVabcdefghij/.."], ["blender", "http://evil"],
     ["constructor", "ok"], ["nasa", "file%2f"], ["x", "id"]]) assert.equal(videoLink(source, id), null);
   assert.equal(videoLink("bili", bili.bvid), "https://www.bilibili.com/video/" + bili.bvid);
+  assert.equal(readFeed("nasa", news("Earth Day - Student Briefing")).length, 1);
+  assert.equal(readFeed("nasa", news("Earth - Clouds in Motion")).length, 2);
   assert.throws(() => feedUrl("https://example.com", 0));
   const images = readFeed("bili", { code: 0, data: { list: [{ ...bili, pic: "https://i0.hdslb.com.evil/bfs/abc.jpg" }] } });
   assert.equal(images[0].thumbnail, undefined);
@@ -135,6 +137,9 @@ test("the local model can pick only one known candidate or supply plain text", a
   assert.equal(await composeQuestion("nature", signal, async () => "我刚看了鲸鱼。你呢？"), "");
   assert.equal(await composeQuestion("nature", signal, async () => "喜欢哪种海？"), "喜欢哪种海？");
   assert.equal(acceptableLine("已看到你在做什么"), "");
+  assert.equal(acceptableLine("我最近也在研究新的动画技术。"), "");
+  assert.equal(acceptableLine("上一次你看了什么？"), "上一次你看了什么？");
+  assert.equal(await composeQuestion("nature", signal, async () => "你昨天看过哪些鲸鱼？"), "");
   assert.equal(acceptableLine("<think>"), "");
   const reply = await composeChat("我的第一笔", [], [], null, signal, async (messages) => {
     assert.deepEqual(messages.map((m) => m.role), ["system", "user"]);

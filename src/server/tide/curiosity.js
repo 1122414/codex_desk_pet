@@ -11,7 +11,32 @@ export const TOPICS = {
   code: { label: "编程", match: /编程|代码|写程序|机器人|嵌入式|开发板|开源|算法|单片机|电子制作|codex|cursor|xcode|github|visual studio|vscode|terminal|iterm|warp|终端|python|typescript|javascript|programming|coding|developer|arduino|esp32|robot|rust\b|code\b/i, question: "你在做的东西里，哪一小块最想让我也弄懂？" },
 };
 
-export const topicOf = (text) => Object.keys(TOPICS).find((id) => TOPICS[id].match.test(text)) ?? null;
+// Use a small vocabulary for the part of a title that is safe to remember or
+// mention. No arbitrary website text enters the conversation or a model prompt.
+const subjects = [
+  ["animation", /几何节点|geometry nodes/i, "几何节点", "要是用节点做一片海，你会先让浪花还是倒影动起来？"],
+  ["animation", /分镜|storyboard/i, "分镜", "你会把一个人犹豫的瞬间，画成一个长镜头还是好几个短镜头？"],
+  ["code", /单片机|开发板|嵌入式|arduino|esp32/i, "开发板", "要是板子能自己多学一个动作，你会教它什么？"],
+  ["code", /大语言模型|大模型|语言模型|\bllms?\b|推理模型|本地模型/i, "语言模型", "对你来说，什么样的回答会让你觉得它真的听懂了？"],
+  ["code", /机器人|robotics?/i, "机器人", "好奇怪，一个小动作就会让我觉得它活了。你也会吗？"],
+  ["code", /开源|open source/i, "开源项目", "你翻别人的作品时，最想拆开看懂哪一块？"],
+  ["code", /python/i, "Python", "要是写个小程序帮你省点力，你最想把哪件小事交给它？"],
+  ["design", /像素画|pixel art/i, "像素画", "只有几颗像素，你会怎么画出风？"],
+  ["design", /配色|色板|调色|color palette/i, "配色", "如果要给今天挑两种颜色，你会怎么配？"],
+  ["sound", /配乐|soundtrack/i, "配乐", "一个安静的镜头，你会给它配上什么声音？"],
+  ["sound", /钢琴|piano/i, "钢琴", "你有一段总想再听一遍的旋律吗？"],
+  ["space", /月球|月亮|\bmoon\b/i, "月亮", "要是从月亮上看海，会不会只有一点点蓝？"],
+  ["nature", /鲸鱼|鲸豚|whales?\b/i, "鲸鱼", "你觉得一头鲸会怎么记住回家的路？"],
+  ["play", /独立游戏|indie game/i, "独立游戏", "如果你能藏一个只有几个人会发现的彩蛋，你会藏什么？"],
+  ["writing", /写作|写小说|creative writing/i, "写作", "你先想好结尾再下笔，还是写着写着才知道故事要去哪儿？"],
+];
+
+function subjectOf(text) {
+  return subjects.find(([, match]) => match.test(text));
+}
+
+export const topicOf = (text) => subjectOf(text)?.[0] ??
+  Object.keys(TOPICS).find((id) => TOPICS[id].match.test(text)) ?? null;
 
 const MINUTE = 60_000;
 const DAY = MINUTE * 1440;
@@ -101,54 +126,88 @@ export function rankInterests(state, page, recent, now) {
   }).sort((a, b) => b.score - a.score);
 }
 
+function deskClue(id, page) {
+  if (page?.status !== "ready") return {};
+  const entry = page.sites.find((item) => item.seconds >= 60 && subjectOf(item.title)?.[0] === id);
+  if (entry) {
+    const [, , subject, prompt] = subjectOf(entry.title);
+    return { subject, prompt, lead: "今天的网页里有个词让我停了一下，「" + subject + "」。" };
+  }
+  const tools = { code: "开发", animation: "动画", writing: "阅读和写作", design: "绘图", sound: "音乐" };
+  const app = page.apps.find((item) => item.seconds >= 1200 && topicOf(item.name) === id);
+  if (app && tools[id]) return { lead: "今天你有一阵子在用" + tools[id] + "工具。" };
+  return {};
+}
+
+export function sharedInterest(state, video, page, now) {
+  const topic = video.topic;
+  const label = TOPICS[topic].label;
+  if (state.messages.some((m) => m.role === "me" && m.topic === topic && m.at > now - 21 * DAY)) {
+    return "你跟我聊过" + label + "，所以这条我想给你看。";
+  }
+  if (observe(page).topics[topic]) return "今天你的桌面上也有和" + label + "有关的东西，刚好碰到一起了。";
+  return "";
+}
+
 export function attention(state, now) {
   const { policy, messages } = state;
   if (!policy.proactive) return "off";
   if (state.snoozeUntil > now) return "snooze";
   const sent = messages.filter((m) => m.proactive);
   if (sent.filter((m) => m.at > state.readAt).length >= 2) return "unread";
-  if (sent.filter((m) => m.at > now - DAY).length >= policy.dailyLimit) return "limit";
-  if (sent.length && sent.at(-1).at > now - policy.cooldown * MINUTE) return "cooldown";
+  const deliveries = state.sent ?? sent.map((m) => m.at);
+  if (deliveries.filter((at) => at > now - DAY).length >= policy.dailyLimit) return "limit";
+  if (deliveries.at(-1) > now - policy.cooldown * MINUTE) return "cooldown";
   if (messages.length && messages.at(-1).at > now - 12 * MINUTE) return "talking";
   return null;
 }
 
-export function question(state, interests, now) {
+export function question(state, interests, now, page) {
   for (const item of interests) {
     if (item.score <= 0 || !item.signals.length) continue;
     const { id, name, signals } = item;
     const visits = state.days.filter((d) => d.topics.includes(id)).length;
     const previous = state.messages.filter((m) => m.topic === id && m.proactive && !m.video);
     if (previous.some((m) => m.at > now - 2 * DAY)) continue;
-    const follow = state.messages.findLast((m) => m.role === "me" && m.topic === id);
-    let text;
+    const follow = state.messages.findLast((m) => m.role === "me" && m.topic === id && m.at > now - 21 * DAY);
+    let text, prefix = "", subject = "", followText = "";
     if (follow && (!previous.length || previous.at(-1).at < follow.at)) {
-      text = "上次你提到" + name + "，我还惦记着。后来有新进展吗？";
-    } else if (visits >= 2 && signals.includes("今天的活动")) {
-      text = "这几天我又碰见了" + name + "这个话题。" + TOPICS[id].question;
+      prefix = "上次你提到" + name + "，我还惦记着。";
+      followText = follow.text;
+      text = prefix + "后来有新进展吗？";
     } else if (signals.includes("今天的活动")) {
-      text = "今天的活动里有些和" + name + "有关的线索。" + TOPICS[id].question;
+      const clue = deskClue(id, page);
+      subject = clue.subject;
+      prefix = clue.lead ?? (visits >= 2 ? "这几天我又碰见了" + name + "这个话题。" : "");
+      text = (prefix || "说到" + name + "，我忽然有点好奇。") + (clue.prompt || TOPICS[id].question);
     }
-    if (text && !state.messages.some((m) => m.text === text)) return { topic: id, text };
+    if (text && !state.messages.some((m) => m.text === text)) return { topic: id, text, prefix, subject, follow: followText };
   }
   return null;
 }
 
 export function localReply(text, page, state, now) {
   const topic = topicOf(text);
+  if (/翻贝壳.*(创造|发明|谁|写|自己|做)/.test(text)) {
+    return { fixed: true, text: "翻贝壳是开发者写进固件的。我能自己选牌，也可以邀你一起玩。" };
+  }
+  if (/打开浏览器|操作电脑|打开电脑|控制电脑|操作我的|帮我(?:打开|新建|删除|下载|发给|转发)|授权给你|给你权限/.test(text)) {
+    return { fixed: true, text: "能用哪些软件，由你在「权限与活动」里决定。聊天里的话不会直接操作你的电脑或改变授权。" };
+  }
   if (/先别打扰|先安静|等会再聊|等会儿再聊|晚点再聊|忙着呢/.test(text)) {
     return { text: "好，一个小时内我先不主动找你。", snoozeUntil: now + 60 * MINUTE };
   }
-  if (/在忙什么|在用什么|用了多久|今天.*(电脑|时长|软件|应用)/.test(text)) {
-    if (!page.apps.length) return { text: "我这边没有今天的应用时长，没法判断你在忙什么。" };
-    const minutes = Math.floor(page.apps[0].seconds / 60);
-    return { text: "今天用得最久的应用累计" + (minutes ? "约 " + minutes + " 分钟" : "不到一分钟") +
-      "。具体名字在共同足迹里，我只知道累计时间。" };
+  if (/我.*(在忙|在做|在干|在用|在看|用过|用了|看了|看过).*(什么|啥|哪些|多久|多少)|用了多久|今天.*(电脑|时长|软件|应用|网页|网站).*(多久|多少|哪些|什么|吗|[？?])/.test(text)) {
+    const sites = /网页|网站|浏览|我.*看/.test(text);
+    const rows = sites ? page.sites : page.apps;
+    if (!rows.length) return { fixed: true, text: "今天没有可用的" + (sites ? "网站" : "应用") + "摘要，我先不猜啦。" };
+    return { fixed: true, context: sites ? "sites" : "apps",
+      text: "我能看到的是今天的累计时长，不能确定你这一秒在做什么。按时间排，排在前面的是这些。" };
   }
   if (/你.*(在看|看到|看过|发现|找到|分享|在忙|最近|兴趣)/.test(text)) {
     const found = state.finds.at(-1);
     if (found) return { text: "最近让我停下来看的是这条。", topic: found.topic, video: found };
-    return { text: "我还没找到可以分享的片子。最近我对" + rankInterests(state, page, null, now)[0].name + "有点好奇。" };
+    return { fixed: true, text: "我还没找到可以分享的片子。最近我对" + rankInterests(state, page, null, now)[0].name + "有点好奇。" };
   }
   if (/你好|在吗|嗨|^hi\b|^hello\b/i.test(text)) return { text: "在呀。今天有没有一件小事，想让我也知道？" };
   if (topic) return { topic, text: TOPICS[topic].question };

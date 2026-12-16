@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { InboxError } from "./tide/service.js";
 import {
   CommandDeduplicator,
   DESK_BUDDY_VERSION,
@@ -120,6 +121,7 @@ export class DeskHttpServer {
     homeInformationService = null,
     sceneService = null,
     desktopDisplayService = null,
+    tide = null,
     publicDirectory = path.join(PROJECT_ROOT, "public"),
   }) {
     this.store = store;
@@ -140,6 +142,7 @@ export class DeskHttpServer {
     this.homeInformationService = homeInformationService;
     this.sceneService = sceneService;
     this.desktopDisplayService = desktopDisplayService;
+    this.tide = tide;
     this.publicDirectory = path.resolve(publicDirectory);
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((error) => {
@@ -189,6 +192,41 @@ export class DeskHttpServer {
 
     const url = new URL(req.url, "http://localhost");
     const route = url.pathname;
+    if (route === "/api/tide" || route.startsWith("/api/tide/")) {
+      const port = req.socket.localPort;
+      if (!["127.0.0.1:" + port, "[::1]:" + port, "localhost:" + port].includes(req.headers.host)) {
+        throw new HttpError(403, "仅限本机访问");
+      }
+      this.#requireMutationAccess(req);
+      if (!this.tide) throw new HttpError(503, "私信服务不可用，请检查本机存档");
+      if (req.method === "GET" && route === "/api/tide") {
+        const state = this.tide.view();
+        const key = [state.revision, state.status, state.allowedVisit, state.attempts].join("-");
+        if (req.headers["x-tide-revision"] === key) {
+          res.writeHead(204, { "Cache-Control": "no-store" });
+          res.end();
+        } else json(res, 200, state, { "X-Tide-Revision": key });
+        return;
+      }
+      if (req.method === "GET" && route === "/api/tide/portrait") {
+        json(res, 200, { portrait: this.tide.portrait ?? null });
+        return;
+      }
+      if (req.method === "POST" && route === "/api/tide") {
+        const body = await readJson(req);
+        requireCommandId(body);
+        try {
+          await this.tide.command(body);
+        } catch (error) {
+          if (error instanceof InboxError) throw new HttpError(409, error.message);
+          if (error instanceof TypeError || error instanceof RangeError) throw new HttpError(400, "无效的私信操作参数");
+          throw new HttpError(503, "未能保存，已停止操作");
+        }
+        json(res, 200, { ok: true });
+        return;
+      }
+      throw new HttpError(404, "没有这个操作");
+    }
 
     if (req.method === "GET" && route === "/api/health") {
       json(res, 200, { ok: true, revision: this.store.revision, connection: this.store.snapshot().connection });
@@ -376,6 +414,10 @@ export class DeskHttpServer {
     const staticFiles = new Map([
       ["/", [path.join(this.publicDirectory, "index.html"), "text/html; charset=utf-8"]],
       ["/debug", [path.join(this.publicDirectory, "debug.html"), "text/html; charset=utf-8"]],
+      ["/mail", [path.join(this.publicDirectory, "tide.html"), "text/html; charset=utf-8"]],
+      ["/tide.css", [path.join(this.publicDirectory, "tide.css"), "text/css; charset=utf-8"]],
+      ["/tide.js", [path.join(this.publicDirectory, "tide.js"), "text/javascript; charset=utf-8"]],
+      ["/cove.webp", [path.join(this.publicDirectory, "cove.webp"), "image/webp"]],
       ["/app.css", [path.join(this.publicDirectory, "app.css"), "text/css; charset=utf-8"]],
       ["/app.js", [path.join(this.publicDirectory, "app.js"), "text/javascript; charset=utf-8"]],
       ["/debug.js", [path.join(this.publicDirectory, "debug.js"), "text/javascript; charset=utf-8"]],

@@ -59,6 +59,7 @@ function candidate(source, item) {
   }
   const link = videoLink(source, id);
   const safe = line(title, 96);
+  if (/\b(?:briefing|conference|recording|livestream|live stream|news update|opening remarks|panel discussion|press event|hearing)\b|直播回放|发布会|新闻联播/i.test(safe)) return null;
   const topic = topicOf(safe) ?? fallback;
   if (!link || !safe || !topic) return null;
   return { id, source, title: safe, author: line(label, 40) || SOURCES[source], topic, thumbnail };
@@ -180,11 +181,12 @@ export async function discover({ policy, interests, history, cycle, signal, onAt
   return null;
 }
 
-export function shareText(video) {
+export function shareText(video, connection = "") {
   if (video.seconds > 0) {
     const mood = { blue: "画面有一抹蓝，让我想起窗外的海。", green: "画面里的绿真显眼。", red: "这幅画面偏暖。", dark: "取到的那一帧很暗。" };
     return "我在 " + SOURCES[video.source] + " 静音看了开头 " + video.seconds + " 秒。" +
-      (mood[video.tint] || "想把这一小段留给你。");
+      (connection || mood[video.tint] || "想把这一小段留给你。");
   }
+  if (connection) return connection + "我在 " + SOURCES[video.source] + " 只读了标题，还没看到里面的画面。";
   return "我在 " + SOURCES[video.source] + " 翻到一条和" + TOPICS[video.topic].label + "有关的视频。只读了标题，先留给你。";
 }

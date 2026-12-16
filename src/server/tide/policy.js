@@ -45,7 +45,11 @@ export function updatePolicy(current, patch) {
     }
   }
   if (!result.sites) result.titles = false;
-  if (!result.browser) result.clips = false;
+  if (!result.browser) {
+    result.clips = false;
+    result.programs = [];
+    result.sources = [];
+  }
   return result;
 }
 
@@ -56,7 +60,10 @@ export function quietReason(policy, now, snapshot = {}) {
   const { quietStart: a, quietEnd: b } = policy;
   if (a < b ? hour >= a && hour < b : hour >= a || hour < b) return "night";
   if (snapshot.assistant?.focus?.status === "focusing") return "focus";
-  if (snapshot.approval || snapshot.userInput || snapshot.assistant?.event ||
+  // Informational cards can remain pinned until somebody dismisses them.
+  // Unlike an outstanding approval, an old card doesn't mean somebody is busy.
+  const event = snapshot.assistant?.event;
+  if (snapshot.approval || snapshot.userInput || (event && (!event.occurredAt || event.occurredAt > now - 5 * 60_000)) ||
       ["starting", "listening", "transcribing", "processing", "speaking", "awaiting-confirmation"].includes(snapshot.voice?.status) ||
       ["observing", "thinking", "speaking", "listening", "acting"].includes(snapshot.care?.status) ||
       ["receiving", "analyzing"].includes(snapshot.vision?.status) ||

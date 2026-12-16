@@ -23,6 +23,8 @@
     "acceptance:hardware": "node scripts/run-hardware-care-acceptance.mjs",
     "test:firmware": "node scripts/check-firmware.mjs",
     "test:life-room": "node scripts/check-life-room.mjs",
+    "test:tide": "node scripts/check-tide.mjs",
+    "build:tide-mac": "node scripts/build-tide-mac.mjs",
     "setup:local-voice": "node scripts/setup-local-voice.mjs",
     "setup:tide-model": "node scripts/setup-tide-model.mjs",
     "setup:firmware-tts": "node scripts/setup-esp-tts.mjs",

@@ -81,34 +81,42 @@ export async function visitVideo(item, { get, signal, clips }, launch) {
         const bytes = Uint8Array.from(atob(body), (v) => v.charCodeAt(0));
         video.src = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
         const until = performance.now() + 7500;
-        let frame;
+        const canvas = document.createElement("canvas");
+        canvas.width = 480;
+        canvas.height = 270;
+        const paint = canvas.getContext("2d", { willReadFrequently: true });
+        let seconds = 0, best = 0, tint = "", cover = "";
         video.play().catch(() => {});
         while (performance.now() < until && !video.error && !video.ended) {
           await new Promise((resolve) => setTimeout(resolve, 80));
-          if (video.readyState >= 2 && video.currentTime >= 1 && video.videoWidth && video.videoHeight) {
-            const canvas = document.createElement("canvas");
-            canvas.width = 480;
-            canvas.height = 270;
-            const paint = canvas.getContext("2d", { willReadFrequently: true });
+          if (video.readyState >= 2 && video.currentTime >= seconds + 1 && video.videoWidth && video.videoHeight) {
+            seconds = Math.min(5, Math.floor(video.currentTime));
             paint.drawImage(video, 0, 0, 480, 270);
             const pixels = paint.getImageData(0, 0, 480, 270).data;
-            let r = 0, g = 0, b = 0;
+            let r = 0, g = 0, b = 0, squared = 0;
             for (let i = 0; i < pixels.length; i += 64) {
               r += pixels[i]; g += pixels[i + 1]; b += pixels[i + 2];
+              squared += ((pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3) ** 2;
             }
-            const tint = (r + g + b) / (pixels.length / 64) < 100 ? "dark" :
-              b > 1.12 * Math.max(r, g) ? "blue" : g > 1.08 * Math.max(r, b) ? "green" :
-              r > 1.12 * Math.max(g, b) ? "red" : "";
-            frame = { seconds: Math.min(5, Math.floor(video.currentTime)), tint,
-              cover: canvas.toDataURL("image/webp", 0.7) };
-            if (video.currentTime >= 5) break;
+            // Keep the most legible sampled frame. A fade to black at t=5
+            // is common even in videos with a good first frame.
+            const count = pixels.length / 64;
+            const mean = (r + g + b) / (3 * count);
+            const contrast = squared / count - mean ** 2;
+            if (mean > 12 && contrast > Math.max(120, best)) {
+              best = contrast;
+              tint = b > 1.12 * Math.max(r, g) ? "blue" : g > 1.08 * Math.max(r, b) ? "green" :
+                r > 1.12 * Math.max(g, b) ? "red" : "";
+              cover = canvas.toDataURL("image/webp", 0.7);
+            }
+            if (seconds >= 5) break;
           }
         }
         video.pause();
-        return frame;
+        return { seconds, tint, cover };
       }, prefix.toString("base64"));
     }
-    if (!shot && poster) {
+    if (!shot?.cover && poster) {
       const cover = await page.evaluate(async ({ bytes, mime }) => {
         const image = document.querySelector("img");
         image.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(bytes), (v) => v.charCodeAt(0))], { type: mime }));
@@ -122,7 +130,7 @@ export async function visitVideo(item, { get, signal, clips }, launch) {
           return canvas.toDataURL("image/webp", 0.65);
         } catch { return ""; }
       }, { mime: poster.contentType.split(";")[0], bytes: poster.body.toString("base64") });
-      shot = { seconds: 0, cover, tint: "" };
+      shot = { seconds: shot?.seconds ?? 0, cover, tint: "", poster: true };
     }
     signal.throwIfAborted();
     if (!shot) return { seconds: 0, tint: "", cover: "" };

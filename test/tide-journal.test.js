@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { blankJournal, localDay, readJournal } from "../src/server/tide/journal.js";
-import { attention, learnFromDay, localReply, observe, question, rankInterests } from "../src/server/tide/curiosity.js";
+import { attention, learnFromDay, localReply, observe, question, rankInterests, sharedInterest } from "../src/server/tide/curiosity.js";
 import { defaultPolicy, quietReason, updatePolicy } from "../src/server/tide/policy.js";
 
 const now = new Date(2026, 11, 16, 13, 30).getTime();
@@ -117,6 +117,29 @@ test("permission patches are typed, closed lists and cannot accidentally restore
     { cooldown: 0 }, { dailyLimit: 7 }, { quietStart: -1 }, { quietEnd: 7.3 }]) assert.throws(() => updatePolicy(active, patch));
   assert.equal(updatePolicy(active, { sites: false }).titles, false);
   assert.equal(updatePolicy({ ...active, browser: true, clips: true }, { browser: false }).clips, false);
+  const old = { ...active, browser: true, clips: true, sources: ["nasa"], programs: ["preview"] };
+  const next = updatePolicy(updatePolicy(old, { browser: false }), { browser: true });
+  assert.deepEqual(next.programs, []);
+  assert.deepEqual(next.sources, []);
+});
+
+test("same time and same site, two different subjects affect her question without retaining raw titles", async (t) => {
+  const state = { messages: [], days: [], finds: [] };
+  const take = (p) => question(state, rankInterests(state, p, null, now), now, p);
+  const { read } = await fixture(t, { ...data, apps: [], websites: [
+    { host: "blender.org", title: "实验草稿第七章：几何节点", seconds: 355 },
+  ] });
+  const page = await read();
+  assert.equal(take(page).subject, "几何节点");
+  assert.doesNotMatch(JSON.stringify(take(page)), /草稿|blender\.org/);
+  page.sites[0].title = "我的分镜";
+  assert.equal(take(page).subject, "分镜");
+  assert.ok(!take(await read({ titles: false })).subject);
+  assert.equal(take(await read({ hiddenSites: ["blender.org"] })), null);
+  assert.match(sharedInterest(state, { topic: "animation" }, page, now), /动画/);
+  assert.equal(sharedInterest(state, { topic: "space" }, page, now), "");
+  state.messages.push({ role: "me", at: now, topic: "space", text: "想去看月亮" });
+  assert.match(sharedInterest(state, { topic: "space" }, page, now), /你跟我聊过/);
 });
 
 test("silence includes focus, a call, late hours, two unanswered messages and cooldown", () => {
@@ -126,6 +149,10 @@ test("silence includes focus, a call, late hours, two unanswered messages and co
   assert.equal(quietReason(active, now, { assistant: { focus: { status: "focusing" } } }), "focus");
   assert.equal(quietReason(active, now, { voice: { status: "listening" } }), "busy");
   assert.equal(quietReason(active, now, { approval: {} }), "busy");
+  const event = { occurredAt: now - 4 * 60_000 };
+  assert.equal(quietReason(active, now, { assistant: { event } }), "busy");
+  assert.equal(quietReason(active, now + 60_000, { assistant: { event } }), null);
+  assert.equal(quietReason(active, now + 60_000, { assistant: { event }, userInput: {} }), "busy");
   const state = { policy: active, messages: [], readAt: 0 };
   assert.equal(attention(state, now), null);
   state.messages.push({ proactive: true, at: when(13) });

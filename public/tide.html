@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light">
+    <title>潮汐信箱</title>
+    <link rel="stylesheet" href="/tide.css">
+    <script type="module" src="/tide.js"></script>
+  </head>
+  <body>
+    <aside>
+      <h1><svg viewBox="0 0 74 46" aria-hidden="true"><path d="M2 19 23 21 38 2 52 18 71 14 57 39 17 42Z" fill="#b8e7df"/>
+        <path d="M24 21 38 2 51 18 38 27Z" fill="#f7fffe"/>
+        <path d="M2 19 38 27 71 14M38 2V27M24 21 13 20" fill="none"/></svg>潮汐信箱</h1>
+      <div class="cove" aria-hidden="true"></div>
+      <nav aria-label="信箱">
+        <button data-panel="chat" aria-current="page"><span data-icon="talk"></span>私信<span id="count" hidden></span></button>
+        <button data-panel="trails"><span data-icon="steps"></span>共同足迹</button>
+        <button data-panel="settings"><span data-icon="settings"></span>权限与活动</button>
+      </nav>
+      <footer>
+        <button id="pause"><span data-icon="pause"></span><span>暂停陪伴</span></button>
+        <a href="/"><span data-icon="back"></span>返回控制台</a>
+      </footer>
+    </aside>
+    <main>
+      <header>
+        <div class="face large" aria-hidden="true"></div>
+        <div class="identity"><h2 id="page-title">大肥鱼</h2>
+          <p><i id="light"></i><span id="status" role="status">正在连接</span></p>
+        </div>
+        <div class="actions">
+          <button id="more" aria-label="更多操作" aria-expanded="false" aria-controls="menu"><span data-icon="more"></span></button>
+          <div id="menu" hidden>
+            <button id="explore"><span data-icon="compass"></span>让她出去逛逛</button>
+            <button id="quiet"><span data-icon="moon"></span><span>安静一小时</span></button>
+            <button id="mobile-pause"><span data-icon="pause"></span><span>暂停陪伴</span></button>
+            <a href="/" id="mobile-home"><span data-icon="back"></span>返回控制台</a>
+          </div>
+        </div>
+      </header>
+      <div id="alert" role="alert" hidden></div>
+      <section id="chat" aria-label="和大肥鱼的私信">
+        <div id="thread" tabindex="0" role="log" aria-label="私信记录"></div>
+        <button id="latest" hidden><span data-icon="down"></span>最新消息</button>
+        <form id="composer">
+          <textarea id="draft" rows="1" placeholder="和大肥鱼说点什么…" aria-label="私信内容" maxlength="900" required></textarea>
+          <button id="send" aria-label="发送" type="submit" disabled><span data-icon="send"></span></button>
+        </form>
+      </section>
+      <section id="trails" class="detail" aria-label="共同足迹" hidden>
+        <div id="interests"></div>
+        <div id="today"></div>
+        <div id="finds"></div>
+      </section>
+      <section id="settings" class="detail" aria-label="权限与活动" hidden>
+        <div class="section-top"><h3>陪伴方式</h3><button id="pause-inline" class="outline">暂停陪伴</button></div>
+        <div id="presence"></div>
+        <h3>安静时段与频率</h3>
+        <div class="timing">
+          <label>从<select id="quietStart" aria-label="安静开始时间"></select></label>
+          <label>到<select id="quietEnd" aria-label="安静结束时间"></select></label>
+          <label>每 24 小时最多<select id="dailyLimit" aria-label="主动私信上限"></select></label>
+          <label>两次至少间隔<select id="cooldown" aria-label="主动私信间隔"></select></label>
+        </div>
+        <p class="hint">桌面伙伴专注计时中、语音交互中或两条主动私信未读时暂不打扰。起止相同会全天静音。</p>
+        <h3>她能看到什么</h3>
+        <p class="hint">只读取这台 Mac 上 Lobuddy 的当天摘要。可以在「共同足迹」里单独隐藏应用或网站。</p>
+        <div id="sources"></div>
+        <div id="hidden-items"></div>
+        <h3>她能操作什么</h3>
+        <div id="permissions"></div>
+        <p class="hint">两款系统应用合计每 24 小时最多尝试一次。若应用已运行则跳过，只新建她自己收藏的文件，不修改你的文档。</p>
+        <h3>最近活动</h3>
+        <div id="audit"></div>
+        <div class="destructive"><button id="forget" class="outline">清空信箱与兴趣</button>
+          <p class="hint">本机保留最近 160 条私信、24 个发现和 14 天的兴趣摘要。不会同步到云端。</p>
+        </div>
+      </section>
+    </main>
+    <dialog id="sheet">
+      <div class="section-top"><h3 id="sheet-title"></h3><button id="close" aria-label="关闭"><span data-icon="close"></span></button></div>
+      <div id="content"></div>
+    </dialog>
+  </body>
+</html>
