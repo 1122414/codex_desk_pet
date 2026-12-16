@@ -31,6 +31,9 @@ test("only canonical provider IDs, no redirects or arbitrary site-supplied media
   assert.equal(videoLink("bili", bili.bvid), "https://www.bilibili.com/video/" + bili.bvid);
   assert.equal(readFeed("nasa", news("Earth Day - Student Briefing")).length, 1);
   assert.equal(readFeed("nasa", news("Earth - Clouds in Motion")).length, 2);
+  const long = { data: [{ ...blender, duration: 2930 }] };
+  assert.equal(readFeed("blender", long, { clips: true }).length, 0);
+  assert.equal(readFeed("blender", long).length, 1);
   assert.throws(() => feedUrl("https://example.com", 0));
   const images = readFeed("bili", { code: 0, data: { list: [{ ...bili, pic: "https://i0.hdslb.com.evil/bfs/abc.jpg" }] } });
   assert.equal(images[0].thumbnail, undefined);
@@ -85,7 +88,10 @@ test("range requests have hard caps and only accept verified MP4 prefixes", asyn
   }
   await assert.rejects(fetchBoundedHttps("https://example.com/", { signal: AbortSignal.abort() }), /abort/i);
   const part = { status: 206, contentType: "video/mp4", body: Buffer.alloc(n) };
-  part.body.write("....ftypmoov");
+  part.body.writeUInt32BE(24, 0);
+  part.body.write("ftyp", 4);
+  part.body.writeUInt32BE(512, 24);
+  part.body.write("moov", 28);
   const list = [];
   const body = await clipPrefix(fixture, signal, async (url, _, { range }) => {
     list.push(range);
@@ -93,6 +99,14 @@ test("range requests have hard caps and only accept verified MP4 prefixes", asyn
   });
   assert.equal(body.length, n * 2);
   assert.equal(list.length, 2);
+  const oversized = Buffer.from(part.body);
+  oversized.writeUInt32BE(4333842, 24);
+  let reads = 0;
+  assert.equal(await clipPrefix(fixture, signal, async (url, _, { range }) => {
+    ++reads;
+    return { ...part, body: oversized, contentRange: "bytes " + range.start + "-" + range.end + "/" + n * 10 };
+  }), null);
+  assert.equal(reads, 1);
   for (const response of [{ ...part, status: 200 }, { ...part, contentRange: "bytes 0-1/3" },
     { ...part, contentRange: "bytes 0-1048575/1048576", body: Buffer.alloc(n) }]) {
     assert.equal(await clipPrefix(fixture, signal, async () => response), null);

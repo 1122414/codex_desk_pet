@@ -1,4 +1,4 @@
-import { lookup } from "node:dns/promises";
+import dns from "node:dns/promises";
 import https from "node:https";
 import { isIP } from "node:net";
 
@@ -51,8 +51,22 @@ function validateUrl(value) {
   return url;
 }
 
-async function resolvePublicAddress(hostname) {
-  const addresses = await lookup(hostname, { all: true, verbatim: true });
+async function resolvePublicAddress(hostname, signal) {
+  const query = dns.lookup(hostname, { all: true, verbatim: true });
+  let addresses;
+  if (signal) {
+    // The OS lookup itself isn't cancellable. Release the caller on revocation
+    // and discard a late answer before it can ever start an HTTPS request.
+    const aborted = Promise.withResolvers();
+    const cancel = () => aborted.reject(signal.reason);
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      addresses = await Promise.race([query, aborted.promise]);
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  } else addresses = await query;
   if (addresses.length === 0 || addresses.some(({ address }) => !isPublicNetworkAddress(address))) {
     throw new Error("目标主机解析到了非公网地址");
   }
@@ -81,12 +95,12 @@ function requestOnce(url, address, { timeoutMs, maximumBytes, accept, signal, ra
       const status = response.statusCode ?? 0;
       const location = response.headers.location;
       if (status >= 300 && status < 400 && location) {
-        response.resume();
-        resolve({ redirect: new URL(location, url) });
+        response.destroy();
+        resolve({ redirect: location });
         return;
       }
       if (status < 200 || status >= 300) {
-        response.resume();
+        response.destroy();
         reject(new Error(`远端返回 HTTP ${status}`));
         return;
       }
@@ -141,12 +155,12 @@ export async function fetchBoundedHttps(value, {
   let url = validateUrl(value);
   for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount += 1) {
     signal?.throwIfAborted();
-    const address = await resolvePublicAddress(url.hostname);
+    const address = await resolvePublicAddress(url.hostname, signal);
     signal?.throwIfAborted();
     const result = await requestOnce(url, address, { timeoutMs, maximumBytes, accept, signal, range, userAgent });
     if (!result.redirect) return { ...result, url: url.toString() };
     if (!followRedirects) throw new Error("该请求不接受重定向");
-    url = validateUrl(result.redirect);
+    url = validateUrl(new URL(result.redirect, url));
   }
   throw new Error("远端重定向次数过多");
 }

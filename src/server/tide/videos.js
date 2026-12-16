@@ -75,12 +75,14 @@ export function feedUrl(source, cycle) {
   throw new TypeError("未授权的片源");
 }
 
-export function readFeed(source, payload) {
+export function readFeed(source, payload, { clips = false } = {}) {
   if (!Object.hasOwn(SOURCES, source)) return [];
   const entries = source === "blender" ? payload?.data : source === "nasa" ? payload?.collection?.items
     : payload?.code === 0 ? payload.data?.list : [];
   if (!Array.isArray(entries)) return [];
-  return entries.slice(0, 50).map((v) => candidate(source, v)).filter(Boolean);
+  return entries.slice(0, 50)
+    .filter((item) => !clips || source !== "blender" || !(item?.duration > 15 * 60))
+    .map((v) => candidate(source, v)).filter(Boolean);
 }
 
 export async function getPublic(url, signal, options = {}) {
@@ -107,14 +109,29 @@ async function clipUrl(item, signal, get) {
   return media[0]?.fileUrl ?? null;
 }
 
+// Large lectures can have a movie index bigger than the entire preview
+// budget. Stop after the first range if there won't be any playable data.
+function indexFits(block, budget) {
+  if (block.toString("ascii", 4, 8) !== "ftyp") return false;
+  for (let at = 0; at + 8 <= block.length;) {
+    const size = block.readUInt32BE(at);
+    const type = block.toString("ascii", at + 4, at + 8);
+    if (size < 8 || at + size >= budget || type === "mdat") return false;
+    if (type === "moov") return true;
+    at += size;
+  }
+  return false;
+}
+
 // Only inspect the beginning, never an entire long movie. Bytes live in memory.
 export async function clipPrefix(item, signal, get = getPublic) {
   const url = await clipUrl(item, signal, get);
   if (!url) return null;
   const block = 1024 * 1024;
+  const limit = (item.source === "nasa" ? 2 : 3) * block;
   const chunks = [];
   let total = Infinity;
-  for (let start = 0; start < 3 * block && start < total; start += block) {
+  for (let start = 0; start < limit && start < total; start += block) {
     const end = Math.min(start + block - 1, total - 1);
     const r = await get(url, signal, { accept: "video/mp4", range: { start, end } });
     const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(r.contentRange ?? "");
@@ -122,10 +139,9 @@ export async function clipPrefix(item, signal, get = getPublic) {
         Number(match[1]) !== start || Number(match[2]) !== Math.min(end, Number(match[3]) - 1) ||
         !Number.isSafeInteger(Number(match[3])) || (start && Number(match[3]) !== total) ||
         r.body.length !== Number(match[2]) - start + 1 || r.body.length > block) return null;
-    if (!start && (r.body.toString("ascii", 4, 8) !== "ftyp" || !r.body.includes("moov"))) return null;
+    if (!start && !indexFits(r.body, Math.min(limit, Number(match[3])))) return null;
     total = Number(match[3]);
     chunks.push(r.body);
-    if (item.source === "nasa" && chunks.length >= 2) break;
   }
   return Buffer.concat(chunks);
 }
@@ -156,7 +172,7 @@ export async function discover({ policy, interests, history, cycle, signal, onAt
       if (!response.contentType.includes("json")) throw new Error("not json");
       const payload = JSON.parse(response.body);
       if (source === "bili" && payload.code !== 0) throw new Error("no public list");
-      choices = shortlist(readFeed(source, payload), interests, history);
+      choices = shortlist(readFeed(source, payload, { clips: policy.clips }), interests, history);
     } catch {
       signal.throwIfAborted();
       onAttempt(source, "unavailable");
