@@ -24,6 +24,7 @@
     "test:firmware": "node scripts/check-firmware.mjs",
     "test:life-room": "node scripts/check-life-room.mjs",
     "setup:local-voice": "node scripts/setup-local-voice.mjs",
+    "setup:tide-model": "node scripts/setup-tide-model.mjs",
     "setup:firmware-tts": "node scripts/setup-esp-tts.mjs",
     "setup:voice-transcription": "node scripts/setup-local-whisper.mjs",
     "build:bundled-pet": "node scripts/build-bundled-pet.mjs",
@@ -34,6 +35,7 @@
     "smoke:codex": "node scripts/smoke-codex.mjs"
   },
   "dependencies": {
+    "playwright-core": "1.65.1",
     "sharp": "0.35.3"
   }
 }

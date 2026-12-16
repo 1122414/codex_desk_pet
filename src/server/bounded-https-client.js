@@ -59,7 +59,7 @@ async function resolvePublicAddress(hostname) {
   return addresses[0];
 }
 
-function requestOnce(url, address, { timeoutMs, maximumBytes, accept }) {
+function requestOnce(url, address, { timeoutMs, maximumBytes, accept, signal, range, userAgent }) {
   return new Promise((resolve, reject) => {
     const request = https.request({
       protocol: "https:",
@@ -68,11 +68,13 @@ function requestOnce(url, address, { timeoutMs, maximumBytes, accept }) {
       port: 443,
       servername: url.hostname,
       method: "GET",
+      signal,
       path: `${url.pathname}${url.search}`,
       headers: {
         Accept: accept,
         Host: url.hostname,
-        "User-Agent": "Codex-Desk-Buddy/0.5.0 (https://github.com/1122414/codex_desk_pet)",
+        ...(range ? { Range: "bytes=" + range.start + "-" + range.end } : {}),
+        "User-Agent": userAgent,
       },
       rejectUnauthorized: true,
     }, (response) => {
@@ -106,6 +108,7 @@ function requestOnce(url, address, { timeoutMs, maximumBytes, accept }) {
       });
       response.on("end", () => resolve({
         body: Buffer.concat(chunks, bytes),
+        ...(range ? { contentRange: response.headers["content-range"], status } : {}),
         contentType: String(response.headers["content-type"] ?? "").toLowerCase(),
       }));
       response.on("error", reject);
@@ -120,6 +123,10 @@ export async function fetchBoundedHttps(value, {
   timeoutMs = 5_000,
   maximumBytes = 256 * 1024,
   accept = "application/xml, application/rss+xml, application/atom+xml, text/xml;q=0.9",
+  signal,
+  range,
+  followRedirects = true,
+  userAgent = "Codex-Desk-Buddy/0.5.0 (https://github.com/1122414/codex_desk_pet)",
 } = {}) {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30_000) {
     throw new RangeError("HTTPS 超时时间无效");
@@ -127,11 +134,18 @@ export async function fetchBoundedHttps(value, {
   if (!Number.isInteger(maximumBytes) || maximumBytes < 1_024 || maximumBytes > 1024 * 1024) {
     throw new RangeError("HTTPS 响应大小限制无效");
   }
+  if (range && (!Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+      range.start < 0 || range.end < range.start || range.end - range.start >= maximumBytes)) {
+    throw new RangeError("HTTPS 分段大小无效");
+  }
   let url = validateUrl(value);
   for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount += 1) {
+    signal?.throwIfAborted();
     const address = await resolvePublicAddress(url.hostname);
-    const result = await requestOnce(url, address, { timeoutMs, maximumBytes, accept });
+    signal?.throwIfAborted();
+    const result = await requestOnce(url, address, { timeoutMs, maximumBytes, accept, signal, range, userAgent });
     if (!result.redirect) return { ...result, url: url.toString() };
+    if (!followRedirects) throw new Error("该请求不接受重定向");
     url = validateUrl(result.redirect);
   }
   throw new Error("远端重定向次数过多");
