@@ -1,0 +1,148 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createCipheriv, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, statSync, unlinkSync, chmodSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { Book, DAY } from "../src/server/friends/book.js";
+import { account, bind } from "../src/server/friends/private-files.js";
+import { QQChannel, imageFor } from "../src/server/friends/qq.js";
+import { onboard } from "../src/server/friends/onboard.js";
+
+const fish = { appId: "100000", appSecret: "fake-local-only", owner: "owner_test" };
+const buddy = { ...fish, appId: "200000", owner: "owner_other" };
+function temporary(t) {
+  const dir = mkdtempSync(join(tmpdir(), "friends-qq-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("Tencent QR handshake pins scanner identity, authenticates the credential and rejects expiry", async () => {
+  for (const mode of ["complete", "corrupt", "expired", "missing-owner"]) {
+    let key, pending = true;
+    const call = async (route, body) => {
+      if (route === "create_bind_task") {
+        key = Buffer.from(body.key, "base64");
+        return { task_id: "one+time=" };
+      }
+      assert.equal(route, "poll_bind_result");
+      assert.equal(body.task_id, "one+time=");
+      if (pending) { pending = false; return { status: 1 }; }
+      if (mode === "expired") return { status: 3 };
+      const iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      const b = Buffer.concat([iv, cipher.update(fish.appSecret), cipher.final(), cipher.getAuthTag()]);
+      if (mode === "corrupt") b[2] ^= 1;
+      return { status: 2, bot_appid: Number(fish.appId), bot_encrypt_secret: b.toString("base64"),
+        user_openid: mode === "missing-owner" ? "" : fish.owner };
+    };
+    const operation = onboard((url) => {
+      assert.equal(new URL(url).hostname, "q.qq.com");
+      assert.equal(new URL(url).searchParams.get("task_id"), "one+time=");
+      assert.ok(!url.includes(key.toString("base64")));
+    }, { call, pause: async () => {} });
+    if (mode === "complete") assert.deepEqual(await operation, fish);
+    else await assert.rejects(operation);
+  }
+});
+
+test("QQ binding is private, exclusive and refuses weak permissions", (t) => {
+  const dir = temporary(t);
+  bind(dir, "fish", fish);
+  assert.throws(() => bind(dir, "buddy", fish));
+  assert.throws(() => bind(dir, "fish", buddy));
+  assert.deepEqual(readdirSync(dir), ["fish.qq"]);
+  const file = join(dir, "fish.qq");
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(account(dir, "fish"), fish);
+  chmodSync(file, 0o644);
+  assert.throws(() => account(dir, "fish"));
+});
+
+function fixture(t, reply, dir = temporary(t)) {
+  if (!account(dir, "fish")) bind(dir, "fish", fish);
+  if (!account(dir, "buddy")) bind(dir, "buddy", buddy);
+  const book = new Book(dir);
+  const bots = new Map(), sent = [];
+  let now = 1_812_345_678_000;
+  const qq = new QQChannel({ dir, book, reply, now: () => now, bot: ({ appId }) => {
+    const h = {};
+    bots.set(appId, h);
+    return {
+      on: (event, fn) => { h[event] = fn; },
+      start: async () => { h.ready(); }, stop: () => { h.stopped = true; },
+      sendText: async (target, text) => { sent.push({ appId, target, text }); },
+      sendImage: async (target, { buffer }, { content }) => { sent.push({ appId, target, buffer, content }); },
+    };
+  } });
+  qq.refresh();
+  function msg(id, text, who = fish, extra = {}) {
+    return bots.get(who.appId).message({}, { messageId: id, content: text, kind: "c2c", senderId: who.owner,
+      timestamp: new Date(now).toISOString(), replyTarget: { scope: "c2c", targetId: who.owner, msgId: id }, ...extra });
+  }
+  let closed = false;
+  function close() { if (!closed) { closed = true; qq.close(); book.close(); } }
+  t.after(close);
+  return { msg, dir, bots, sent, qq, close, advance: (ms) => { now += ms; } };
+}
+
+test("QQ accepts only fresh owner messages and separates two C2C histories, including after restart", async (t) => {
+  const log = [];
+  const reply = async (input) => { log.push(input); return { text: "好" }; };
+  const f = fixture(t, reply);
+  for (const extra of [{ kind: "group" }, { senderId: "unknown" }, { senderId: fish.appId },
+    { replyTarget: { scope: "c2c", targetId: buddy.owner } }, { timestamp: "2020-01-01" }]) {
+    await f.msg("a", "hello", fish, extra);
+  }
+  assert.equal(f.sent.length, 0);
+  await Promise.all(Array.from({ length: 50 }, () => f.msg("a", "只和小鱼说")));
+  await f.msg("a", "只和浊蒂说", buddy);
+  await f.msg("c", "还记得吗");
+  assert.equal(log.length, 3);
+  assert.deepEqual(log[1].turns, []);
+  assert.equal(log[2].turns[0].text, "只和小鱼说");
+  assert.equal(f.sent[1].target.targetId, buddy.owner);
+  assert.equal(f.sent[1].target.msgId, "a");
+  f.close();
+  const newer = fixture(t, reply, f.dir);
+  await newer.msg("a", "重投");
+  assert.equal(log.length, 3);
+});
+
+test("QQ stickers only come from the seven packaged PNGs and require zero inference", async (t) => {
+  const f = fixture(t, async () => assert.fail());
+  for (const name of ["鲸鱼", "小船", "委屈", "偷看", "比心", "晚安", "大笑"]) {
+    await f.msg(name, "表情 " + name);
+    const { buffer } = f.sent.at(-1);
+    assert.equal(buffer.readUInt32BE(), 0x89504e47);
+    assert.equal(buffer.readUInt32BE(16), 256);
+  }
+  assert.equal(imageFor("../../secret"), null);
+  await f.msg("8", "表情 https://localhost/");
+  assert.equal(f.sent.at(-1).buffer, undefined);
+});
+
+test("proactive delivery needs opt-in, consumes a rolling slot and never impersonates a reply", async (t) => {
+  const f = fixture(t);
+  assert.equal(await f.qq.share("fish", "a", "小船"), false);
+  await f.msg("1", "开启分享");
+  assert.equal(await f.qq.share("fish", "a", "小船"), true);
+  assert.deepEqual(f.sent.at(-1).target, { scope: "c2c", targetId: fish.owner });
+  assert.equal(await f.qq.share("buddy", "b", "小船"), false);
+  assert.equal(await f.qq.share("fish", "b", "小船"), false);
+  f.advance(DAY);
+  await f.msg("2", "关闭分享");
+  assert.equal(await f.qq.share("fish", "b", "小船"), false);
+});
+
+test("unlink during a pending reply drops the result and stops the gateway", async (t) => {
+  const task = Promise.withResolvers();
+  const f = fixture(t, () => task.promise);
+  const pending = f.msg("q", "在吗");
+  unlinkSync(join(f.dir, "fish.qq"));
+  task.resolve({ text: "在呀" });
+  await pending;
+  f.qq.refresh();
+  assert.equal(f.bots.get(fish.appId).stopped, true);
+  assert.deepEqual(f.sent, []);
+});

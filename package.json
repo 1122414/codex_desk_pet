@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/server/index.js",
     "start:mock": "CODEX_DESK_MODE=mock node src/server/index.js",
+    "qq": "node scripts/qq.mjs",
     "install:codex-hooks": "node scripts/install-codex-hooks.mjs",
     "remove:codex-hooks": "node scripts/install-codex-hooks.mjs --remove",
     "install:macos-service": "node scripts/macos-launch-agent.mjs install",
@@ -37,6 +38,7 @@
     "smoke:codex": "node scripts/smoke-codex.mjs"
   },
   "dependencies": {
+    "@tencent-connect/qqbot-nodejs": "1.1.0",
     "playwright-core": "1.65.1",
     "sharp": "0.35.3"
   }
