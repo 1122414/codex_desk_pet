@@ -52,7 +52,7 @@ U4 was subsequently corrected on the host with a double-newline wake, without ch
 
 ## Repair and acceptance matrix
 
-This table covers the inspected connection/recovery paths, not a whole-project audit. The separate F1 boundary, remaining F2 cases and F3 hypothesis have their own [scope, risks and next checks](../unresolved.md).
+This table covers the inspected connection/recovery paths, not a whole-project audit. See [open F1, F2 and U6 cases](../unresolved.md) and the [F3 reproduction and BLE fix](final-handshake-confirmation.md#ble-recovery-after-an-unfinished-handshake).
 
 | ID / priority | Problem and evidence | Before | Handling | Expected after | Risks and status |
 | --- | --- | --- | --- | --- | --- |
