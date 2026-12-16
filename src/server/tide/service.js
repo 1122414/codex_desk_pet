@@ -18,6 +18,15 @@ function append(state, at, role, text, { topic = null, video = null, proactive =
     ...(context ? { context } : {}) });
   if (role === "me") state.readAt = at;
   if (proactive) state.sent.push(at);
+  if (proactive && video) state.shares.push(at);
+}
+
+function canShare(state, video, now) {
+  if (!state.policy.browser || !state.policy.sources.includes(video.source) ||
+      state.shares.filter((at) => at > now - DAY).length >= state.policy.shareLimit) return false;
+  if (video.at <= now - 6 * 60 * MIN || state.messages.some((m) => m.video === keyOf(video))) return false;
+  const vote = state.messages.findLast((m) => m.topic === video.topic && m.vote && m.at > now - 21 * DAY);
+  return vote?.vote !== "less";
 }
 
 function canVisit(state, now, manual) {
@@ -224,15 +233,14 @@ export class TideService {
     const s = this.#state;
     const now = this.now();
     const canSpeak = this.#reason() === "ready";
-    const unsent = s.finds.findLast((v) => v.at > now - DAY && s.policy.browser && s.policy.sources.includes(v.source) &&
-      !s.messages.some((m) => m.video === keyOf(v)) && !s.messages.some((m) => m.topic === v.topic && m.vote === "less"));
-    if (canSpeak && unsent) {
+    const lead = canSpeak && question(s, this.#interests(), now, this.#journal);
+    const unsent = canSpeak && s.finds.findLast((v) => canShare(s, v, now));
+    if (lead) {
+      this.#launch("thinking", (signal) => this.#ask(lead, signal));
+    } else if (unsent) {
       this.#launch("sharing", (signal) => this.#deliver(this.#share(unsent), { topic: unsent.topic, video: unsent }, signal));
-    } else {
-      const lead = canSpeak && question(s, this.#interests(), now, this.#journal);
-      const explore = this.#capabilities.browser && now - this.#startedAt >= 3 * MIN && canVisit(s, now, false);
-      if (lead && (!explore || !s.messages.length)) this.#launch("thinking", (signal) => this.#ask(lead, signal));
-      else if (explore) this.#launch("exploring", (signal) => this.#visit(false, signal));
+    } else if (this.#capabilities.browser && now - this.#startedAt >= 3 * MIN && canVisit(s, now, false)) {
+      this.#launch("exploring", (signal) => this.#visit(false, signal));
     }
     await this.#running?.done;
   }
@@ -240,7 +248,7 @@ export class TideService {
   async #ask(lead, signal) {
     let { text, topic } = lead;
     if (this.#state.policy.model && this.#capabilities.model) {
-      const line = await this.ask(topic, signal, undefined, lead.follow, lead.subject).catch(() => "");
+      const line = await this.ask(topic, signal, undefined, lead.follow, lead.subject, lead.angle).catch(() => "");
       if (line && (!topicOf(line) || topicOf(line) === topic) &&
           !this.#state.messages.some((m) => m.text.endsWith(line))) text = lead.prefix + line;
     }
@@ -251,6 +259,8 @@ export class TideService {
   async #deliver(text, details, signal) {
     const sent = await this.#edit((s, now) => {
       if (this.#reason() !== "ready" || s.messages.some((m) => m.text === text && !details.video)) return false;
+      if (details.video && !canShare(s, details.video, now)) return false;
+      if (s.messages.findLast((m) => m.topic === details.topic && m.vote && m.at > now - 21 * DAY)?.vote === "less") return false;
       append(s, now, "fish", text, { ...details, proactive: true });
       log(s, now, details.video ? "和你分享了一个发现" : "对" + TOPICS[details.topic].label + "有了个问题");
     }, signal);

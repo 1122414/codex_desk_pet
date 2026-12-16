@@ -131,7 +131,7 @@ function deskClue(id, page) {
   const entry = page.sites.find((item) => item.seconds >= 60 && subjectOf(item.title)?.[0] === id);
   if (entry) {
     const [, , subject, prompt] = subjectOf(entry.title);
-    return { subject, prompt, lead: "今天的网页里有个词让我停了一下，「" + subject + "」。" };
+    return { subject, prompt, lead: "今天的网页里提到了" + subject + "，我有点好奇。" };
   }
   const tools = { code: "开发", animation: "动画", writing: "阅读和写作", design: "绘图", sound: "音乐" };
   const app = page.apps.find((item) => item.seconds >= 1200 && topicOf(item.name) === id);
@@ -166,11 +166,11 @@ export function question(state, interests, now, page) {
   for (const item of interests) {
     if (item.score <= 0 || !item.signals.length) continue;
     const { id, name, signals } = item;
-    const visits = state.days.filter((d) => d.topics.includes(id)).length;
+    const visits = state.days.filter((d) => d.topics.includes(id) && d.at > now - 14 * DAY).length;
     const previous = state.messages.filter((m) => m.topic === id && m.proactive && !m.video);
     if (previous.some((m) => m.at > now - 2 * DAY)) continue;
     const follow = state.messages.findLast((m) => m.role === "me" && m.topic === id && m.at > now - 21 * DAY);
-    let text, prefix = "", subject = "", followText = "";
+    let text, prefix = "", subject = "", followText = "", angle = "";
     if (follow && (!previous.length || previous.at(-1).at < follow.at)) {
       prefix = "上次你提到" + name + "，我还惦记着。";
       followText = follow.text;
@@ -178,10 +178,19 @@ export function question(state, interests, now, page) {
     } else if (signals.includes("今天的活动")) {
       const clue = deskClue(id, page);
       subject = clue.subject;
-      prefix = clue.lead ?? (visits >= 2 ? "这几天我又碰见了" + name + "这个话题。" : "");
-      text = (prefix || "说到" + name + "，我忽然有点好奇。") + (clue.prompt || TOPICS[id].question);
+      const ideas = [clue.prompt || TOPICS[id].question];
+      if (visits >= 2) ideas.push(
+        "你最初是怎么对" + (subject || name) + "感兴趣的？",
+        "要是我也想学一点" + (subject || name) + "，你会让我从哪儿开始？",
+        "最近在" + (subject || name) + "这件事上，有没有一个让你觉得特别值得的小瞬间？",
+      );
+      angle = ideas.find((v) => !state.messages.some((m) => m.text.endsWith(v)));
+      if (!angle) continue;
+      prefix = (!previous.length || subject) ? clue.lead ?? "" : "";
+      if (!prefix && visits >= 2) prefix = "这几天我又碰见了" + name + "这个话题。";
+      text = (prefix || "说到" + name + "，我忽然有点好奇。") + angle;
     }
-    if (text && !state.messages.some((m) => m.text === text)) return { topic: id, text, prefix, subject, follow: followText };
+    if (text && !state.messages.some((m) => m.text === text)) return { topic: id, text, prefix, subject, angle, follow: followText };
   }
   return null;
 }

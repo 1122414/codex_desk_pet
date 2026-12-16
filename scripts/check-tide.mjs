@@ -144,6 +144,10 @@ try {
     assert.doesNotMatch(await page.locator("#thread").innerText(), /Xcode/);
     await button("权限与活动").click();
     await capture("settings");
+    const updated = page.waitForResponse((r) => r.url().endsWith("/api/tide") && r.request().method() === "GET" && r.status() === 200);
+    await page.getByLabel("主动分享视频上限").selectOption("0");
+    await updated;
+    assert.equal(tide.view().policy.shareLimit, 0);
     await toggle("访问的网站").uncheck();
     await page.waitForFunction(() => document.querySelector('[aria-label="网站标题"]').disabled);
     assert.equal(tide.view().journal.sites.length, 0);

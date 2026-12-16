@@ -106,7 +106,7 @@ test("an incoming chat persists once across retries; feedback changes ranking an
 
 test("auto browsing can stay private, then share once on a natural break without rerunning the browser", async (t) => {
   const { service, apply, clock, telemetry, command } = await fixture(t);
-  await apply({ ...permission, proactive: false, programs: ["text"] });
+  await apply({ ...permission, proactive: false, programs: ["text"], shareLimit: 3 });
   clock.now += 4 * MIN;
   await service.tick();
   assert.equal(telemetry.visits, 1);
@@ -200,6 +200,33 @@ test("a failed permission write stops background work; a corrupt file is preserv
   await writeFile(repository.file, '{"version":1,"policy":{"model":true}}');
   await assert.rejects(repository.load(), /保留原文件/);
   assert.equal(await readFile(repository.file, "utf8"), '{"version":1,"policy":{"model":true}}');
+});
+
+test("first-version inboxes retain their active share budget across upgrade, clear and reload", async (t) => {
+  const { service, repository, apply, command, clock } = await fixture(t);
+  await apply(permission);
+  clock.now += 4 * MIN;
+  await service.tick();
+  const before = await repository.load();
+  const legacy = structuredClone(before);
+  delete legacy.shares;
+  delete legacy.policy.shareLimit;
+  await writeFile(repository.file, JSON.stringify(legacy));
+  const migrated = await repository.load();
+  assert.deepEqual(migrated, before);
+  assert.deepEqual(migrated.shares, [clock.now]);
+  await command("forget", { version: service.view().policyVersion });
+  await apply({ paused: false });
+  clock.now += 190 * MIN;
+  await service.tick();
+  assert.equal(service.view().messages.length, 0);
+  assert.equal(service.view().finds.length, 1);
+  await assert.rejects(command("explore"), /间隔/);
+  clock.now += MIN;
+  await command("explore");
+  await service.idle();
+  assert.equal(service.view().messages.length, 1);
+  assert.equal(service.view().messages[0].proactive, false);
 });
 
 test("inbox content never enters desk snapshots", async (t) => {

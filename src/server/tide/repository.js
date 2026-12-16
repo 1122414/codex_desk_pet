@@ -15,7 +15,7 @@ export const TIDE_HOME = path.join(homedir(), ".codex-desk", "tide");
 export function emptyState() {
   return {
     version: 1, policy: defaultPolicy(), policyVersion: 0, readAt: 0, snoozeUntil: 0,
-    days: [], messages: [], finds: [], audit: [], commands: [], attempts: [], sent: [], programs: [],
+    days: [], messages: [], finds: [], audit: [], commands: [], attempts: [], sent: [], shares: [], programs: [],
   };
 }
 
@@ -44,10 +44,15 @@ function validate(state) {
     attempts: [8, (a) => time(a.at) && typeof a.manual === "boolean"],
     programs: [2, time],
     sent: [6, time],
+    shares: [6, time],
   };
   if (state?.version !== 1 || !time(state.policyVersion) || !time(state.readAt) || !time(state.snoozeUntil) ||
       Object.keys(state).some((key) => !Object.hasOwn(emptyState(), key))) throw new Error("无效的私信存档");
   state.policy = updatePolicy(defaultPolicy(), state.policy);
+  // Older local inboxes accounted only for the combined delivery budget.
+  if (state.shares === undefined && Array.isArray(state.messages) && Array.isArray(state.sent)) {
+    state.shares = state.messages.filter((m) => m.proactive && m.video && state.sent.includes(m.at)).map((m) => m.at);
+  }
   for (const [key, [max, check]] of Object.entries(checks)) {
     const list = state[key];
     if (!Array.isArray(list) || list.length > max || !list.every(check)) throw new Error("私信记录无效");
@@ -62,6 +67,7 @@ export function trimState(state, now) {
   state.commands = state.commands.slice(-128);
   state.attempts = state.attempts.filter((a) => a.at > now - DAY);
   state.sent = state.sent.filter((at) => at > now - DAY);
+  state.shares = state.shares.filter((at) => at > now - DAY);
   state.programs = state.programs.filter((at) => at > now - DAY);
 }
 

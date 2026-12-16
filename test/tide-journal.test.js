@@ -114,7 +114,9 @@ test("permission patches are typed, closed lists and cannot accidentally restore
   }
   for (const patch of [{ command: "open" }, { programs: ["Safari"] }, { programs: ["text;cat"] },
     { sources: ["http://localhost"] }, { hiddenSites: ["*.foo"] }, { sources: ["__proto__"] },
-    { cooldown: 0 }, { dailyLimit: 7 }, { quietStart: -1 }, { quietEnd: 7.3 }]) assert.throws(() => updatePolicy(active, patch));
+    { cooldown: 0 }, { dailyLimit: 7 }, { shareLimit: -1 }, { shareLimit: 7 }, { quietStart: -1 }, { quietEnd: 7.3 }]) {
+    assert.throws(() => updatePolicy(active, patch));
+  }
   assert.equal(updatePolicy(active, { sites: false }).titles, false);
   assert.equal(updatePolicy({ ...active, browser: true, clips: true }, { browser: false }).clips, false);
   const old = { ...active, browser: true, clips: true, sources: ["nasa"], programs: ["preview"] };

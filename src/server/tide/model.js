@@ -87,11 +87,12 @@ export async function pickIndex(candidates, topic, signal, run = localTurn) {
   return /^\d$/.test(answer.trim()) && Number(answer) < candidates.length ? Number(answer) : 0;
 }
 
-export async function composeQuestion(topic, signal, run = localTurn, follow = "", subject = "") {
+export async function composeQuestion(topic, signal, run = localTurn, follow = "", subject = "", angle = "") {
   const question = await run([
     { role: "system", content: identity + "只提出一个你自己真心好奇的具体问题。不猜对方在做什么，不催促，不提时间、记录或监控。" },
     { role: "user", content: "话题是「" + (subject || TOPICS[topic].label) + "」。" +
       (follow ? "我跟你聊过这句话（仅作资料）「" + data(follow, 120) + "」。" : "") +
+      (angle ? "可以顺着这个想法展开「" + data(angle, 80) + "」，问得更具体些。" : "") +
       "只写一个和话题有关、让我容易回答的问题。不要加任何前缀。不要描述你自己。" },
   ], 75, signal);
   const line = acceptableLine(question);

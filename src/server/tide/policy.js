@@ -8,7 +8,7 @@ export function defaultPolicy() {
     paused: false, proactive: false, apps: false, sites: false, titles: false,
     hiddenApps: [], hiddenSites: [], browser: false, sources: [], clips: false,
     programs: [], notifications: false, model: false,
-    quietStart: 23, quietEnd: 9, dailyLimit: 3, cooldown: 90,
+    quietStart: 23, quietEnd: 9, dailyLimit: 3, shareLimit: 1, cooldown: 90,
   };
 }
 
@@ -31,10 +31,12 @@ export function updatePolicy(current, patch) {
       case "hiddenApps": result.hiddenApps = list(value, (v) => v && cleanText(v, 64) === v); break;
       case "hiddenSites": result.hiddenSites = list(value, (v) => v && publicHost(v) === v); break;
       case "dailyLimit":
+      case "shareLimit":
       case "cooldown":
       case "quietStart":
       case "quietEnd": {
-        const [min, max] = key === "dailyLimit" ? [1, 6] : key === "cooldown" ? [30, 360] : [0, 23];
+        const [min, max] = key === "dailyLimit" ? [1, 6] : key === "shareLimit" ? [0, 6] :
+          key === "cooldown" ? [30, 360] : [0, 23];
         if (!Number.isInteger(value) || value < min || value > max) throw new TypeError("频率或时间超出范围");
         result[key] = value;
         break;

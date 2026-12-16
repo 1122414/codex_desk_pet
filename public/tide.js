@@ -347,9 +347,9 @@ function renderSettings() {
         $("hidden-items").append(row);
       }
     }
-    for (const field of ["quietStart", "quietEnd", "cooldown", "dailyLimit"]) {
+    for (const field of ["quietStart", "quietEnd", "cooldown", "dailyLimit", "shareLimit"]) {
       const select = $(field);
-      const options = field === "dailyLimit" ? [1, 2, 3, 4, 5, 6] : field === "cooldown"
+      const options = field === "dailyLimit" ? [1, 2, 3, 4, 5, 6] : field === "shareLimit" ? [0, 1, 2, 3, 4, 5, 6] : field === "cooldown"
         ? [...new Set([30, 60, 90, 120, 180, 240, 360, p[field]])].sort((a, b) => a - b) : Array.from({ length: 24 }, (_, i) => i);
       select.replaceChildren(...options.map((v) => new Option(field.startsWith("quiet") ?
         String(v).padStart(2, "0") + ":00" : v + (field === "cooldown" ? " 分钟" : " 条"), v)));
