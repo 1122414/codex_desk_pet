@@ -116,6 +116,13 @@ try {
     const video = tide.view().finds[0];
     console.log("Source", video.source, "decoded", video.seconds, "seconds", "model", tide.view().capabilities.model);
     await capture("mail");
+    await button("这句怎么来的？").first().click();
+    await page.getByRole("dialog").getByText(/获准的桌面摘要/).waitFor();
+    await capture("explanation");
+    await button("关闭").click();
+    await button("这句怎么来的？").last().click();
+    await page.getByRole("dialog").getByText(/实际浏览/).waitFor();
+    await button("关闭").click();
     await page.locator("#thread .video").click();
     await page.getByRole("dialog").waitFor();
     assert.equal(await page.getByLabel("公开视频链接").inputValue(), video.url);

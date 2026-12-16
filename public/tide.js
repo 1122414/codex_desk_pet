@@ -148,7 +148,7 @@ function face(container = el("div", "face")) {
   const img = el("img");
   img.alt = "";
   if (portrait) img.src = portrait;
-  container.setAttribute("aria-hidden", "true");
+  if (container.tagName !== "BUTTON") container.setAttribute("aria-hidden", "true");
   container.replaceChildren(portrait ? img : icon("fish"));
   return container;
 }
@@ -230,7 +230,13 @@ function renderThread() {
     lastAt = item.at;
     const row = el("div", "message " + item.role);
     row.title = stamp(item.at);
-    if (item.role === "fish") row.append(face());
+    if (item.role === "fish") {
+      const why = face(el("button", "face"));
+      why.title = "这句怎么来的？";
+      why.setAttribute("aria-label", why.title);
+      why.onclick = () => dialog(why.title, hint(stamp(item.at)), el("p", "", item.explanation));
+      row.append(why);
+    }
     const stack = el("div", "stack");
     stack.append(el("div", "bubble", item.text));
     if (item.context) {

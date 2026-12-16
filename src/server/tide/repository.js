@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { TOPICS } from "./curiosity.js";
+import { ORIGINS, TOPICS } from "./curiosity.js";
 import { readSmallJson } from "./journal.js";
 import { defaultPolicy, updatePolicy } from "./policy.js";
 import { goodCover } from "./mac.js";
@@ -36,6 +36,7 @@ function validate(state) {
     days: [16, (d) => time(d.at) && /^\d{4}-\d\d-\d\d$/.test(d.day) && d.topics.length <= 3 && d.topics.every(validTopic)],
     messages: [160, (m) => id(m.id) && time(m.at) && ["me", "fish"].includes(m.role) && string(m.text, 900) &&
       (m.topic === null || validTopic(m.topic)) && typeof m.proactive === "boolean" &&
+      (m.origin === undefined || (typeof m.origin === "string" && Object.hasOwn(ORIGINS, m.origin))) &&
       [undefined, "apps", "sites"].includes(m.context) &&
       (m.video === null || string(m.video, 160)) && ["", "like", "less"].includes(m.vote)],
     finds: [24, validVideo],

@@ -67,6 +67,7 @@ test("the default does nothing; reading and proactive conversation are distinct 
   await service.tick();
   assert.equal(telemetry.pings, 1);
   assert.equal(service.view().messages[0].text, "第一行代码是怎么来的？");
+  assert.equal(service.view().messages[0].origin, "deskModel");
   const body = await readFile(repository.file, "utf8");
   assert.doesNotMatch(body, /Xcode|redact\.example|secret note|keystrokes/);
   assert.equal((await stat(repository.file)).mode & 0o777, 0o600);
@@ -75,6 +76,7 @@ test("the default does nothing; reading and proactive conversation are distinct 
   await fresh.start({ schedule: false });
   await fresh.tick();
   assert.equal(fresh.view().unread, 1);
+  assert.match(fresh.view().messages[0].explanation, /本机模型/);
   assert.equal(telemetry.pings, 1);
   await fresh.close();
 });
@@ -88,6 +90,7 @@ test("an incoming chat persists once across retries; feedback changes ranking an
   const { messages, interests } = service.view();
   assert.equal(messages.length, 2);
   assert.equal(messages[1].text, "收到 " + packet.text);
+  assert.equal(messages[1].origin, "chatModel");
   assert.equal(interests[0].id, "animation");
   await command("feedback", { messageId: messages[1].id, vote: "less" });
   assert.equal((await repository.load()).messages[1].vote, "less");
@@ -293,6 +296,7 @@ test("activity answers reference the local day without putting app names or site
     await command("chat", { text });
     await service.idle();
     assert.equal(service.view().messages.at(-1).context, source);
+    assert.equal(service.view().messages.at(-1).origin, "summary");
   }
   await apply({ apps: false, sites: false });
   await command("chat", { text: "我今天用了哪些软件？" });
@@ -303,4 +307,29 @@ test("activity answers reference the local day without putting app names or site
   assert.equal(service.view().policy.browser, false);
   assert.equal(requests, 0);
   assert.doesNotMatch(await readFile(repository.file, "utf8"), /Xcode|redact\.example|secret note/);
+});
+
+test("provenance reflects what was used, including a reserved reply and a title-only find", async (t) => {
+  const { service, command, apply } = await fixture(t, {
+    ask: async () => "", chat: async () => "不该使用", find: async () => ({ ...sample, seconds: 0 }),
+  });
+  await apply({ ...permission, model: true, apps: true });
+  await service.tick();
+  const last = () => service.view().messages.at(-1);
+  const say = async (text) => {
+    await command("chat", { text });
+    await service.idle();
+    return last();
+  };
+  assert.equal(last().origin, "deskRule");
+  const why = last().explanation;
+  assert.match(why, /预先写好/);
+  assert.equal((await say("这句话是你自己想的吗？")).text, why);
+  assert.match((await say("写代码写了好久，有点累。")).text, /歇一小会儿/);
+  assert.match((await say("翻贝壳是谁写的？")).text, /开发者/);
+  await command("explore");
+  await service.idle();
+  assert.equal(last().origin, "video");
+  assert.match(last().explanation, /实际浏览/);
+  assert.match((await say("给我看看你最近在看什么视频")).text, /只读了标题/);
 });

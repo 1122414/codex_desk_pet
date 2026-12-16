@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { blankJournal, readJournal } from "./journal.js";
-import { attention, learnFromDay, localReply, observe, question, rankInterests, sharedInterest, topicOf, TOPICS } from "./curiosity.js";
+import { attention, explainMessage, learnFromDay, localReply, observe, question, rankInterests, sharedInterest, topicOf, TOPICS } from "./curiosity.js";
 import { PROGRAMS, quietReason, SOURCES, updatePolicy } from "./policy.js";
 import { emptyState, TideRepository, trimState } from "./repository.js";
 import { composeChat, composeQuestion, hasLocalModel } from "./model.js";
@@ -13,8 +13,9 @@ const DAY = MIN * 1440;
 const keyOf = (v) => v.source + ":" + v.id;
 const log = (state, at, text) => state.audit.push({ at, text });
 
-function append(state, at, role, text, { topic = null, video = null, proactive = false, context } = {}) {
+function append(state, at, role, text, { topic = null, video = null, proactive = false, context, origin } = {}) {
   state.messages.push({ id: randomUUID(), at, role, text, topic, video: video ? keyOf(video) : null, proactive, vote: "",
+    ...(role === "fish" ? { origin: video ? "video" : context ? "summary" : origin || "chatRule" } : {}),
     ...(context ? { context } : {}) });
   if (role === "me") state.readAt = at;
   if (proactive) state.sent.push(at);
@@ -134,7 +135,8 @@ export class TideService {
       journal: this.#journal, recent: this.#recent?.until > now ? this.#recent.topic : null,
       interests: this.#interests().filter((v) => v.signals.length).map(({ score, ...item }) => item),
       unread: s.messages.filter((m) => m.role === "fish" && m.at > s.readAt).length,
-      messages: s.messages, audit: s.audit, finds: s.finds.map((v) => ({ ...v, key: keyOf(v), url: videoLink(v.source, v.id) })),
+      messages: s.messages.map((m) => m.role === "fish" ? { ...m, explanation: explainMessage(m) } : m),
+      audit: s.audit, finds: s.finds.map((v) => ({ ...v, key: keyOf(v), url: videoLink(v.source, v.id) })),
       snoozeUntil: s.snoozeUntil, allowedVisit: this.#capabilities.browser && canVisit(s, now, true),
       attempts: s.attempts.filter((a) => a.at > now - DAY).length,
     };
@@ -247,13 +249,18 @@ export class TideService {
 
   async #ask(lead, signal) {
     let { text, topic } = lead;
+    let generated = false;
     if (this.#state.policy.model && this.#capabilities.model) {
       const line = await this.ask(topic, signal, undefined, lead.follow, lead.subject, lead.angle).catch(() => "");
       if (line && (!topicOf(line) || topicOf(line) === topic) &&
-          !this.#state.messages.some((m) => m.text.endsWith(line))) text = lead.prefix + line;
+          !this.#state.messages.some((m) => m.text.endsWith(line))) {
+        text = lead.prefix + line;
+        generated = true;
+      }
     }
     signal.throwIfAborted();
-    await this.#deliver(text, { topic }, signal);
+    const origin = (lead.follow ? "follow" : "desk") + (generated ? "Model" : "Rule");
+    await this.#deliver(text, { topic, origin }, signal);
   }
 
   async #deliver(text, details, signal) {
@@ -323,7 +330,7 @@ export class TideService {
     await this.#edit((next, now) => {
       if (reply.snoozeUntil) next.snoozeUntil = reply.snoozeUntil;
       if (!answer && !fixed && s.policy.model) log(next, now, "这次使用了本地简短回应");
-      append(next, now, "fish", answer || reply.text, reply);
+      append(next, now, "fish", answer || reply.text, { ...reply, origin: answer ? "chatModel" : "chatRule" });
     }, signal);
   }
 

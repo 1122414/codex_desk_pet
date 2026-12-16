@@ -152,6 +152,12 @@ test("the local model can pick only one known candidate or supply plain text", a
   assert.equal(await composeQuestion("nature", signal, async () => "喜欢哪种海？"), "喜欢哪种海？");
   assert.equal(acceptableLine("已看到你在做什么"), "");
   assert.equal(acceptableLine("我最近也在研究新的动画技术。"), "");
+  for (const line of ["我最近也在尝试用代码做动画，有没有什么有趣的点子可以分享？",
+    "最近也在尝试用代码做动画。", "我也正在画这个！", "咱们以前一起给它配过音。", "大肥鱼前几天也试过。"]) {
+    assert.equal(acceptableLine(line), "");
+  }
+  assert.equal(acceptableLine("我有点好奇，第一帧会是什么样？"), "我有点好奇，第一帧会是什么样？");
+  assert.equal(acceptableLine("要不要先让水面动起来？"), "要不要先让水面动起来？");
   assert.equal(acceptableLine("上一次你看了什么？"), "上一次你看了什么？");
   assert.equal(await composeQuestion("nature", signal, async () => "你昨天看过哪些鲸鱼？"), "");
   assert.equal(acceptableLine("<think>"), "");
