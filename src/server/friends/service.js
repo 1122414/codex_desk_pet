@@ -6,6 +6,7 @@ import { videoLink } from "../tide/videos.js";
 import { TOPICS } from "../tide/curiosity.js";
 
 const inspirations = { star: "space", whale: "nature", sail: "design", light: "animation", none: null };
+const motifs = { star: "星空", whale: "鲸鱼", sail: "帆船", light: "灯塔" };
 const counter = (n) => Number.isSafeInteger(n) && n >= 0 && n <= 0xffffffff;
 const line = (s, n) => typeof s === "string" && s.length > 0 && s.length <= n && !/[\p{Cc}\p{Cf}]/u.test(s);
 
@@ -90,6 +91,19 @@ export class Friendship {
     return !this.#life.signal.aborted && this.peer.mode() === "social" && this.tide?.friendsAllowed();
   }
 
+  async #available() {
+    if (!this.#eligible()) return null;
+    const pulse = await this.peer.request({ op: "pulse" }, this.#life.signal);
+    return this.#eligible() && pulse?.social === true && pulse.available === true ? pulse : null;
+  }
+
+  async #contact(role, eventId, text) {
+    if (!this.qq.canShare(role) || !await this.#available()) return;
+    if (await this.tide.reserveContact(this.#life.signal) && this.#eligible()) {
+      await this.qq.share(role, eventId, text).catch(() => {});
+    }
+  }
+
   async #board() {
     const devices = this.hub.listDevices().filter(d => d.connected && d.compatibility?.compatible &&
       d.transports.includes("usb"));
@@ -104,9 +118,8 @@ export class Friendship {
 
   async check() {
     const signal = this.#life.signal;
-    if (!this.#eligible()) { this.#recent = null; return; }
-    const pulse = await this.peer.request({ op: "pulse" }, signal);
-    if (!this.#eligible() || pulse?.social !== true || pulse.available !== true) { this.#recent = null; return; }
+    const pulse = await this.#available();
+    if (!pulse) { this.#recent = null; return; }
     const current = await this.#board();
     const now = this.now();
     const change = independentChange(this.#recent, current);
@@ -116,7 +129,7 @@ export class Friendship {
     if (fresh) this.#release = release.id;
     if (!this.#eligible()) return;
     if (fresh) {
-      await this.qq.share("buddy", release.id, "我刚看到订阅里有个新版本，想把这条留给你。\n" + release.url).catch(() => {});
+      await this.#contact("buddy", release.id, "我刚看到订阅里有个新版本，想把这条留给你。\n" + release.url);
     }
     const event = change ?? (fresh ? release : null);
     if (!event || !this.#eligible() || !this.book.claim(event.id, "encounters", now, 48)) return;
@@ -128,6 +141,12 @@ export class Friendship {
     if (current?.status.lifeInspiration === true && reply.keep !== "none" && this.#eligible()) {
       await this.hub.offerInspiration(current.device, current.status.lifeArt, reply.keep).catch(() => {});
     }
+    const speaker = ["boat", "game"].includes(event.event) ? "buddy" : "fish";
+    const idea = reply.share?.idea;
+    if (reply.share?.role === speaker && typeof idea === "string" && Object.hasOwn(motifs, idea)) {
+      const other = speaker === "fish" ? "浊蒂" : "大肥鱼";
+      await this.#contact(speaker, event.id, "我刚和" + other + "聊到了" + motifs[idea] + "，也想跟你说说。");
+    }
   }
 
   async respond({ role, text, id, turns, signal }) {
@@ -136,6 +155,12 @@ export class Friendship {
     const linked = this.peer.mode() !== "off";
     let world = linked && fish && this.#recent && this.now() - this.#recent.at < 150_000 ? boardView(this.#recent.status) : null;
     const past = fish && this.peer.mode() !== "off" ? this.#notes().slice(-3).map(m => m.note) : [];
+    if (fish && text === "我的近况") {
+      const topics = linked ? this.tide.todayTopics().filter(id => Object.hasOwn(TOPICS, id)) : [];
+      if (!topics.length) return { text: "我今天还没有足够的线索，不想猜错你在忙什么。" };
+      return { text: "今天的活动里有些跟" + topics.map(id => TOPICS[id].label).join("、") +
+        "有关。我只看得到摘要，你手头具体在做什么，我还不知道。" };
+    }
     if (fish && text === "近况") {
       if (!world && linked && this.tide?.friendsAllowed()) world = boardView((await this.#board())?.status);
       if (world) return { text: "我" + (world.activity ? "正在" + world.activity : "在海边的小屋里") +
@@ -155,7 +180,7 @@ export class Friendship {
   async video(video) {
     if (!this.acceptsVideo(video) || !Object.hasOwn(TOPICS, video?.topic)) return false;
     const url = videoLink(video.source, video.id);
-    if (!url) return false;
+    if (!url || !await this.#available() || !this.acceptsVideo(video)) return false;
     const seen = video.seconds > 0 ? "我看了一小段" : "我刚翻到一条";
     return this.qq.share("fish", url, seen + "关于" + TOPICS[video.topic].label + "的视频，想给你看看。\n" + url);
   }

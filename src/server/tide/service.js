@@ -109,6 +109,23 @@ export class TideService {
     return !this.#quiet() && this.#state.snoozeUntil <= this.now();
   }
 
+  // Only the existing public topic vocabulary may leave the local activity summary.
+  todayTopics() {
+    if (this.#failure || this.#stopped || this.#state.policy.paused || this.#journal.status !== "ready" ||
+        this.now() - this.#journal.updatedAt > 8 * MIN) return [];
+    return this.#interests().filter(item => item.score > 0 && item.signals.includes("今天的活动"))
+      .slice(0, 2).map(item => item.id);
+  }
+
+  // A private moment can happen even while the user has turned off notifications.
+  // Reaching out to the user requires a place in the same calendar as other nudges.
+  async reserveContact(signal) {
+    return this.#edit((s, now) => {
+      if (this.#reason(true) !== "ready" || now < this.#busyUntil) return false;
+      s.sent.push(now);
+    }, signal);
+  }
+
   #interests(friendTopic = null) {
     const recent = this.#recent?.until > this.now() ? this.#recent.topic : null;
     return rankInterests(this.#state, this.#journal, recent, this.now(), friendTopic);
@@ -240,7 +257,8 @@ export class TideService {
     const now = this.now();
     const canSpeak = this.#reason() === "ready";
     const lead = canSpeak && question(s, this.#interests(), now, this.#journal);
-    const unsent = canSpeak && s.finds.findLast((v) => canShare(s, v, now));
+    const unsent = (canSpeak || this.#reason(true) === "ready") && s.finds.findLast((v) =>
+      canShare(s, v, now) && (canSpeak || this.friendship?.acceptsVideo(v)));
     if (lead) {
       this.#launch("thinking", (signal) => this.#ask(lead, signal));
     } else if (unsent) {

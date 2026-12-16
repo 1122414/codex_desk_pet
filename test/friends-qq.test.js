@@ -156,6 +156,35 @@ test("two unanswered shares pause just that QQ account across restarts until the
   assert.equal(g.qq.canShare("buddy"), true);
 });
 
+test("after the gateway's retry window only transient outages reconnect and a withdrawn role stays down", async t => {
+  const dir = temporary(t);
+  bind(dir, "fish", fish);
+  bind(dir, "buddy", buddy);
+  const book = new Book(dir);
+  let now = 1_812_345_678_000;
+  const starts = [];
+  const qq = new QQChannel({ dir, book, now: () => now, reply: () => assert.fail(),
+    bot: ({ appId }) => ({ on() {}, stop() {}, async start() {
+      starts.push(appId);
+      throw Object.assign(Error(), { code: appId === fish.appId ? "GATEWAY_RETRY_EXHAUSTED" : "GATEWAY_FATAL_CLOSE" });
+    } }) });
+  t.after(() => { qq.close(); book.close(); });
+  qq.refresh();
+  await Promise.resolve();
+  now += 59_999;
+  qq.refresh();
+  assert.deepEqual(starts, [fish.appId, buddy.appId]);
+  now++;
+  for (let i = 0; i < 20; i++) qq.refresh();
+  await Promise.resolve();
+  now += 299_999;
+  qq.refresh();
+  unlinkSync(join(dir, "fish.qq"));
+  now += DAY;
+  qq.refresh();
+  assert.deepEqual(starts, [fish.appId, buddy.appId, fish.appId]);
+});
+
 test("unlink during a pending reply drops the result and stops the gateway", async (t) => {
   const task = Promise.withResolvers();
   const f = fixture(t, () => task.promise);

@@ -28,6 +28,7 @@ test("Tencent SDK handshake, owner C2C, rich media upload and unsolicited push u
   bind(dir, "fish", { appId: "123456", appSecret: "only-for-loopback", owner });
   const book = new Book(dir);
   const messages = [], files = [], routes = [];
+  let tokenFetches = 0, now = Date.now() - 60_000;
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, "http://localhost");
     routes.push(pathname);
@@ -35,7 +36,10 @@ test("Tencent SDK handshake, owner C2C, rich media upload and unsolicited push u
     for await (const chunk of req) raw += chunk;
     const payload = raw ? JSON.parse(raw) : {};
     res.setHeader("content-type", "application/json");
-    if (pathname === "/app/getAppAccessToken") return res.end(JSON.stringify({ access_token: "local", expires_in: 7200 }));
+    if (pathname === "/app/getAppAccessToken") {
+      if (++tokenFetches === 1) return res.writeHead(503).end("{}");
+      return res.end(JSON.stringify({ access_token: "local", expires_in: 7200 }));
+    }
     if (pathname === "/gateway") return res.end(JSON.stringify({ url: "ws://127.0.0.1:" + server.address().port }));
     if (pathname === "/v2/users/" + owner + "/files") {
       files.push(payload);
@@ -72,12 +76,19 @@ test("Tencent SDK handshake, owner C2C, rich media upload and unsolicited push u
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const baseUrl = "http://127.0.0.1:" + server.address().port;
-  let answers = 0;
-  channel = new QQChannel({ dir, book,
-    bot: opts => new QQBot({ ...opts, baseUrl, tokenBaseUrl: baseUrl, reconnect: { maxAttempts: 0 } }),
+  let answers = 0, sdk;
+  channel = new QQChannel({ dir, book, now: () => now,
+    bot: opts => (sdk = new QQBot({ ...opts, baseUrl, tokenBaseUrl: baseUrl, reconnect: { maxAttempts: 0 } })),
     reply: async () => { answers++; return { text: "你好呀" }; } });
   channel.refresh();
+  await until(() => tokenFetches === 1 && sdk.connectionState === "disconnected");
+  assert.equal(channel.connected("fish"), false);
+  for (let i = 0; i < 60; i++) channel.refresh();
+  assert.equal(tokenFetches, 1);
+  now += 60_000;
+  channel.refresh();
   await until(() => channel.connected("fish"));
+  assert.equal(tokenFetches, 2);
   const dm = (id, content, user_openid = owner) =>
     frame("C2C_MESSAGE_CREATE", { id, author: { user_openid }, content, timestamp: new Date().toISOString() });
   dm("forbidden", "陌生人", "foreign-user");

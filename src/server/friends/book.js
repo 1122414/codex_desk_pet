@@ -37,13 +37,16 @@ export class Book {
     this.db.prepare("INSERT OR REPLACE INTO notes(key,value) VALUES(?,?)").run(key, JSON.stringify(value));
   }
 
+  used(kind, since) {
+    return this.db.prepare("SELECT count(*) AS n FROM claims WHERE kind=? AND at>?").get(kind, since).n;
+  }
+
   // Commit before invoking a model, opening an upload or sending a message. No retry on ambiguous completion.
   claim(id, kind, now, max, span = DAY) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare("DELETE FROM claims WHERE at <= ?").run(now - 2 * DAY);
-      const count = this.db.prepare("SELECT count(*) AS n FROM claims WHERE kind=? AND at>?").get(kind, now - span);
-      const ok = count.n < max &&
+      const ok = this.used(kind, now - span) < max &&
         this.db.prepare("INSERT OR IGNORE INTO claims VALUES(?,?,?)").run(id, kind, now).changes === 1;
       this.db.exec("COMMIT");
       return ok;

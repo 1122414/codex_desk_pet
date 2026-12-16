@@ -3,11 +3,18 @@ import { join, dirname } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { LINK_HOME, Lobuddy, permit } from "../src/server/friends/lobuddy.js";
 import { Book, digest } from "../src/server/friends/book.js";
+import { configureActivity } from "./friends-policy.mjs";
 import { account, createPrivateFile, FRIENDS_HOME, privateDirectory } from "../src/server/friends/private-files.js";
 
-const [op = "status"] = process.argv.slice(2);
+const [op = "status", ...names] = process.argv.slice(2);
+const policy = ["permissions", "pause", "resume", "allow", "deny"].includes(op);
 const target = join(LINK_HOME, "permit");
 async function main() {
+  if (policy) {
+    for (const line of await configureActivity(op, names)) console.log(line);
+    return;
+  }
+  if (names.length) throw Error("多余参数");
   const current = permit();
   if (op === "status") {
     const pulse = current && await new Lobuddy().request({ op: "pulse" });
@@ -39,7 +46,7 @@ async function main() {
     return;
   }
   if (!["direct", "social"].includes(op)) {
-    console.error("用法  npm run friends -- status|direct|social|off");
+    console.error("用法  npm run friends -- status|direct|social|off|permissions|pause|resume|allow|deny");
     process.exitCode = 2;
     return;
   }
@@ -57,6 +64,7 @@ async function main() {
   console.log(op === "social" ? "两人可以自主交流，每滚动 24 小时合计最多 4 次模型请求。" : "只允许 QQ 主人主动私聊。");
 }
 main().catch(() => {
-  console.error("操作未完成。请确认 Lobuddy 的本机存档和配对目录可用，现有配置不会被强制覆盖。");
+  console.error(policy ? "未确认权限变更。请检查本机 Bridge 和 permissions，标题依赖 sites，片源、片段和应用依赖 browser。" :
+    "操作未完成。请确认参数、Lobuddy 本机存档和配对目录可用。");
   process.exitCode = 1;
 });

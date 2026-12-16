@@ -1,6 +1,6 @@
 import { QQBot } from "@tencent-connect/qqbot-nodejs";
 import { readFileSync } from "node:fs";
-import { digest } from "./book.js";
+import { DAY, digest } from "./book.js";
 import { account, ROLES } from "./private-files.js";
 
 const stickers = Object.freeze({
@@ -23,6 +23,11 @@ function accepts(msg, owner, now) {
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(msg.content);
 }
 
+function temporaryDisconnect(error) {
+  return error?.code === "GATEWAY_RETRY_EXHAUSTED" ||
+    /^Network error getting access_token:|^Token fetch failed: HTTP (?:429|5\d\d)\b/.test(error?.message);
+}
+
 export class QQChannel {
   #peers = new Map();
   #closed = false;
@@ -40,27 +45,45 @@ export class QQChannel {
     ROLES.forEach((role, i) => {
       const config = collision ? null : accounts[i];
       const current = this.#peers.get(role);
-      if (config && current?.key === digest(config)) return;
+      if (config && current?.key === digest(config) && !process.env.QQBOT_DEBUG) {
+        if (current.reconnectAt <= this.now()) this.#connect(current);
+        return;
+      }
       if (current) this.#stop(role, current);
       if (!config || process.env.QQBOT_DEBUG) return;
       const bot = this.bot({ appId: config.appId, appSecret: config.appSecret,
         markdownSupport: false, reconnect: { maxAttempts: 5 } });
-      const peer = { bot, role, key: digest(config), owner: config.owner, ready: false, turns: [],
+      const peer = { bot, role, key: digest(config), owner: config.owner, ready: false, turns: [], failures: 0,
         identity: digest(role, config.appId, config.owner), active: null, abort: new AbortController() };
       this.#peers.set(role, peer);
       const status = ready => {
         if (this.#peers.get(role) !== peer) return;
         peer.ready = ready;
+        if (ready) peer.failures = 0;
         this.#publish();
       };
       bot.on("ready", () => status(true));
       bot.on("resumed", () => status(true));
       bot.on("disconnected", () => status(false));
       bot.on("message", (_, msg) => this.#receive(peer, msg).catch(() => {}));
-      // start() owns the whole socket lifetime. Do not block service startup or respawn a failed login.
-      void bot.start(peer.abort.signal).catch(() => status(false));
+      this.#connect(peer);
     });
     if (this.#peers.size && this.now() - this.#published >= 60_000) this.#publish();
+  }
+
+  // The SDK owns short outages. A Mac can remain offline longer than its whole retry window.
+  // Only restart the transport. Never resubmit an inbound message, upload, model request or post.
+  #connect(peer) {
+    peer.reconnectAt = Infinity;
+    void peer.bot.start(peer.abort.signal).catch(error => {
+      if (this.#peers.get(peer.role) !== peer) return;
+      peer.ready = false;
+      if (temporaryDisconnect(error)) {
+        const minutes = [1, 5, 15, 60][Math.min(3, peer.failures++)];
+        peer.reconnectAt = this.now() + minutes * 60_000;
+      }
+      this.#publish();
+    });
   }
 
   #publish() {
@@ -122,7 +145,9 @@ export class QQChannel {
       peer.turns = [];
       return send("这次 QQ 对话的上下文清空了。");
     }
-    if (text === "帮助") return send("可以直接聊天。发「表情 小船」试试，也可以说「近况」「开启分享」「关闭分享」或「清空对话」。");
+    if (text === "帮助") return send((peer.role === "fish" ? "我是大肥鱼。" : "我是浊蒂。") +
+      "可以直接聊天。发「表情 小船」试试，也可以说「近况」「开启分享」「关闭分享」或「清空对话」。" +
+      (peer.role === "fish" ? "想知道我在你的日常里注意到了什么，可以问「我的近况」。" : ""));
     if (/^表情(?:\s|$)/.test(text)) {
       const name = text.slice(2).trim();
       return Object.hasOwn(stickers, name) ? send("", name) : send("选一个吧，" + Object.keys(stickers).join("、"));
@@ -147,7 +172,8 @@ export class QQChannel {
   canShare(role) {
     const peer = this.#peers.get(role);
     return !!peer && this.#live(peer) && !peer.active && this.book.get("share:" + peer.identity) === true &&
-      (this.book.get("unanswered:" + peer.identity) ?? 0) < 2;
+      (this.book.get("unanswered:" + peer.identity) ?? 0) < 2 &&
+      this.book.used("posts:" + role, this.now() - DAY) === 0;
   }
 
   async share(role, eventId, text) {
