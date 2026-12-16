@@ -22,6 +22,14 @@ T3. Distinguish a successful public list response, a valid MP4 prefix, advancing
 
 In `9219c1c` the Blender clip path filters out long lectures and checks the declared MP4 index against the byte budget before fetching a second range. `src/server/tide/browser.js` samples at most five frames and retains the clearest one, using a labelled poster if needed. Reproduced once with actual metadata and verified with a short public Blender video and repeated NASA checks. Both reached five seconds. The Bilibili path only supports list entries and covers. No playback should be inferred from a thumbnail.
 
+## Friends and QQ
+
+T4. A legacy inbox with two unread notices suppresses further prompts. An owner who stays in QQ never clears that count. Use independent opt-in and unanswered counters per QQ identity, keep the cooldown and service-level budgets, and relay only new public material. Check `test/friends-service.test.js` and `test/friends-qq.test.js` with the inbox closed, a second role, withdrawal and restart. Offline checks passed repeatedly.
+
+T5. A mock bot accepted an empty logger. The actual Tencent SDK 1.1.0 called a missing method before completing the handshake. Omit the option to retain the SDK's silent logger. `test/friends-sdk.test.js` drives token, gateway, C2C, image upload, reply and proactive requests on loopback. Verify the actual gateway separately with `npm run friends -- status`. Both authenticated connections and one isolated live model reply were observed. Neither proves delivery to a phone. Avoid token and message logging.
+
+T6. A gallery index can increase without reading. Require a fresh adjacent change in a lifetime counter on the same board, or in the game count on the same diary page. Use `lifeRead` for completed reading pages, never `lifePage`. Treat the first snapshot, new pictures and replies as ineligible. A matched run in `firmware/test_native/main.cpp` changed the next picture's pixels in 64 pairs using a whale suggestion. See [the matched-input method](life-storage.md#testing-the-effect-of-a-memory). The native DSH bridge and the packaged service completed a two-turn encounter against a local fixture. A simulated 503 plus duplicate caused one direct request. The board's older firmware does not receive suggestions.
+
 ## Checks and limits
 
 - `npm run test:tide -- --native --live` uses synthetic activity, the installed local model, an offscreen WKWebView and a separate Chrome process. Inspect the printed seconds, the card and its message origin. A successful navigation alone cannot establish playback.

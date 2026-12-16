@@ -46,7 +46,8 @@ test("standalone agent provisioning is encrypted USB-only and projects no creden
   const device = new DeviceSession({ role: "device", transport: transports.right, deviceId: "tab5-agent", secret,
     commandHandler: async (command) => {
       received.push(command);
-      if (command.command === "agent.status") return { lifeSaved: true, lifePose: 3, lifeRoom: -2,
+      if (command.command === "life.inspire") return { accepted: true };
+      if (command.command === "agent.status") return { lifeSaved: true, lifePose: 3, lifeRoom: -2, lifeRead: 12, lifeInspiration: true,
         lifeActivity: "画画", lifeStoreError: 0, lifeCommitted: 8, lifeDmaBlock: 9836,
         lifeBackup: 42, lifeBoats: 1, lifeFold: 23, lifeGames: 2, lifePairs: 3,
         lifePanel: { seed: 22, motif: 2, palette: 1, stars: 0, finished: 1800000000, secret: "strip" },
@@ -64,10 +65,18 @@ test("standalone agent provisioning is encrypted USB-only and projects no creden
   assert.equal(wire.join("\n").includes("test-speech-secret"), false);
   assert.deepEqual(await hub.standaloneAgentCommand("tab5-agent", "agent.status"),
     { lifeSaved: true, lifePose: 3, lifeActivity: "画画", lifeStoreError: 0, lifeCommitted: 8, lifeDmaBlock: 9836,
+      lifeRead: 12, lifeInspiration: true,
       lifeBackup: 42, lifeBoats: 1, lifeFold: 23, lifeGames: 2, lifePairs: 3,
       lifePanel: { seed: 22, motif: 2, palette: 1, stars: 0, finished: 1800000000 } });
+  assert.equal(await hub.offerInspiration("tab5-agent", 1, "whale"), true);
+  assert.equal(received.at(-1).idea, "whale");
+  assert.equal(wire.join("\n").includes("whale"), false);
+  assert.equal(await hub.offerInspiration("tab5-agent", 1, "anything"), false);
+  assert.equal(await hub.offerInspiration("tab5-agent", -1, "star"), false);
+  await assert.rejects(() => hub.standaloneAgentCommand("tab5-agent", "life.inspire"), /无效/);
   device.close();
   await assert.rejects(() => hub.standaloneAgentCommand("tab5-agent", "agent.status"), /USB/);
+  assert.equal(await hub.offerInspiration("tab5-agent", 1, "star"), false);
 });
 
 test("device assistant hides all Codex completions before applying notification limits", () => {

@@ -11,6 +11,8 @@ import { DeepSeekConversation } from "./deepseek-conversation.js";
 import { DeskStore } from "./desk-store.js";
 import { DeskHttpServer } from "./http-server.js";
 import { TideService } from "./tide/service.js";
+import { hasBrowser } from "./tide/browser.js";
+import { Friendship } from "./friends/service.js";
 import { HookApprovalBroker } from "./hook-approval-broker.js";
 import { HookTokenRepository } from "./hook-token-repository.js";
 import { FocusRepository } from "./focus-repository.js";
@@ -393,14 +395,24 @@ bleManager.on("detached", ({ id, reason }) => {
 await bleManager.start();
 
 let tide = null;
+let friendship = null;
 if (mode !== "mock") {
-  const inbox = new TideService({ store });
+  const inbox = new TideService({ store, capabilities: async () => ({ model: false, browser: await hasBrowser() }) });
   try {
     await inbox.start();
     tide = inbox;
   } catch {
     await inbox.close();
     console.warn("本机信箱未启动，已保留原文件");
+  }
+  if (tide) {
+    try {
+      friendship = new Friendship({ hub: deviceHub, tide });
+      tide.friendship = friendship;
+      friendship.start();
+    } catch {
+      console.warn("好友联动未启动，请检查本机目录权限和 Node 版本");
+    }
   }
 }
 const server = new DeskHttpServer({
@@ -433,6 +445,7 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
+  await friendship?.close();
   await tide?.close();
   hookApprovalBroker.close();
   await voiceAgent.close();

@@ -205,10 +205,17 @@ Bridge 只接受已知的活动、画名、诗句、事件和有限数值，按�
 | `lifeReady`、`lifeVisible`、`lifeFrames`、`lifeDecodeErrors` | 房间初始化、最近是否显示房间、成功绘制次数和背景解码错误次数。打开册页时可暂停重画。计数不能证明屏幕已显示。 |
 | `lifeActivity`、`lifeHour`、`lifePose`、`lifeX`、`lifeY` | 当前活动、本地小时（24 表示时间未知）、最近的姿势与脚底坐标。 |
 | `lifeRoom`、`lifeView`、`lifePage`、`lifeAway` | 场景号 0 至 3 分别为白天、夜晚、画室、阁楼。视图号 0 至 5 分别为房间、手记、画册、长卷、事件、纸船。页码从 0 开始。独自参观其他房间时 `lifeAway` 为真。 |
+| `lifeRead`、`lifeInspiration` | 可选的累计阅读页数和是否支持画作建议。`lifePage` 是界面下标，只用于展示。旧固件没有新字段时只观察原有的纸船和贝壳局数。 |
 | `lifeArt`、`lifeRows`、`lifeDays`、`lifeSelections`、`lifePanel` | 总作品数、当前草稿行数、累计有记录的日期数、累计入选数。可选的 `lifePanel` 仅含当前卷首幅的种子、题材、色板、星光标记和完成时间。 |
 | `lifeClock`、`lifeTimer`、`lifeBoats`、`lifeFold`、`lifePairs`、`lifeGames` | 小钟分钟数、倒计时剩余秒数、已完成的纸船总数、当前折船秒数、当前已配对数和最近一页完成的贝壳局数。 |
 | `lifeGeneration`、`lifeCommitted`、`lifeBackup` | 最近尝试写入的版本、已回读确认的版本、本次开机迁移时已核对的旧存档版本。普通重启的备份计数为 0。 |
 | `lifeSaved`、`lifeExported`、`lifeSeries`、`lifeStoreError`、`lifeDmaBlock` | 最近存档点与位图是否写齐、已检查的作品和长卷序号、存储错误枚举、当前最大连续内部 DMA 块字节数。错误 0 表示正常，其他值见 [LifeStore](../firmware/src/life_store.hpp)。 |
+
+### 画作建议
+
+仅当单台已配对设备通过加密 USB 宣告 `lifeInspiration: true` 且两人都已回应时，Bridge 才能在该通道尝试一次 `life.inspire`。载荷只有 `command`、`commandId`、`after`（刚读到的 `lifeArt`，uint32）及 `idea`（`star`、`whale`、`sail` 或 `light`）。无公开 HTTP 转发入口。未知值、额外字段和其他传输方式会被拒绝。
+
+返回 `accepted`。已有建议、作品数变化、尚无成品、已有草稿或睡觉时都可拒绝，不重试。建议仅在内存中影响下一幅新画，长卷选题约束仍然生效。重启清掉待用建议，沿用原有 LIF3 存档。作画、展示、回复和回执均不能再发起交流。
 
 ## 语音、视觉与主动关怀
 

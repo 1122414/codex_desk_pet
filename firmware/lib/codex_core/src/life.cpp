@@ -201,6 +201,7 @@ const char* World::bubble() const {
 
 void World::begin(Time time, std::uint32_t entropy) {
   time_ = time;
+  inspiration_ = Inspiration::None;
   if (!memory_.random) memory_.random = entropy ? entropy : 1;
   if (!memory_.journal.days && memory_.completed) {
     // Reconstruct only dated works actually retained by LIF1.
@@ -217,11 +218,22 @@ bool World::inStudio() const {
   return action_ == A::Sketch || action_ == A::Exhibit || action_ == A::Build || action_ == A::Fold;
 }
 
+bool World::inspire(std::uint32_t after, Inspiration idea) {
+  if (idea <= Inspiration::None || idea > Inspiration::Beacon || inspiration_ != Inspiration::None ||
+      !after || after != memory_.completed || memory_.draft.seed || sleeping()) return false;
+  // A suggestion can wait for one sketch without waking her or changing the saved LIF3 layout.
+  inspiration_ = idea;
+  return true;
+}
+
 Motif World::chooseMotif() {
   if (!memory_.completed) return Motif::Whale;
   const auto& diary = memory_.journal;
   const unsigned pending = time_.local() / 86400 > diary.selected_day ? diary.selections % 3 : 0;
-  const auto start = static_cast<unsigned>(memory_.latest()->motif) + 1 + roll() % 2;
+  auto start = static_cast<unsigned>(memory_.latest()->motif) + 1 + roll() % 2;
+  if (inspiration_ == Inspiration::Whale) start = static_cast<unsigned>(Motif::Whale);
+  if (inspiration_ == Inspiration::Sail) start = static_cast<unsigned>(Motif::Sail);
+  if (inspiration_ == Inspiration::Beacon) start = static_cast<unsigned>(Motif::Beacon);
   for (unsigned i = 0; i < 3; ++i) {
     const auto candidate = static_cast<Motif>((start + i) % 3);
     bool used = false;
@@ -263,7 +275,9 @@ void World::enter(A next) {
         const auto favorite = memory_.journal.favoritePalette();
         draft.palette = time_.known() && time_.hour() >= 19 ? 2 :
             favorite >= 0 && roll() % 3 == 0 ? static_cast<unsigned>(favorite) : roll() % 4;
-        draft.stars = memory_.music || draft.palette == 2 || memory_.past.pending_star;
+        draft.stars = memory_.music || draft.palette == 2 || memory_.past.pending_star ||
+                      inspiration_ == Inspiration::Star;
+        inspiration_ = Inspiration::None;
         memory_.past.pending_star = 0;
         memory_.music = 0;
         memory_.started_day = time_.local() / 86400;

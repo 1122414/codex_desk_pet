@@ -82,13 +82,17 @@ export function learnFromDay(memory, page, now) {
   if (names.length) memory.days.push({ day, at: page.updatedAt, topics: names });
 }
 
-export function rankInterests(state, page, recent, now) {
+export function rankInterests(state, page, recent, now, friendTopic = null) {
   const { topics } = observe(page);
   const index = Math.floor(now / DAY);
   const keys = Object.keys(TOPICS);
   return keys.map((id, position) => {
     const signals = [];
     let score = 0;
+    if (friendTopic === id) {
+      signals.push("和浊蒂聊过");
+      score += 2.5;
+    }
     const days = state.days.filter((d) => d.topics.includes(id) && d.at > now - 14 * DAY && d.day !== localDay(now)).length;
     if (topics[id]) {
       signals.push("今天的活动");
@@ -149,12 +153,12 @@ export function sharedInterest(state, video, page, now) {
   return "";
 }
 
-export function attention(state, now) {
+export function attention(state, now, separateInbox = false) {
   const { policy, messages } = state;
   if (!policy.proactive) return "off";
   if (state.snoozeUntil > now) return "snooze";
   const sent = messages.filter((m) => m.proactive);
-  if (sent.filter((m) => m.at > state.readAt).length >= 2) return "unread";
+  if (!separateInbox && sent.filter((m) => m.at > state.readAt).length >= 2) return "unread";
   const deliveries = state.sent ?? sent.map((m) => m.at);
   if (deliveries.filter((at) => at > now - DAY).length >= policy.dailyLimit) return "limit";
   if (deliveries.at(-1) > now - policy.cooldown * MINUTE) return "cooldown";

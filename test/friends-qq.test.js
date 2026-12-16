@@ -135,6 +135,27 @@ test("proactive delivery needs opt-in, consumes a rolling slot and never imperso
   assert.equal(await f.qq.share("fish", "b", "小船"), false);
 });
 
+test("two unanswered shares pause just that QQ account across restarts until the owner replies", async (t) => {
+  const f = fixture(t);
+  await f.msg("opt-in", "开启分享");
+  await f.msg("opt-in", "开启分享", buddy);
+  assert.equal(await f.qq.share("fish", "a", "纸船"), true);
+  f.advance(DAY);
+  assert.equal(await f.qq.share("fish", "b", "星光"), true);
+  f.close();
+  const g = fixture(t, undefined, f.dir);
+  g.advance(2 * DAY);
+  assert.equal(g.qq.canShare("fish"), false);
+  assert.equal(g.qq.canShare("buddy"), true);
+  await g.msg("foreign", "打招呼", fish, { senderId: "unknown" });
+  assert.equal(await g.qq.share("fish", "c", "海边"), false);
+  await g.msg("reply", "帮助");
+  assert.equal(await g.qq.share("fish", "c", "海边"), true);
+  chmodSync(join(f.dir, "fish.qq"), 0o644);
+  assert.equal(g.qq.canShare("fish"), false);
+  assert.equal(g.qq.canShare("buddy"), true);
+});
+
 test("unlink during a pending reply drops the result and stops the gateway", async (t) => {
   const task = Promise.withResolvers();
   const f = fixture(t, () => task.promise);

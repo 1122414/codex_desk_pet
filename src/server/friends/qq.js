@@ -26,6 +26,7 @@ function accepts(msg, owner, now) {
 export class QQChannel {
   #peers = new Map();
   #closed = false;
+  #published = 0;
   constructor({ dir, book, reply, now = Date.now, bot = (options) => new QQBot(options) }) {
     Object.assign(this, { dir, book, reply, now, bot });
   }
@@ -43,26 +44,43 @@ export class QQChannel {
       if (current) this.#stop(role, current);
       if (!config || process.env.QQBOT_DEBUG) return;
       const bot = this.bot({ appId: config.appId, appSecret: config.appSecret,
-        markdownSupport: false, reconnect: { maxAttempts: 5 }, logger: {} });
+        markdownSupport: false, reconnect: { maxAttempts: 5 } });
       const peer = { bot, role, key: digest(config), owner: config.owner, ready: false, turns: [],
         identity: digest(role, config.appId, config.owner), active: null, abort: new AbortController() };
       this.#peers.set(role, peer);
-      bot.on("ready", () => { peer.ready = true; });
-      bot.on("resumed", () => { peer.ready = true; });
-      bot.on("disconnected", () => { peer.ready = false; });
+      const status = ready => {
+        if (this.#peers.get(role) !== peer) return;
+        peer.ready = ready;
+        this.#publish();
+      };
+      bot.on("ready", () => status(true));
+      bot.on("resumed", () => status(true));
+      bot.on("disconnected", () => status(false));
       bot.on("message", (_, msg) => this.#receive(peer, msg).catch(() => {}));
       // start() owns the whole socket lifetime. Do not block service startup or respawn a failed login.
-      void bot.start(peer.abort.signal).catch(() => { peer.ready = false; });
+      void bot.start(peer.abort.signal).catch(() => status(false));
     });
+    if (this.#peers.size && this.now() - this.#published >= 60_000) this.#publish();
+  }
+
+  #publish() {
+    try {
+      const now = this.now();
+      const online = [...this.#peers.values()].filter(p => p.ready).map(p => p.identity);
+      this.book.set("presence", { at: now, online });
+      this.#published = now;
+    } catch { /* Local diagnostics must not interrupt gateway events. */ }
   }
 
   #live(peer) {
-    return !this.#closed && peer.ready && this.#peers.get(peer.role) === peer &&
-      digest(account(this.dir, peer.role)) === peer.key;
+    if (this.#closed || !peer.ready || this.#peers.get(peer.role) !== peer) return false;
+    try { return digest(account(this.dir, peer.role)) === peer.key; }
+    catch { return false; }
   }
 
   #stop(role, peer) {
     this.#peers.delete(role);
+    this.#publish();
     peer.abort.abort();
     peer.active?.abort();
     peer.bot.stop();
@@ -91,6 +109,7 @@ export class QQChannel {
     if (!accepts(msg, peer.owner, now) || !this.#live(peer)) return;
     const id = digest("qq", peer.identity, msg.messageId);
     if (!this.book.claim(id, "incoming:" + peer.identity, now, 16, 60_000)) return;
+    this.book.set("unanswered:" + peer.identity, 0);
     const text = msg.content.trim();
     const send = (line, sticker) => this.#send(peer, { text: line, sticker }, msg.messageId);
     const shareKey = "share:" + peer.identity;
@@ -125,10 +144,17 @@ export class QQChannel {
     } finally { peer.active = null; }
   }
 
+  canShare(role) {
+    const peer = this.#peers.get(role);
+    return !!peer && this.#live(peer) && !peer.active && this.book.get("share:" + peer.identity) === true &&
+      (this.book.get("unanswered:" + peer.identity) ?? 0) < 2;
+  }
+
   async share(role, eventId, text) {
     const peer = this.#peers.get(role);
-    if (!peer || !this.#live(peer) || peer.active || this.book.get("share:" + peer.identity) !== true ||
-        !this.book.claim(digest("post", role, eventId), "posts:" + role, this.now(), 1)) return false;
+    if (!this.canShare(role) || !this.book.claim(digest("post", role, eventId), "posts:" + role, this.now(), 1)) return false;
+    const key = "unanswered:" + peer.identity;
+    this.book.set(key, (this.book.get(key) ?? 0) + 1);
     const sent = await this.#send(peer, { text });
     if (sent && this.#live(peer)) peer.turns = [...peer.turns, { from: role, text: text.slice(0, 180) }].slice(-4);
     return sent;

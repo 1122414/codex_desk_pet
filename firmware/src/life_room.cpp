@@ -769,6 +769,8 @@ void LifeRoom::describe(JsonObject result) const {
   result["lifeSelections"] = journal.selections;
   result["lifeSeries"] = store_.series();
   result["lifePage"] = index_;
+  result["lifeRead"] = world_.memory().page;
+  result["lifeInspiration"] = true;
   const auto& past = world_.memory().past;
   result["lifeBoats"] = past.boats;
   result["lifeFold"] = past.folding_ms / 1000;

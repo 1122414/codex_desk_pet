@@ -63,6 +63,7 @@ export const MESSAGE_TYPES = Object.freeze([
 ]);
 
 export const DEVICE_COMMANDS = Object.freeze([
+  "life.inspire",
   "agent.configure",
   "agent.status",
   "agent.message",
@@ -345,6 +346,12 @@ function validateMissingRanges(ranges, totalBytes = MAX_RESOURCE_BYTES) {
 
 function validatePayload(type, payload) {
   if (type === "command") {
+    if (payload.command === "life.inspire" && (
+        !Number.isSafeInteger(payload.after) || payload.after < 0 || payload.after > 0xffffffff ||
+        !["star", "whale", "sail", "light"].includes(payload.idea) ||
+        Object.keys(payload).some((key) => !["command", "commandId", "after", "idea"].includes(key)))) {
+      throw new ProtocolError("Invalid painting inspiration");
+    }
     if (payload.command?.startsWith("agent.")) {
       try {
         const normalized = validateStandaloneAgentCommand(payload.command, payload);

@@ -810,6 +810,17 @@ export class DeviceHub extends EventEmitter {
     return { deviceId, transport: "usb" };
   }
 
+  // Internal only. The public standalone-agent API deliberately has no life.inspire command.
+  async offerInspiration(deviceId, after, idea) {
+    if (!Number.isSafeInteger(after) || after < 0 || after > 0xffffffff ||
+        !["star", "whale", "sail", "light"].includes(idea)) return false;
+    const session = [...this.#sessions].find((s) =>
+      s.ready && s.deviceId === deviceId && s.transport.kind === "usb");
+    if (!session) return false;
+    const result = await this.#requestDesktopCommand(session, deviceId, "life.inspire", { after, idea });
+    return result?.accepted === true;
+  }
+
   async standaloneAgentCommand(deviceId, command, args = {}) {
     const normalized = validateStandaloneAgentCommand(command, args);
     const session = [...this.#sessions].find((candidate) =>
@@ -825,12 +836,12 @@ export class DeviceHub extends EventEmitter {
     }
     if (Number.isSafeInteger(result.completedTurns) && result.completedTurns >= 0) safe.completedTurns = result.completedTurns;
     if (command === "agent.status") {
-      for (const name of ["lifeReady", "lifeSaved", "lifeVisible", "lifeAway"]) {
+      for (const name of ["lifeReady", "lifeSaved", "lifeVisible", "lifeAway", "lifeInspiration"]) {
         if (typeof result[name] === "boolean") safe[name] = result[name];
       }
       for (const name of ["lifeArt", "lifeExported", "lifeRows", "lifeGeneration", "lifeFrames",
         "lifeStoreError", "lifeCommitted", "lifeDmaBlock", "lifeDays", "lifeSelections", "lifeSeries", "lifePage",
-        "lifeBackup", "lifeBoats", "lifeFold", "lifePairs", "lifeGames",
+        "lifeBackup", "lifeBoats", "lifeFold", "lifePairs", "lifeGames", "lifeRead",
         "lifePose", "lifeRoom", "lifeView", "lifeClock", "lifeTimer", "lifeX", "lifeY", "lifeHour", "lifeDecodeErrors"]) {
         if (Number.isSafeInteger(result[name]) && result[name] >= 0 && result[name] <= 0xffffffff)
           safe[name] = result[name];

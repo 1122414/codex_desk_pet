@@ -20,6 +20,9 @@ class LifeRoom {
   bool drawPortrait(M5Canvas& canvas, int x, int y);
   void describe(JsonObject result) const;
   const life::World& world() const { return world_; }
+  bool inspire(std::uint32_t after, life::Inspiration idea) {
+    return available() && started_ && world_.inspire(after, idea);
+  }
   void callFailed(const String& detail) {
     error_ = detail;
     showHint(error_.c_str());

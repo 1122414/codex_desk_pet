@@ -58,6 +58,47 @@ void testUsbBackpressure() {
   expect(messages == 1 && !Serial.available(), "a partial line survives the poll budget");
 }
 
+void testFriendInspiration() {
+  using namespace codex::life;
+  constexpr Time morning{1797296400, 480};
+  unsigned changed = 0;
+  for (unsigned seed = 1; seed <= 64; ++seed) {
+    World solo;
+    solo.begin(morning, seed);
+    for (unsigned i = 0; i < 180 && !solo.memory().completed; ++i) solo.tick(1000, morning, false, false);
+    expect(solo.memory().completed == 1, "first independent painting is finished");
+    World met = solo;
+    expect(!met.inspire(2, Inspiration::Star) && !met.inspire(1, Inspiration::None),
+           "unknown or stale inspiration is rejected");
+    expect(met.inspire(1, Inspiration::Whale) && !met.inspire(1, Inspiration::Sail),
+           "one idea can wait without overwriting the first");
+    expect(met.action() == solo.action() && !met.memory().past.pending_star,
+           "accepting inspiration neither interrupts nor forges a signature");
+    solo.invite(Activity::Sketch);
+    met.invite(Activity::Sketch);
+    expect(!met.inspire(1, Inspiration::Star), "a draft cannot be overwritten");
+    for (unsigned i = 0; i < 40; ++i) {
+      solo.tick(1000, morning, false, false);
+      met.tick(1000, morning, false, false);
+    }
+    const auto& a = *solo.memory().latest();
+    const auto& b = *met.memory().latest();
+    expect(met.memory().completed == 2 && a.seed == b.seed && a.palette == b.palette &&
+           a.stars == b.stars && b.motif == Motif::Whale, "only the chosen subject changes");
+    Pixels first{}, second{};
+    paint(a, 32, first);
+    paint(b, 32, second);
+    changed += first != second;
+    expect(!met.inspire(1, Inspiration::Star) && met.inspire(2, Inspiration::Star),
+           "finishing closes the old request and makes room for another");
+    met.invite(Activity::Sketch);
+    expect(met.memory().draft.stars, "the next sky can remember a star");
+    solo.invite(Activity::Rest);
+    expect(!solo.inspire(2, Inspiration::Beacon), "never wake the resident");
+  }
+  expect(changed == 64, "64 matched inputs yield different pixels with a friend's whale idea");
+}
+
 void testLife() {
   using namespace codex::life;
   using A = Activity;
@@ -1076,6 +1117,7 @@ void testStressCycles() {
 int main() {
   testUsbBackpressure();
   testLife();
+  testFriendInspiration();
   testLifeStore();
   testLifeJournal();
   testShellGame();

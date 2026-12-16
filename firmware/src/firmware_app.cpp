@@ -379,6 +379,18 @@ bool FirmwareApp::handleDeviceCommand(
     const JsonObjectConst payload,
     JsonObject result,
     String& error) {
+  if (command == "life.inspire") {
+    if (strcmp(client.transportKind(), "usb") != 0) { error = "USB_REQUIRED"; return false; }
+    const String idea = payload["idea"] | "";
+    using I = life::Inspiration;
+    const I chosen = idea == "star" ? I::Star : idea == "whale" ? I::Whale :
+                     idea == "sail" ? I::Sail : idea == "light" ? I::Beacon : I::None;
+    if (!payload["after"].is<std::uint32_t>() || chosen == I::None || payload.size() != 4) {
+      error = "INVALID_INSPIRATION"; return false;
+    }
+    result["accepted"] = ui_.inspire(payload["after"].as<std::uint32_t>(), chosen);
+    return true;
+  }
   if (command.startsWith("agent.")) {
     if (strcmp(client.transportKind(), "usb") != 0) { error = "USB_REQUIRED"; return false; }
     if (command == "agent.configure") {

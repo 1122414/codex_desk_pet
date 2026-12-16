@@ -12,6 +12,7 @@ enum class Activity : std::uint8_t {
 };
 enum class Reaction : std::uint8_t { None, Wave, Ouch, Pout, Pat, Sleepy };
 enum class Motif : std::uint32_t { Whale, Sail, Beacon, Count };
+enum class Inspiration : std::uint8_t { None, Star, Whale, Sail, Beacon };
 
 constexpr int kSide = 32;
 constexpr unsigned kLayers = 4;
@@ -167,6 +168,7 @@ class World {
   void invite(Activity action);
   bool flip(unsigned index);
   bool sign(unsigned ago);
+  bool inspire(std::uint32_t after, Inspiration idea);
   void toggleTimer();
   const Memory& memory() const { return memory_; }
   Memory& storage() { return memory_; }
@@ -196,6 +198,7 @@ class World {
   void say(const char* line, unsigned duration = 4'500);
 
   Memory memory_{};
+  Inspiration inspiration_ = Inspiration::None;
   Time time_{};
   Activity action_ = Activity::Hello;
   Reaction reaction_ = Reaction::None;

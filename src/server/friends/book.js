@@ -9,9 +9,10 @@ export const DAY = 86_400_000;
 
 // The Bridge owns this file. Lobuddy keeps its own memories and the model meter.
 export class Book {
-  constructor(dir) {
-    const path = join(privateDirectory(dir, true), "friends.sqlite");
-    const fd = openSync(path, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  constructor(dir, { readOnly = false } = {}) {
+    const path = join(privateDirectory(dir, !readOnly), "friends.sqlite");
+    const flags = readOnly ? constants.O_RDONLY : constants.O_CREAT | constants.O_RDWR;
+    const fd = openSync(path, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
     try {
       const stat = fstatSync(fd);
       if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) || stat.uid !== process.getuid()) {
@@ -20,7 +21,8 @@ export class Book {
     } finally { closeSync(fd); }
     // Keep Bridge usable on older Node 22 installations with this feature disabled.
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
-    this.db = new DatabaseSync(path);
+    this.db = new DatabaseSync(path, { readOnly });
+    if (readOnly) return;
     this.db.exec("PRAGMA busy_timeout=500; PRAGMA synchronous=FULL;" +
       "CREATE TABLE IF NOT EXISTS claims(id TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS notes(key TEXT PRIMARY KEY, value TEXT NOT NULL)");

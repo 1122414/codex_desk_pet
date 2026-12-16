@@ -11,6 +11,7 @@
     "start": "node src/server/index.js",
     "start:mock": "CODEX_DESK_MODE=mock node src/server/index.js",
     "qq": "node scripts/qq.mjs",
+    "friends": "node scripts/friends.mjs",
     "install:codex-hooks": "node scripts/install-codex-hooks.mjs",
     "remove:codex-hooks": "node scripts/install-codex-hooks.mjs --remove",
     "install:macos-service": "node scripts/macos-launch-agent.mjs install",

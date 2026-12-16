@@ -105,14 +105,18 @@ export class TideService {
     return quietReason(this.#state.policy, this.now(), this.store.snapshot());
   }
 
-  #interests() {
-    const recent = this.#recent?.until > this.now() ? this.#recent.topic : null;
-    return rankInterests(this.#state, this.#journal, recent, this.now());
+  friendsAllowed() {
+    return !this.#quiet() && this.#state.snoozeUntil <= this.now();
   }
 
-  #reason() {
+  #interests(friendTopic = null) {
+    const recent = this.#recent?.until > this.now() ? this.#recent.topic : null;
+    return rankInterests(this.#state, this.#journal, recent, this.now(), friendTopic);
+  }
+
+  #reason(separateInbox = false) {
     const now = this.now();
-    const silent = this.#quiet() ?? attention(this.#state, now);
+    const silent = this.#quiet() ?? attention(this.#state, now, separateInbox);
     if (silent) return silent;
     // A long stretch in an editor permits one silent note. Explicit focus,
     // calls and snoozes always win, even when they've lasted several hours.
@@ -265,12 +269,16 @@ export class TideService {
 
   async #deliver(text, details, signal) {
     const sent = await this.#edit((s, now) => {
-      if (this.#reason() !== "ready" || s.messages.some((m) => m.text === text && !details.video)) return false;
+      const separateInbox = details.video && this.friendship?.acceptsVideo(details.video);
+      if (this.#reason(separateInbox) !== "ready" || s.messages.some((m) => m.text === text && !details.video)) return false;
       if (details.video && !canShare(s, details.video, now)) return false;
       if (s.messages.findLast((m) => m.topic === details.topic && m.vote && m.at > now - 21 * DAY)?.vote === "less") return false;
       append(s, now, "fish", text, { ...details, proactive: true });
       log(s, now, details.video ? "和你分享了一个发现" : "对" + TOPICS[details.topic].label + "有了个问题");
     }, signal);
+    if (sent && details.video && this.friendship && !this.#quiet() && this.now() >= this.#busyUntil) {
+      if (await this.friendship.video(details.video).catch(() => false)) return;
+    }
     if (sent && this.#state.policy.notifications && !this.#quiet() && this.now() >= this.#busyUntil) {
       try { await this.ping(signal); } catch {
         await this.#edit((s, now) => log(s, now, "系统通知未送达，消息已留在信箱"), signal);
@@ -287,7 +295,7 @@ export class TideService {
     }, signal);
     if (!started) return;
     const s = this.#state;
-    const interests = this.#interests();
+    const interests = this.#interests(this.friendship?.topic());
     const found = await this.find({
       signal, policy: { ...s.policy, model: s.policy.model && this.#capabilities.model },
       interests, history: s.finds, cycle: s.finds.length,

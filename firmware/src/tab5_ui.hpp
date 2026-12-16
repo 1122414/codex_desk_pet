@@ -72,6 +72,9 @@ class Tab5Ui {
       std::uint8_t transfer_progress);
   void describeIdlePreview(JsonObject result) const;
   const life::World* resident() const { return room_ ? &room_->world() : nullptr; }
+  bool inspire(std::uint32_t after, life::Inspiration idea) {
+    return room_ && room_->inspire(after, idea);
+  }
   void callFailed(const String& detail) { if (room_) room_->callFailed(detail); }
   bool approvalCanAccept(const Approval& approval) const;
   void setVoiceRecording(bool recording, const String& mode = "");
