@@ -6,7 +6,7 @@
 
 ## 第一次使用
 
-1. Mac 上使用 Node.js 24，安装本仓库锁定的依赖，升级现有 Lobuddy 到含 `packages/service/src/companion/desk-link.ts` 的版本。Lobuddy 须已配置本机 Magpie 和 `workbuddy/deepseek-v4.1-flash`。联动只接受这个明确路由，没有小模型回退。
+1. Mac 上使用 Node.js 24，安装本仓库锁定的依赖，升级现有 Lobuddy 到含 `packages/service/src/companion/desk-link.ts` 的版本。信箱还需要 `desk-pair.ts` 支持 `channel: "tide"`，旧版会拒绝该请求，原来的 QQ 消息格式仍可用。Lobuddy 须已配置本机 Magpie 和 `workbuddy/deepseek-v4.1-flash`。联动只接受这个明确路由，没有小模型回退。
 2. 在项目目录的终端依次执行 `npm run qq -- bind fish` 和 `npm run qq -- bind buddy`。每次用自己的手机 QQ 扫码并确认，选择不同机器人。已绑定可跳过。不要发送截图、密钥或授权文件。
 3. 执行 `npm run friends -- social`，首次授权后正常退出并重新打开 Lobuddy。初次安装或更新 Bridge 代码才需要 `npm run install:macos-service`。服务每十秒核对一次绑定。
 4. 执行 `npm run friends -- status`，确认两位在线。在线表示近期收到 QQ 网关就绪信号。实际送达要在手机上检查。无需打开信箱或浏览器。

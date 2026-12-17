@@ -395,7 +395,7 @@ export class TideService {
       else if (local) result = rule;
     } else {
       result = await this.friendship.respond({
-        role: "fish", text: status || text, id: digest("tide", commandId), signal,
+        channel: "tide", role: "fish", text: status || text, id: digest("tide", commandId), signal,
         turns: history.map(m => ({ from: m.role === "me" ? "you" : "fish", text: m.text.slice(0, 180) })),
       }).catch(() => null);
     }

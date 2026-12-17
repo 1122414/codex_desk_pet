@@ -152,7 +152,7 @@ export class Friendship {
     }
   }
 
-  async respond({ role, text, id, turns = [], signal }) {
+  async respond({ role, text, id, turns = [], channel = "qq", signal }) {
     if (signal.aborted || this.#life.signal.aborted) return null;
     const fish = role === "fish";
     const current = fish ? await this.body.read(true) : null;
@@ -174,7 +174,8 @@ export class Friendship {
     if (!linked) return null;
     const past = fish ? this.#notes().slice(-3).map(m => m.note) : [];
     const run = AbortSignal.any([signal, this.#life.signal, ...(fish ? [this.body.signal] : [])]);
-    const answer = await this.peer.request({ op: "direct", role, text, id, turns, world, past }, run);
+    const answer = await this.peer.request({ op: "direct", role, text, id, turns, world, past,
+      ...(channel === "tide" ? { channel } : {}) }, run);
     if (fish && (await this.refreshLife(true)).state !== "awake") return this.#held();
     if (run.aborted || this.peer.mode() === "off" || !line(answer?.text, 180) ||
         turns.findLast(t => t.from === role)?.text === answer.text) return null;

@@ -125,6 +125,7 @@ test("daytime rest, night sleep and the rendered sleeping pose silence only the 
   await f.step({ lifeActivity: "伸懒腰", lifePose: 7, lifeRead: 5 });
   assert.equal(trace.requests.length, 1);
   await f.dm("醒了吗");
+  assert.equal(trace.requests.at(-1).channel, undefined);
   assert.deepEqual(trace.requests.at(-1).turns.map(t => t.text), ["留一句", "再留一句"]);
   assert.equal(trace.requests.at(-1).world.activity, "伸懒腰");
   assert.equal(trace.sent.at(-1).text, "听到了");
@@ -240,6 +241,7 @@ test("Tide follows a change of subject through the same direct lane, never submi
   assert.equal(trace.requests.length, 2);
   const [one, two] = trace.requests;
   assert.equal(one.op, "direct");
+  assert.equal(one.channel, "tide");
   assert.equal(one.role, "fish");
   assert.match(one.id, /^[a-f0-9]{64}$/);
   assert.notEqual(one.id, two.id);
