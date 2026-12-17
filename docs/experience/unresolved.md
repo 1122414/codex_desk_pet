@@ -1,5 +1,13 @@
 # Unresolved connection incidents
 
+## U7 / P2. Intermittent USB loss while the room keeps running
+
+**Observed 2026-12-17.** A 22-request read-only probe recorded one timeout and one disconnected USB session. With the later `ee080f8` build, a natural nap and stretch matched the board and inbox API. A subsequent read found no USB target. The existing Mac window showed unknown, then recovered without intervention. Both links returned to ready with empty queues. Reported device uptime exceeded 20 hours and the room frame counter increased. This is distinct from the reset symptoms in U6.
+
+The USB report had 360 accumulated failures and last failure stage 6 (transport write). Repeated reads returned the same USB diagnostic uptime even as the BLE report advanced. [Hello and heartbeat counters](patterns/final-handshake-confirmation.md) are snapshots. Their cumulative value cannot date failures or establish what caused this outage. A single open serial descriptor was observed after an earlier recovery.
+
+**Next evidence.** On recurrence, compare fresh per-link diagnostic uptimes and failure deltas around the gap, the host's event-loop delay, serial descriptor count and connection events. Host delays and USB backpressure remain hypotheses. No reset, cable fault, sleep-triggered fault or firmware correction is established. Preserve the conservative [delivery behavior](patterns/tide-interactions.md#presence-and-private-replies) while the board is unreachable.
+
 ## 2026-10-22: original board-freeze trigger remains unknown (U3 / P1)
 
 Facts: the user reported the physical board screen was frozen. Before intervention, Bridge PID 65987 remained HTTP-responsive with low resource use, but had no device sessions, four serial descriptors and all four libuv workers blocked in serial `read`. A host-only restart produced PID 82889; after approximately 156 seconds it again had four descriptors and no board reply. The confirmed host-side descriptor-lifetime defect is documented as [U1](patterns/usb-discovery-lifecycle.md). Its nonblocking I/O and close barrier passed isolated PTY and software regression checks, was committed as `1636e80`, and the serial-stream/USB modules were installed. A subsequent user-performed physical power cycle recovered the board: USB and BLE were ready, crypto failure counters were zero and the Mac held one serial descriptor. This recovery does not establish the trigger of the freeze.
