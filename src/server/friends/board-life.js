@@ -11,18 +11,32 @@ export function asleep(status) {
 }
 
 // The UI and both private channels read the same body, independently of social availability.
-// Keep at most one USB request in flight. Never publish a late response after a timeout.
+// The UI can give up before a turn does. Never publish a late response as a fresh one.
 export class BoardLife {
   #last;
   #pending;
   #generation = 0;
   #awake = new AbortController();
+  #closed = false;
+  #disconnect = ({ transport }) => {
+    if (transport !== "usb") return;
+    ++this.#generation;
+    this.#publish(null);
+  };
 
   constructor(hub, now, onRest) {
     Object.assign(this, { hub, now, onRest });
+    hub.on?.("deviceDisconnected", this.#disconnect);
+  }
+
+  close() {
+    this.#closed = true;
+    this.hub.off?.("deviceDisconnected", this.#disconnect);
+    this.#disconnect({ transport: "usb" });
   }
 
   #device() {
+    if (this.#closed) return null;
     const devices = this.hub.listDevices().filter(d => d.connected && d.compatibility?.compatible &&
       d.transports.includes("usb"));
     return devices.length === 1 ? devices[0].deviceId : null;
@@ -53,25 +67,47 @@ export class BoardLife {
   async read(fresh = false) {
     const device = this.#device();
     if (!device) {
-      ++this.#generation;
-      return this.#publish(null);
+      this.#disconnect({ transport: "usb" });
+      return null;
     }
-    if (this.#pending) return this.#pending;
     const at = this.now();
-    if (!fresh && this.#last?.device === device && at >= this.#last.at && at - this.#last.at < 2_000) return this.#last;
-    const generation = this.#generation;
-    const request = this.hub.standaloneAgentCommand(device, "agent.status").catch(() => null);
-    let timer;
-    const limit = new Promise(resolve => { timer = setTimeout(resolve, 1800, null); });
-    const pending = this.#pending = Promise.race([request, limit]).then(data => {
-      clearTimeout(timer);
-      if (generation !== this.#generation || device !== this.#device() || !worldOf(data) ||
-          this.now() < at || this.now() - at > 2000) return this.#publish(null);
-      const { lifeReady, lifeBoats, lifeArt, lifeGames, lifeDays, lifeRead, lifeActivity, lifeInspiration, lifePose } = data;
-      return this.#publish({ device, at, status: { lifeReady, lifeBoats, lifeArt, lifeGames, lifeDays, lifeRead,
-        lifeActivity, lifeInspiration, lifePose } });
-    });
-    request.finally(() => { this.#pending = null; });
-    return pending;
+    if (!this.#pending) {
+      if (!fresh && this.#last?.device === device && at >= this.#last.at && at - this.#last.at < 2_000) return this.#last;
+      let timer;
+      const limit = new Promise(resolve => {
+        timer = setTimeout(() => {
+          this.#last = null;
+          this.onRest();
+          resolve(null);
+        }, 2000);
+      });
+      const complete = this.#sample(device, this.#generation).finally(() => {
+        clearTimeout(timer);
+        this.#pending = null;
+      });
+      this.#pending = { complete, quick: Promise.race([complete, limit]) };
+    }
+    return fresh ? this.#pending.complete : this.#pending.quick;
+  }
+
+  async #sample(device, generation) {
+    // DeviceHub bounds each command. Only repeat a read after the first has settled,
+    // never a model call or a send. A disconnect or a real sleep ends the turn.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const at = this.now();
+      const data = await this.hub.standaloneAgentCommand(device, "agent.status").catch(() => null);
+      const elapsed = this.now() - at;
+      if (generation !== this.#generation || device !== this.#device() || elapsed < 0) break;
+      if (data && !worldOf(data)) break;
+      if (data && elapsed <= 2000) {
+        const { lifeReady, lifeBoats, lifeArt, lifeGames, lifeDays, lifeRead, lifeActivity, lifeInspiration, lifePose } = data;
+        return this.#publish({ device, at, status: { lifeReady, lifeBoats, lifeArt, lifeGames, lifeDays, lifeRead,
+          lifeActivity, lifeInspiration, lifePose } });
+      }
+      if (asleep(data)) break;
+      this.#last = null;
+      this.onRest();
+    }
+    return this.#publish(null);
   }
 }

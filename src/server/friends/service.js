@@ -80,6 +80,7 @@ export class Friendship {
   async close() {
     clearInterval(this.#timer);
     this.#life.abort();
+    this.body.close();
     this.qq.close();
     await this.#task;
     this.book.close();

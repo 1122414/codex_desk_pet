@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { Friendship, independentChange } from "../src/server/friends/service.js";
 import { DAY } from "../src/server/friends/book.js";
 import { bind } from "../src/server/friends/private-files.js";
@@ -50,11 +51,11 @@ async function fixture(t, { fresh = false, initial = {}, legacy = false, journal
     },
   });
   await tide.start({ schedule: false });
-  const hub = {
+  const hub = Object.assign(new EventEmitter(), {
     listDevices: () => trace.on ? [{ deviceId: "board", connected: true, transports: ["usb"], compatibility: { compatible: true } }] : [],
     standaloneAgentCommand: async () => ({ ...trace.status, lastReply: "private voice turn", model: "other-model" }),
     offerInspiration: async (...args) => { trace.ideas.push(args); return true; },
-  };
+  });
   const peer = {
     mode: () => trace.mode,
     request: async (request) => {
@@ -215,6 +216,64 @@ test("concurrent status reads never pile up on USB or apply a late sample across
   assert.equal(calls, 2);
   trace.time += 16_000;
   assert.equal(tide.view().presence.state, "unknown");
+});
+
+test("a slow final USB read hides the online light and retries only status, preserving a single paid turn", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await fixture(t);
+  const { tide, hub, trace } = f;
+  const late = Promise.withResolvers(), started = Promise.withResolvers();
+  let calls = 0;
+  hub.standaloneAgentCommand = async (device, command) => {
+    assert.equal(command, "agent.status");
+    ++calls;
+    if (calls === 2) { started.resolve(); return late.promise; }
+    return { ...status, lifeActivity: calls === 1 ? "喝茶" : "读书" };
+  };
+  const turn = f.chat("嗨");
+  await started.promise;
+  const quick = tide.refreshLife();
+  trace.time += 2100;
+  t.mock.timers.tick(2100);
+  assert.deepEqual(await quick, { state: "unknown" });
+  assert.equal(calls, 2);
+  assert.equal(tide.view().messages.length, 1);
+  late.resolve({ ...status, lifeActivity: "画画" });
+  await turn;
+  assert.equal(trace.requests.length, 1);
+  assert.equal(calls, 3);
+  assert.equal(tide.view().presence.activity, "读书");
+  assert.equal(tide.view().messages.at(-1).origin, "workbuddy");
+});
+
+test("one failed read can recover, but sleep, a second failure or USB loss always veto the reply", async t => {
+  for (const outcome of ["awake", "sleep", "failure", "unplug", "late-sleep"]) {
+    const f = await fixture(t);
+    const { tide, hub, trace } = f;
+    let calls = 0;
+    hub.standaloneAgentCommand = async () => {
+      if (++calls === 1) return status;
+      if (calls === 2) {
+        if (outcome === "late-sleep") {
+          trace.time += 2200;
+          return { ...status, lifeActivity: "睡觉" };
+        }
+        hub.emit("deviceDisconnected", { transport: outcome === "unplug" ? "usb" : "ble" });
+        throw Error("USB status timeout");
+      }
+      if (outcome === "failure") throw Error("still late");
+      return outcome === "sleep" ? { ...status, lifeActivity: "打盹" } : status;
+    };
+    await f.chat("测试");
+    assert.equal(trace.requests.length, 1);
+    assert.equal(calls, ["unplug", "late-sleep"].includes(outcome) ? 2 : 3);
+    const messages = tide.view().messages;
+    assert.equal(messages.length, outcome === "awake" ? 2 : 1);
+    if (outcome !== "awake") assert.equal(messages[0].delivery, outcome === "sleep" ? "waiting" : "unknown");
+    assert.equal(hub.listenerCount("deviceDisconnected"), 1);
+    await f.reload();
+    assert.equal(hub.listenerCount("deviceDisconnected"), 1);
+  }
 });
 
 test("Tide follows a change of subject through the same direct lane, never submitting legacy text or local commands", async t => {
