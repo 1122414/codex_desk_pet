@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { digest } from "../friends/book.js";
 import { blankJournal, readJournal } from "./journal.js";
 import { attention, explainMessage, learnFromDay, localReply, observe, question, rankInterests, sharedInterest, topicOf, TOPICS } from "./curiosity.js";
 import { PROGRAMS, quietReason, SOURCES, updatePolicy } from "./policy.js";
@@ -20,6 +21,14 @@ function append(state, at, role, text, { topic = null, video = null, proactive =
   if (role === "me") state.readAt = at;
   if (proactive) state.sent.push(at);
   if (proactive && video) state.shares.push(at);
+  return state.messages.at(-1);
+}
+
+// Only new messages explicitly sent via WorkBuddy can be part of its context.
+// Local commands, desktop summaries, old offline conversations and QQ stay out.
+function privateHistory(messages, now) {
+  return messages.filter(m => m.at <= now && now - m.at < DAY &&
+    (m.role === "fish" ? m.origin === "workbuddy" : ["workbuddy", "waiting"].includes(m.delivery))).slice(-4);
 }
 
 function canShare(state, video, now) {
@@ -164,13 +173,16 @@ export class TideService {
     if (!s) throw new InboxError("信箱尚未载入");
     const now = this.now();
     const presence = this.presence;
+    const recent = privateHistory(s.messages, now);
     return {
       revision: this.revision, policy: s.policy, policyVersion: s.policyVersion, capabilities: this.#capabilities,
-      status: this.#reason(), presence, doing: this.#running?.kind ?? null,
+      status: this.#reason(), presence, direct: presence ? (this.friendship?.directEnabled ? "workbuddy" : "off") : null,
+      doing: this.#running?.kind ?? null,
       journal: this.#journal, recent: this.#recent?.until > now ? this.#recent.topic : null,
       interests: this.#interests().filter((v) => v.signals.length).map(({ score, ...item }) => item),
       unread: s.messages.filter((m) => m.role === "fish" && m.at > s.readAt).length,
-      messages: s.messages.map((m) => m.role === "fish" ? { ...m, explanation: explainMessage(m) } : m),
+      messages: s.messages.map((m) => m.role === "fish" ? { ...m, explanation: explainMessage(m) } :
+        m.delivery === "waiting" && !recent.includes(m) ? { ...m, delivery: "asleep" } : m),
       audit: s.audit, finds: s.finds.map((v) => ({ ...v, key: keyOf(v), url: videoLink(v.source, v.id) })),
       snoozeUntil: s.snoozeUntil, allowedVisit: (!presence || presence.state === "awake") &&
         this.#capabilities.browser && canVisit(s, now, true),
@@ -368,17 +380,54 @@ export class TideService {
     await this.#deliver(this.#share(video), { topic: video.topic, video }, signal);
   }
 
-  async #reply(text, signal) {
+  async #privateReply(item, commandId, engine, signal) {
+    const { text } = item;
+    const s = this.#state;
+    const rule = localReply(text, this.#journal, s, this.now(), true);
+    const local = rule.fixed || rule.snoozeUntil || rule.video;
+    const status = rule.status || (["近况", "我的近况"].includes(text) ? text : null);
+    const enabled = this.friendship?.directEnabled && engine === "workbuddy";
+    const history = privateHistory(s.messages.slice(0, -1), this.now());
+    let result;
+    if (!this.friendship || local || (!enabled && !status)) {
+      const presence = await this.refreshLife(true);
+      if (presence.state !== "awake") result = { held: presence.state };
+      else if (local) result = rule;
+    } else {
+      result = await this.friendship.respond({
+        role: "fish", text: status || text, id: digest("tide", commandId), signal,
+        turns: history.map(m => ({ from: m.role === "me" ? "you" : "fish", text: m.text.slice(0, 180) })),
+      }).catch(() => null);
+    }
+    await this.#edit((next, now) => {
+      const mine = next.messages.at(-1);
+      if (mine?.id !== item.id) return false;
+      if (rule.snoozeUntil) next.snoozeUntil = rule.snoozeUntil;
+      if (result?.held === "asleep" && !local && !status && enabled) {
+        mine.delivery = "waiting";
+      } else if (rule.snoozeUntil && result?.held) {
+        mine.delivery = "quiet";
+      } else if (result?.held) {
+        mine.delivery = result.held;
+      } else if (!result?.text || (result.origin === "workbuddy" && !this.friendship.directEnabled)) {
+        mine.delivery = enabled ? "unanswered" : "off";
+      } else {
+        if (result.origin === "workbuddy") {
+          mine.delivery = "workbuddy";
+          for (const m of next.messages) {
+            if (m.delivery === "waiting" && history.some(h => h.id === m.id)) m.delivery = "workbuddy";
+          }
+        } else delete mine.delivery;
+        append(next, now, "fish", result.text, { ...rule, origin: result.origin ?? "chatRule" });
+      }
+    }, signal);
+  }
+
+  async #reply(item, commandId, engine, signal) {
+    if (this.presence) return this.#privateReply(item, commandId, engine, signal);
+    const { text } = item;
     const s = this.#state;
     const reply = localReply(text, this.#journal, s, this.now());
-    const presence = await this.refreshLife(true);
-    if (presence && presence.state !== "awake") {
-      await this.#edit((next) => {
-        if (reply.snoozeUntil) next.snoozeUntil = reply.snoozeUntil;
-        next.messages.at(-1).delivery = presence.state;
-      }, signal);
-      return;
-    }
     const fixed = reply.fixed || reply.snoozeUntil || reply.video;
     let answer = "";
     if (!fixed && s.policy.model && this.#capabilities.model) {
@@ -391,7 +440,7 @@ export class TideService {
     }, signal);
   }
 
-  async command({ action, commandId, version, patch, text, messageId, vote }) {
+  async command({ action, commandId, version, patch, text, messageId, vote, engine }) {
     if (!validId(commandId)) throw new InboxError("私信操作编号无效");
     if (this.#state.commands.includes(commandId)) return;
     if (action === "explore") {
@@ -399,6 +448,7 @@ export class TideService {
       if (presence?.state === "asleep") throw new InboxError("大肥鱼正在" + presence.activity + "，等她醒来再邀请吧");
       if (presence?.state === "unknown") throw new InboxError("暂时连不上桌上的小屋，未开始探索");
     }
+    let item;
     const accepted = await this.#edit((s, now) => {
       if (s.commands.includes(commandId)) return false;
       if (action === "policy" || action === "forget") {
@@ -435,11 +485,16 @@ export class TideService {
         if (s.policy.paused) throw new InboxError("陪伴已暂停");
         if (this.#running && (action !== "chat" || this.#running.kind === "chat")) throw new InboxError("她还在忙，请稍等片刻");
         if (action === "chat") {
+          if (this.presence && !["workbuddy", "off"].includes(engine)) {
+            throw new InboxError("信箱已更新。请先复制草稿，再按 ⌘R 刷新后发送。");
+          }
           if (typeof text !== "string" || !text.trim() || text.length > 900 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) {
             throw new InboxError("请输入 1 到 900 个字");
           }
           this.#interrupt();
-          append(s, now, "me", text.trim(), { topic: topicOf(text) });
+          item = append(s, now, "me", text.trim(), { topic: topicOf(text) });
+          // A crash or cancellation must never turn an uncertain attempt into a retry.
+          if (this.presence) item.delivery = "unanswered";
         } else if (!this.#capabilities.browser || !canVisit(s, now, true)) {
           throw new InboxError("需允许后台浏览、选择来源，并在探索间隔和次数限制内使用");
         }
@@ -447,7 +502,7 @@ export class TideService {
       s.commands.push(commandId);
     });
     if (!accepted) return;
-    if (action === "chat") this.#launch("chat", (signal) => this.#reply(text.trim(), signal));
+    if (action === "chat") this.#launch("chat", (signal) => this.#reply(item, commandId, engine, signal));
     if (action === "explore") this.#launch("exploring", (signal) => this.#visit(true, signal));
     if (action === "policy") await this.#sample();
   }

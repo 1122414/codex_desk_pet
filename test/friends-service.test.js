@@ -75,6 +75,10 @@ async function fixture(t, { fresh = false, initial = {}, legacy = false, journal
   t.after(async () => { await friends.close(); await tide.close(); rmSync(dir, { recursive: true, force: true }); });
   return {
     trace, tide, peer, hub, get friends() { return friends; },
+    async chat(text, commandId = randomUUID()) {
+      await tide.command({ action: "chat", commandId, engine: "workbuddy", text });
+      await tide.idle();
+    },
     async dm(content) {
       const messageId = randomUUID();
       await events.message({}, { kind: "c2c", senderId: "test_owner", messageId, content,
@@ -173,7 +177,10 @@ test("chat never trusts an old social sample or an ambiguous or disconnected boa
   await tide.command({ action: "chat", commandId: randomUUID(), engine: "workbuddy", text: "先别打扰" });
   await tide.idle();
   assert.equal(tide.view().snoozeUntil, trace.time + 3600000);
-  assert.deepEqual(tide.view().messages.map(m => [m.role, m.delivery]), [["me", "asleep"]]);
+  assert.equal(tide.view().presence.state, "asleep");
+  assert.deepEqual(tide.view().messages.map(m => [m.role, m.delivery]), [["me", "quiet"]]);
+  await f.chat("近况");
+  assert.deepEqual(tide.view().messages.map(m => [m.role, m.delivery]), [["me", "quiet"], ["me", "asleep"]]);
   trace.on = false;
   assert.deepEqual(tide.view().presence, { state: "unknown" });
   await f.startQQ();
@@ -207,6 +214,93 @@ test("concurrent status reads never pile up on USB or apply a late sample across
   assert.equal(calls, 2);
   trace.time += 16_000;
   assert.equal(tide.view().presence.state, "unknown");
+});
+
+test("Tide follows a change of subject through the same direct lane, never submitting legacy text or local commands", async t => {
+  const f = await fixture(t, { legacy: true });
+  const { tide, trace } = f;
+  trace.mode = "direct";
+  assert.equal(tide.view().direct, "workbuddy");
+  const [old] = tide.view().messages;
+  await assert.rejects(tide.command({ action: "chat", text: "旧窗口的草稿", commandId: randomUUID() }), /刷新/);
+  await f.chat("我今天用了哪些软件？");
+  await f.chat("请帮我打开浏览器");
+  await f.chat("你现在在做什么呀？");
+  assert.match(tide.view().messages.at(-1).text, /正在看海/);
+  assert.equal(trace.requests.length, 0);
+  f.peer.request = async r => {
+    trace.requests.push(r);
+    return { text: trace.requests.length === 1 ? "原来你在做 Agent。" : "那我去画一朵歪歪的云。" };
+  };
+  const id = randomUUID();
+  await f.chat("我在做 Agent！", id);
+  await f.chat("我在做 Agent！", id);
+  trace.status.lifeActivity = "画画";
+  await f.chat("我更希望你做好自己，想做什么都行");
+  assert.equal(trace.requests.length, 2);
+  const [one, two] = trace.requests;
+  assert.equal(one.op, "direct");
+  assert.equal(one.role, "fish");
+  assert.match(one.id, /^[a-f0-9]{64}$/);
+  assert.notEqual(one.id, two.id);
+  assert.deepEqual(one.turns, []);
+  assert.deepEqual(two.turns, [{ from: "you", text: one.text }, { from: "fish", text: "原来你在做 Agent。" }]);
+  assert.deepEqual(two.world, { activity: "画画", boats: 2, paintings: 3 });
+  assert.doesNotMatch(JSON.stringify(trace.requests), /旧窗口|软件|打开浏览器|private voice|other-model/);
+  const messages = tide.view().messages;
+  assert.deepEqual(messages[0], old);
+  assert.equal(messages.at(-4).topic, "code");
+  assert.equal(messages.at(-1).text, "那我去画一朵歪歪的云。");
+  assert.equal(messages.at(-1).origin, "workbuddy");
+  assert.match(messages.at(-1).explanation, /WorkBuddy/);
+  await f.chat("上面这句怎么来的？");
+  assert.match(tide.view().messages.at(-1).text, /WorkBuddy/);
+  assert.equal(trace.requests.length, 2);
+});
+
+test("sleeping messages stay local until the next explicit turn, with a one-day and four-line limit", async t => {
+  const f = await fixture(t, { initial: { lifeActivity: "睡觉" }, proactive: false });
+  const { trace, tide } = f;
+  for (const n of [1, 2, 3, 4, 5]) await f.chat("第" + n + "句");
+  assert.deepEqual(tide.view().messages.map(m => m.delivery), ["asleep", "waiting", "waiting", "waiting", "waiting"]);
+  assert.ok(tide.view().messages.every(m => m.role === "me"));
+  await f.step({ lifeActivity: "读书" });
+  await tide.tick();
+  assert.equal(trace.requests.length, 0);
+  await f.chat("早安");
+  assert.deepEqual(trace.requests[0].turns.map(t => t.text), ["第2句", "第3句", "第4句", "第5句"]);
+  trace.time += DAY;
+  await f.chat("又是新的一天");
+  assert.deepEqual(trace.requests[1].turns, []);
+});
+
+test("a busy model, duplicates, interrupted replies and revocation never produce a fake answer or retry", async t => {
+  const f = await fixture(t, { proactive: false });
+  const { tide, trace } = f;
+  await f.chat("今天忙什么");
+  await f.chat("那明天呢");
+  assert.equal(tide.view().messages.at(-1).delivery, "unanswered");
+  assert.equal(tide.view().messages.filter(m => m.role === "fish").length, 1);
+  let calls = 0;
+  f.peer.request = async () => { calls++; return null; };
+  await f.chat("试一下");
+  assert.equal(tide.view().messages.at(-1).delivery, "unanswered");
+  const answered = Promise.withResolvers(), started = Promise.withResolvers();
+  f.peer.request = async () => { ++calls; started.resolve(); return answered.promise; };
+  const late = f.chat("该睡啦");
+  await started.promise;
+  trace.status.lifeActivity = "打盹";
+  answered.resolve({ text: "已睡着时不应投递" });
+  await late;
+  assert.equal(tide.view().messages.at(-1).delivery, "waiting");
+  trace.status.lifeActivity = "看海";
+  trace.mode = "off";
+  await f.chat("不许调用模型");
+  assert.equal(tide.view().direct, "off");
+  assert.equal(tide.view().messages.at(-1).delivery, "off");
+  await tide.tick();
+  assert.equal(calls, 2);
+  assert.deepEqual(tide.view().messages.filter(m => m.role === "fish").map(m => m.text), ["听到了"]);
 });
 
 test("a meeting changes the next independent exploration and a new painting cannot talk back", async t => {

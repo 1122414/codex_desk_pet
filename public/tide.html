@@ -44,8 +44,9 @@
       <section id="chat" aria-label="和大肥鱼的私信">
         <div id="thread" tabindex="0" role="log" aria-label="私信记录"></div>
         <button id="latest" hidden><span data-icon="down"></span>最新消息</button>
+        <p id="channel" hidden></p>
         <form id="composer">
-          <textarea id="draft" rows="1" placeholder="和大肥鱼说点什么…" aria-label="私信内容" maxlength="900" required></textarea>
+          <textarea id="draft" rows="1" placeholder="和大肥鱼说点什么…" aria-label="私信内容" aria-describedby="channel" maxlength="900" required></textarea>
           <button id="send" aria-label="发送" type="submit" disabled><span data-icon="send"></span></button>
         </form>
       </section>
@@ -76,7 +77,7 @@
         <h3>最近活动</h3>
         <div id="audit"></div>
         <div class="destructive"><button id="forget" class="outline">清空信箱与兴趣</button>
-          <p class="hint">本机保留最近 160 条私信、24 个发现和 14 天的兴趣摘要。不会同步到云端。</p>
+          <p class="hint">本机保留最近 160 条私信、24 个发现和 14 天的兴趣摘要。清空不会撤回已发出的消息。</p>
         </div>
       </section>
     </main>

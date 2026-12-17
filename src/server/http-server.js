@@ -203,7 +203,8 @@ export class DeskHttpServer {
         await this.tide.refreshLife?.();
         const state = this.tide.view();
         const key = [state.revision, state.status, state.allowedVisit, state.attempts,
-          state.presence?.state, encodeURIComponent(state.presence?.activity ?? "")].join("-");
+          state.presence?.state, encodeURIComponent(state.presence?.activity ?? ""), state.direct,
+          state.messages.filter(m => m.delivery === "waiting").length].join("-");
         if (req.headers["x-tide-revision"] === key) {
           res.writeHead(204, { "Cache-Control": "no-store" });
           res.end();

@@ -57,6 +57,10 @@ export class Friendship {
     return this.body.presence;
   }
 
+  get directEnabled() {
+    return !this.#life.signal.aborted && this.peer.mode() !== "off";
+  }
+
   start() {
     if (this.#timer) return;
     const tick = () => {
@@ -154,7 +158,7 @@ export class Friendship {
     const current = fish ? await this.body.read(true) : null;
     if (signal.aborted || this.#life.signal.aborted) return null;
     if (fish && (!current || asleep(current.status))) return this.#held();
-    const linked = this.peer.mode() !== "off";
+    const linked = this.directEnabled;
     const world = linked && fish ? worldOf(current.status) : null;
     if (fish && text === "我的近况") {
       const topics = linked ? this.tide.todayTopics().filter(id => Object.hasOwn(TOPICS, id)) : [];

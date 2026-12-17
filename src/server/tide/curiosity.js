@@ -8,7 +8,7 @@ export const TOPICS = {
   play: { label: "游戏", match: /游戏|独立开发|主机|电玩|像素风|game|unity|godot|steam|unreal/i, question: "你玩过的游戏里，有没有一个很小的设计，让你到现在还记得？" },
   design: { label: "画与设计", match: /设计|插画|画画|色彩|绘画|配色|手绘|素描|像素画|figma|illustrator|photoshop|sketch|design|draw|painting|texture|sculpt|shading|artwork/i, question: "我会先被颜色吸引。你做东西的时候，通常从哪一笔开始？" },
   writing: { label: "阅读与写作", match: /小说|读书|诗歌|写作|故事|笔记|阅读|文献|文章|obsidian|写字|typora|zotero|pages|book|writing|story|arxiv|markdown/i, question: "你写下来的东西里，有没有一小段是想留给以后的自己看的？" },
-  code: { label: "编程", match: /编程|代码|写程序|机器人|嵌入式|开发板|开源|算法|单片机|电子制作|codex|cursor|xcode|github|visual studio|vscode|terminal|iterm|warp|终端|python|typescript|javascript|programming|coding|developer|arduino|esp32|robot|rust\b|code\b/i, question: "你在做的东西里，哪一小块最想让我也弄懂？" },
+  code: { label: "编程", match: /编程|代码|写程序|机器人|智能体|\bagents?\b|嵌入式|开发板|开源|算法|单片机|电子制作|codex|cursor|xcode|github|visual studio|vscode|terminal|iterm|warp|终端|python|typescript|javascript|programming|coding|developer|arduino|esp32|robot|rust\b|code\b/i, question: "你在做的东西里，哪一小块最想让我也弄懂？" },
 };
 
 // Use a small vocabulary for the part of a title that is safe to remember or
@@ -205,6 +205,7 @@ export const ORIGINS = Object.freeze({
   followModel: "你在私信里提过这个话题。本机模型参考你说过的话写了这次追问。",
   followRule: "你在私信里提过这个话题，这次追问用了预先写好的句子。",
   chatModel: "这句由本机模型根据私信上下文临时写出。模型只能说话，不能凭一句话操作电脑。",
+  workbuddy: "这句由 WorkBuddy 的 DeepSeek V4.1 Flash 根据这次私聊、板上近况和大肥鱼自己的相处记忆生成。不会因此操作电脑。",
   chatRule: "这句用了预设回应。询问权限、约定安静、模型不可用或生成内容不合适时，都会用到它。",
   summary: "这是根据 Lobuddy 当天摘要生成的答复。应用名、域名和时长只在有权限时临时显示。",
   video: "这条来自她的实际浏览记录。程序根据记录写出分享说明，只有成功播放的片段才会标注秒数。",
@@ -216,7 +217,7 @@ export function explainMessage(item) {
   return ORIGINS[item?.origin] ?? "这条早期私信没有保留生成方式，无法确认是临时生成还是预设回应。";
 }
 
-export function localReply(text, page, state, now) {
+export function localReply(text, page, state, now, privateChat = false) {
   const topic = topicOf(text);
   if (/翻贝壳.*(创造|发明|谁|写|自己|做)/.test(text)) {
     return { fixed: true, text: "翻贝壳是开发者写进固件的。我能自己选牌，也可以邀你一起玩。" };
@@ -231,26 +232,29 @@ export function localReply(text, page, state, now) {
   if (/先别打扰|先安静|等会再聊|等会儿再聊|晚点再聊|忙着呢/.test(text)) {
     return { text: "好，一个小时内我先不主动找你。", snoozeUntil: now + 60 * MINUTE };
   }
-  if (/我[^你]*(在忙|在做|在干|在用|在看|用过|用了|看了|看过).*(什么|啥|哪些|多久|多少)|用了多久|今天.*(电脑|时长|软件|应用|网页|网站).*(多久|多少|哪些|什么|吗|[？?])/.test(text)) {
+  if (/我[^你]*(在忙|在做|在干|在用|在看|用过|用了|看了|看过)[^你，。！？,!?]*(什么|啥|哪些|多久|多少)|用了多久|今天.*(电脑|时长|软件|应用|网页|网站).*(多久|多少|哪些|什么|吗|[？?])/.test(text)) {
     const sites = /网页|网站|浏览|我.*看/.test(text);
     const rows = sites ? page.sites : page.apps;
     if (!rows.length) return { fixed: true, text: "今天没有可用的" + (sites ? "网站" : "应用") + "摘要，我先不猜啦。" };
     return { fixed: true, context: sites ? "sites" : "apps",
       text: "我能看到的是今天的累计时长，不能确定你这一秒在做什么。按时间排，排在前面的是这些。" };
   }
-  if (/你.*(在看|看到|看过|发现|找到|分享|在忙|最近|兴趣)/.test(text)) {
+  if (privateChat && /^(?:大肥鱼[，, ]*)?(?:你)?(?:现在|这会儿)?在(?:做|干|忙)(?:什么|啥)[呢呀啊吗？?！!。]*$/.test(text)) {
+    return { status: "近况" };
+  }
+  if (/你.*(在看|看到|看过|发现|找到|分享|在忙|最近|兴趣)/.test(text) &&
+      (!privateChat || /(?:你.*(?:看到|发现|找到|看过).*(?:什么|啥|视频|片子)|分享.*(?:视频|片子))/.test(text))) {
     const found = state.finds.at(-1);
     if (found) return { text: found.seconds ? "最近我看了这条的开头。" : "我最近翻到了这条，只读了标题。",
       topic: found.topic, video: found };
     return { fixed: true, text: "我还没找到可以分享的片子。最近我对" + rankInterests(state, page, null, now)[0].name + "有点好奇。" };
   }
+  if (/找.*视频|去看看|刷视频|去逛逛/.test(text)) return { fixed: true, text: "点右上角的「让她出去逛逛」，我就去你允许的地方挑一条。" };
+  if (privateChat) return { topic };
   if (/好累|有点累|太累了|累坏了|累死了|好烦|不顺|搞不定|卡住/.test(text) && !/怎么|帮我|[？?]/.test(text)) {
     return { fixed: true, text: "先陪你歇一小会儿。要是想说，我就听着。" };
   }
   if (/你好|在吗|嗨|^hi\b|^hello\b/i.test(text)) return { text: "在呀。今天有没有一件小事，想让我也知道？" };
-  if (/找.*视频|去看看|刷视频|去逛逛/.test(text)) return { fixed: true, text: "点右上角的「让她出去逛逛」，我就去你允许的地方挑一条。" };
   if (topic) return { topic, text: TOPICS[topic].question };
-  const last = state.messages.findLast((m) => m.topic);
-  return { text: last ? "我怕把你说的和" + TOPICS[last.topic].label + "硬连在一起。你最想让我懂的是哪一部分？"
-    : "我还没太听懂。你想让我先了解哪一件事？" };
+  return { text: "我还没太听懂。你想让我先了解哪一件事？" };
 }

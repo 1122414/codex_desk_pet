@@ -56,6 +56,14 @@ const statusLabel = {
   busy: "安静地陪着你", snooze: "稍后再聊", unread: "有消息等你读", working: "安静地陪着你",
 };
 const doingLabel = { chat: "正在输入…", thinking: "在想一件事", exploring: "在外面逛逛", sharing: "正在分享" };
+const receipts = {
+  waiting: "已留言，下一次聊天时一起读",
+  asleep: "留言时她在睡觉，这条只存在本机",
+  quiet: "已设为安静一小时",
+  off: "私聊模型已关闭，这条只存在本机",
+  unknown: "小屋暂未连接，这条未送达",
+  unanswered: "这次没收到回复，未自动重试",
+};
 let state, token, revision, portrait, panel = "chat", busy = false, online = false;
 let requestNumber = 0, alertTimer, refreshTimer, readPending = false, renderedThread = "", renderedPolicy = "";
 let hasScrolled = false;
@@ -207,7 +215,8 @@ function card(video) {
 }
 
 function renderThread() {
-  const key = JSON.stringify([state.messages.map((m) => [m.id, m.vote]), state.finds.map((v) => v.key), state.policyVersion,
+  const key = JSON.stringify([state.messages.map((m) => [m.id, m.vote, m.delivery]), state.finds.map((v) => v.key),
+    state.policyVersion, state.doing === "chat", !state.messages.length && state.presence?.state,
     state.messages.some((m) => m.context) && state.journal.updatedAt]);
   if (renderedThread === key) return;
   renderedThread = key;
@@ -215,8 +224,9 @@ function renderThread() {
   const nearEnd = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 70;
   if (!state.messages.length) {
     const blank = el("div", "blank");
-    blank.append(face(), el("h3", "", "我是大肥鱼。"),
-      el("p", "", state.policy.paused ? "我先安静待着。等你愿意了，我们再聊。" : "今天有没有一件小事，想让我也知道？"));
+    blank.append(face(), el("h3", "", "大肥鱼"),
+      el("p", "", state.policy.paused ? "陪伴已暂停" : state.presence?.state === "asleep" ? "她睡着了，可以给她留句话。" :
+        state.presence?.state === "unknown" ? "还没连上桌上的小屋。" : "在这里和她聊聊。"));
     if (!state.policy.proactive && !state.policy.paused) {
       blank.append(button("管理陪伴方式", () => switchPanel("settings"), "settings", "plain"));
     }
@@ -239,6 +249,9 @@ function renderThread() {
     }
     const stack = el("div", "stack");
     stack.append(el("div", "bubble", item.text));
+    if (receipts[item.delivery] && !(item === state.messages.at(-1) && state.doing === "chat")) {
+      stack.append(el("p", "receipt", receipts[item.delivery]));
+    }
     if (item.context) {
       const day = state.journal;
       const available = day.updatedAt && new Date(day.updatedAt).toDateString() === new Date(item.at).toDateString();
@@ -287,18 +300,29 @@ function markRead() {
 
 function updateHeader() {
   const paused = state?.policy.paused;
-  $("status").textContent = !online ? "本机信箱离线" : paused ? "陪伴已暂停" :
-    doingLabel[state.doing] ?? statusLabel[state.status] ?? "在这里";
-  $("light").classList.toggle("on", online && !paused && state.status !== "failed");
+  const body = state?.presence;
+  const sleeping = body?.state === "asleep";
+  const disconnected = body?.state === "unknown";
+  const activity = body?.activity && "正在" + body.activity;
+  const direct = state?.direct;
+  $("status").textContent = !online ? "本机信箱离线" : state.status === "failed" ? statusLabel.failed :
+    paused ? "陪伴已暂停" : disconnected ? "小屋暂未连接" : sleeping ? activity :
+      doingLabel[state.doing] ?? activity ?? statusLabel[state.status] ?? "在这里";
+  $("light").classList.toggle("on", online && !paused && !sleeping && !disconnected && state.status !== "failed");
+  $("light").classList.toggle("asleep", online && sleeping && !paused);
+  $("channel").hidden = !direct || !online || paused;
+  $("channel").textContent = disconnected ? "连接恢复后再发送，草稿会留在这里" : direct === "off" ?
+    "私聊模型已关闭，仅本机指令可用" : sleeping ?
+      "醒后再聊时，WorkBuddy 会带上 24 小时内最近四句" : "普通私聊通过 WorkBuddy · DeepSeek V4.1 Flash";
   const p = paused ? "恢复陪伴" : "暂停陪伴";
   for (const id of ["pause", "mobile-pause"]) $(id).replaceChildren(icon(paused ? "resume" : "pause"), el("span", "", p));
   $("pause-inline").textContent = p;
   $("quiet").lastElementChild.textContent = state?.snoozeUntil > Date.now() ? "取消安静" : "安静一小时";
   $("quiet").disabled = !online || paused;
-  $("explore").disabled = !online || paused || Boolean(state?.doing);
+  $("explore").disabled = !online || paused || sleeping || disconnected || Boolean(state?.doing);
   $("draft").disabled = !online || paused;
-  $("draft").placeholder = paused ? "恢复陪伴后可以继续聊天" : "和大肥鱼说点什么…";
-  $("send").disabled = busy || !online || paused || state?.doing === "chat" || !$("draft").value.trim();
+  $("draft").placeholder = paused ? "恢复陪伴后可以继续聊天" : sleeping ? "给大肥鱼留句话…" : "和大肥鱼说点什么…";
+  $("send").disabled = busy || !online || paused || disconnected || state?.doing === "chat" || !$("draft").value.trim();
 }
 
 function setting(group, key, name, description, option, blocked = false) {
@@ -325,12 +349,16 @@ function setting(group, key, name, description, option, blocked = false) {
 
 function renderSettings() {
   const p = state.policy;
-  const key = [state.policyVersion, state.attempts, state.capabilities.model, state.capabilities.browser].join("/");
+  const key = [state.policyVersion, state.attempts, state.capabilities.model, state.capabilities.browser, state.direct].join("/");
   if (key !== renderedPolicy) {
     renderedPolicy = key;
     for (const group of ["presence", "sources", "permissions", "hidden-items"]) $(group).replaceChildren();
     setting("presence", "proactive", "主动给我发私信", "有想问的事或有趣的发现时，留在这个信箱里。");
-    setting("presence", "model", "本机中文模型", state.capabilities.model
+    if (state.direct) {
+      $("presence").append(hint(state.direct === "workbuddy" ?
+        "普通聊天使用 WorkBuddy 的 DeepSeek V4.1 Flash。会带上 24 小时内最近四条同渠道对话或留言、板上活动和她自己的相处片段。旧本机对话、QQ 聊天和桌面摘要不随信箱消息发送。" :
+        "WorkBuddy 私聊已关闭。权限设置、摘要和近况指令在本机处理。"));
+    } else setting("presence", "model", "本机中文模型", state.capabilities.model
       ? "用本机 Qwen3 聊天、想问题和选片。不会调用云端模型。" : "本机 MLX 模型尚未就绪，当前使用简短回应。", null, !state.capabilities.model);
     setting("presence", "notifications", "Mac 通知", "仅提示有新消息，不展示私信正文。");
     setting("sources", "apps", "应用使用时长", "应用名称与累计时长，不读取按键、窗口、剪贴板或屏幕。");
@@ -466,7 +494,7 @@ $("composer").onsubmit = async (e) => {
   if (busy || !text || $("send").disabled) return;
   busy = true;
   updateHeader();
-  if (await command("chat", { text }) && $("draft").value.trim() === text) {
+  if (await command("chat", { text, engine: state.direct }) && $("draft").value.trim() === text) {
     $("draft").value = "";
     $("draft").oninput();
     toBottom();

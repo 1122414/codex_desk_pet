@@ -9,6 +9,7 @@ import { chromium } from "playwright-core";
 import sharp from "sharp";
 import { DeskHttpServer } from "../src/server/http-server.js";
 import { DeskStore } from "../src/server/desk-store.js";
+import { Friendship } from "../src/server/friends/service.js";
 import { TideService } from "../src/server/tide/service.js";
 import { TideRepository } from "../src/server/tide/repository.js";
 import { browserOptions } from "../src/server/tide/browser.js";
@@ -47,7 +48,7 @@ const tide = new TideService({
     chat: async () => "欸，原来是动画！你想让海面也动起来吗？",
   }),
 });
-let browser;
+let browser, friends;
 const http = new DeskHttpServer({ store, bridge: {}, tide });
 const command = (action, args = {}) => tide.command({ action, commandId: randomUUID(), ...args });
 try {
@@ -176,11 +177,69 @@ try {
     await button("确认清空并暂停").click();
     await page.getByText("还没有活动。").waitFor();
     assert.equal(tide.view().messages.length, 0);
+    if (!live) {
+      const board = { lifeReady: true, lifeActivity: "打盹", lifePose: 6, lifeArt: 4, lifeBoats: 1 };
+      const direct = [];
+      let connected = true;
+      friends = tide.friendship = new Friendship({
+        tide, dir: directory, now: () => now,
+        hub: {
+          listDevices: () => [{ connected, deviceId: "fixture", transports: ["usb"], compatibility: { compatible: true } }],
+          standaloneAgentCommand: async () => board,
+        },
+        peer: { mode: () => "direct", request: async r => {
+          direct.push(r);
+          return direct.length === 1 ? { text: "我刚睡醒，想先去折一艘纸船。" } : null;
+        } },
+      });
+      await command("policy", { version: tide.view().policyVersion, patch: { paused: false, model: false } });
+      await page.setViewportSize({ width: 1060, height: 720 });
+      await page.reload();
+      await page.getByText("正在打盹", { exact: true }).waitFor();
+      assert.equal(await page.locator("#light.on").count(), 0);
+      assert.equal(await page.locator("#explore").isDisabled(), true);
+      await draft.fill("等你醒了再聊");
+      await draft.press("Enter");
+      await page.getByText(/已留言/).waitFor();
+      assert.equal(direct.length, 0);
+      assert.equal(await page.locator(".message.fish").count(), 0);
+      await capture("sleeping");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await capture("sleeping-phone");
+      await draft.fill("今天想做什么");
+      Object.assign(board, { lifeActivity: "伸懒腰", lifePose: 7 });
+      now += 5000;
+      await page.getByText("正在伸懒腰", { exact: true }).waitFor();
+      assert.equal(await draft.inputValue(), "今天想做什么");
+      assert.equal(await page.locator("#light.on").count(), 1);
+      assert.equal(direct.length, 0);
+      await draft.press("Enter");
+      await page.locator(".message.fish").waitFor();
+      assert.deepEqual(direct[0].turns, [{ from: "you", text: "等你醒了再聊" }]);
+      await button("这句怎么来的？").click();
+      await page.getByRole("dialog").getByText(/WorkBuddy/).waitFor();
+      await button("关闭").click();
+      await draft.fill("后来呢");
+      await draft.press("Enter");
+      await page.getByText(/这次没收到回复/).waitFor();
+      assert.equal(await page.locator(".message.fish").count(), 1);
+      assert.equal((await repository.load()).messages.at(-2).origin, "workbuddy");
+      assert.equal(direct.length, 2);
+      await capture("awake-phone");
+      connected = false;
+      await draft.fill("没发出的草稿");
+      await page.getByText("小屋暂未连接", { exact: true }).waitFor();
+      assert.equal(await draft.inputValue(), "没发出的草稿");
+      assert.equal(await button("发送").isDisabled(), true);
+      await capture("disconnected");
+      console.log("Tab5 sleep, message hold, wake, WorkBuddy attribution, failure and disconnect passed.");
+    }
     assert.deepEqual(errors, []);
     console.log("IM browser flow passed at 1536x1024, 1024x740 and 390x844. No external page requests.");
   }
 } finally {
   await browser?.close();
+  await friends?.close();
   await tide.close();
   await http.close();
   await rm(directory, { force: true, recursive: true });

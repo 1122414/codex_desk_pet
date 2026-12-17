@@ -55,6 +55,7 @@ h2 { font-size: 1.47rem; letter-spacing: .015em; line-height: 1.36; }
 .identity p { color: var(--muted); display: flex; gap: .48rem; align-items: center; font-size: .87rem; margin-top: .11rem; }
 #light { display: inline-block; border-radius: 50%; background: #a2b1b1; width: .55rem; height: .55rem; }
 #light.on { background: #36b467; }
+#light.asleep { background: transparent; box-shadow: -.2rem .07rem 0 .04rem #6b789d; margin-left: .16rem; }
 .actions { margin-left: auto; position: relative; }
 #more, #close { color: #285c66; border-radius: .62rem; padding: .2rem; }
 #more svg { width: 1.72rem; height: 1.72rem; }
@@ -77,6 +78,9 @@ h2 { font-size: 1.47rem; letter-spacing: .015em; line-height: 1.36; }
 .bubble { background: #f3f2f0; padding: .59rem 1rem; font-size: clamp(16px, .98rem, 22px); line-height: 1.53; border-radius: .94rem; width: fit-content; white-space: pre-wrap; overflow-wrap: anywhere; }
 .me .bubble { background: #cbf1e6; }
 .me .stack { display: grid; justify-items: end; }
+.receipt, #channel { color: var(--muted); font-size: .76rem; line-height: 1.5; }
+.receipt { margin: .24rem .32rem 0; text-align: right; }
+#channel { margin: .16rem 1.5rem 0; }
 .video { display: block; text-align: left; margin: .68rem 0 .36rem; border-radius: .85rem; border: 1px solid #c0d0d2; overflow: hidden; max-width: 100%; width: min(100%, 24.7rem); background: white; }
 .video:hover { border-color: #7bafb0; }
 .shot { position: relative; display: block; aspect-ratio: 2.59; background: var(--wash); }
