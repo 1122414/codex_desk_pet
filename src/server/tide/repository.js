@@ -37,6 +37,7 @@ function validate(state) {
     messages: [160, (m) => id(m.id) && time(m.at) && ["me", "fish"].includes(m.role) && string(m.text, 900) &&
       (m.topic === null || validTopic(m.topic)) && typeof m.proactive === "boolean" &&
       (m.origin === undefined || (typeof m.origin === "string" && Object.hasOwn(ORIGINS, m.origin))) &&
+      (m.delivery === undefined || (m.role === "me" && ["asleep", "unknown"].includes(m.delivery))) &&
       [undefined, "apps", "sites"].includes(m.context) &&
       (m.video === null || string(m.video, 160)) && ["", "like", "less"].includes(m.vote)],
     finds: [24, validVideo],

@@ -397,7 +397,7 @@ await bleManager.start();
 let tide = null;
 let friendship = null;
 if (mode !== "mock") {
-  const inbox = new TideService({ store, capabilities: async () => ({ model: false, browser: await hasBrowser() }) });
+  const inbox = new TideService({ store, requireBoard: true, capabilities: async () => ({ model: false, browser: await hasBrowser() }) });
   try {
     await inbox.start();
     tide = inbox;

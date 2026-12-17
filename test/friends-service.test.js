@@ -74,7 +74,12 @@ async function fixture(t, { fresh = false, initial = {}, legacy = false, journal
   let friends = tide.friendship = new Friendship(options);
   t.after(async () => { await friends.close(); await tide.close(); rmSync(dir, { recursive: true, force: true }); });
   return {
-    trace, tide, peer, get friends() { return friends; },
+    trace, tide, peer, hub, get friends() { return friends; },
+    async dm(content) {
+      const messageId = randomUUID();
+      await events.message({}, { kind: "c2c", senderId: "test_owner", messageId, content,
+        timestamp: new Date(now()).toISOString(), replyTarget: { scope: "c2c", targetId: "test_owner", msgId: messageId } });
+    },
     async step(diff = {}, ms = 60_000) { trace.time += ms; Object.assign(trace.status, diff); await friends.check(); },
     async reload() { await friends.close(); friends = tide.friendship = new Friendship(options); },
     async startQQ(role = "fish") {
@@ -85,6 +90,124 @@ async function fixture(t, { fresh = false, initial = {}, legacy = false, journal
     },
   };
 }
+
+test("daytime rest, night sleep and the rendered sleeping pose silence only the fish, even during focus", async t => {
+  const f = await fixture(t);
+  const { trace, tide } = f;
+  await f.startQQ();
+  await f.step();
+  for (const [lifeActivity, lifePose, expected] of [["打盹", 15, "打盹"], ["睡觉", 6, "睡觉"], ["看海", 6, "睡觉"]]) {
+    trace.focused = true;
+    await f.step({ lifeActivity, lifePose, lifeRead: trace.status.lifeRead + 1 });
+    assert.deepEqual(tide.view().presence, { state: "asleep", activity: expected });
+    trace.focused = false;
+    await tide.tick();
+    await assert.rejects(tide.command({ action: "explore", commandId: randomUUID() }), /等她醒来/);
+    assert.equal(tide.view().allowedVisit, false);
+    await f.dm("近况");
+    assert.equal(trace.sent.at(-1).text, "【状态】大肥鱼正在" + expected + "。");
+    await f.dm("表情 小船");
+    assert.equal(trace.sent.at(-1).text, "【状态】大肥鱼正在" + expected + "。");
+  }
+  await f.dm("留一句");
+  await f.dm("再留一句");
+  assert.equal(trace.sent.length, 8);
+  assert.deepEqual(trace.views, []);
+  assert.deepEqual(trace.requests, []);
+  const signal = new AbortController().signal;
+  const buddy = await f.friends.respond({ role: "buddy", id: "a".repeat(64), text: "嗨", signal });
+  assert.equal(buddy.text, "听到了");
+  assert.equal(trace.requests[0].world, null);
+  await f.step({ lifeActivity: "伸懒腰", lifePose: 7, lifeRead: 5 });
+  assert.equal(trace.requests.length, 1);
+  await f.dm("醒了吗");
+  assert.deepEqual(trace.requests.at(-1).turns.map(t => t.text), ["留一句", "再留一句"]);
+  assert.equal(trace.requests.at(-1).world.activity, "伸懒腰");
+  assert.equal(trace.sent.at(-1).text, "听到了");
+});
+
+test("a new sleep transition wins over a late model reply, a visit and a release invitation", async t => {
+  const f = await fixture(t, { initial: { lifeInspiration: true } });
+  const { trace, tide } = f;
+  await f.startQQ();
+  await f.step();
+  const chat = Promise.withResolvers(), started = Promise.withResolvers();
+  const request = f.peer.request;
+  f.peer.request = (r, signal) => {
+    if (r.op !== "direct") return request(r, signal);
+    started.resolve(signal);
+    return chat.promise;
+  };
+  const pending = f.dm("还在吗");
+  const signal = await started.promise;
+  trace.status.lifeActivity = "打盹";
+  chat.resolve({ text: "迟到的回复" });
+  await pending;
+  assert.ok(signal.aborted);
+  assert.match(trace.sent.at(-1).text, /^【状态】大肥鱼正在打盹/);
+  assert.equal(trace.sent.length, 2);
+  trace.release = { id: "b".repeat(64), at: trace.time, url: "https://github.com/fixture/package/releases/tag/1" };
+  await f.step({ lifeRead: 2 });
+  await f.step({ lifeActivity: "画画" });
+  assert.equal(trace.requests.length, 0);
+  const opened = Promise.withResolvers(), visit = Promise.withResolvers();
+  tide.find = ({ signal }) => { opened.resolve(signal); return visit.promise; };
+  await tide.command({ action: "explore", commandId: randomUUID() });
+  const browser = await opened.promise;
+  trace.status.lifeActivity = "睡觉";
+  await tide.refreshLife(true);
+  assert.ok(browser.aborted);
+  visit.resolve({ source: "nasa", id: "late", topic: "space" });
+  await tide.idle();
+  assert.deepEqual(tide.view().finds, []);
+  assert.deepEqual(tide.view().messages, []);
+});
+
+test("chat never trusts an old social sample or an ambiguous or disconnected board", async t => {
+  const f = await fixture(t);
+  const { tide, trace } = f;
+  trace.mode = "direct";
+  await f.step();
+  assert.equal(tide.view().presence.activity, "看海");
+  trace.status.lifeActivity = "打盹";
+  await tide.command({ action: "chat", commandId: randomUUID(), engine: "workbuddy", text: "先别打扰" });
+  await tide.idle();
+  assert.equal(tide.view().snoozeUntil, trace.time + 3600000);
+  assert.deepEqual(tide.view().messages.map(m => [m.role, m.delivery]), [["me", "asleep"]]);
+  trace.on = false;
+  assert.deepEqual(tide.view().presence, { state: "unknown" });
+  await f.startQQ();
+  await f.dm("在吗");
+  assert.match(trace.sent.at(-1).text, /没有送达/);
+  trace.on = true;
+  const [device] = f.hub.listDevices();
+  f.hub.listDevices = () => [device, { ...device, deviceId: "other" }];
+  assert.deepEqual(await tide.refreshLife(), { state: "unknown" });
+  assert.equal(trace.requests.length, 0);
+});
+
+test("concurrent status reads never pile up on USB or apply a late sample across a reconnect", async t => {
+  const { hub, tide, trace } = await fixture(t);
+  const wait = Promise.withResolvers();
+  let calls = 0;
+  hub.standaloneAgentCommand = async (id, command) => {
+    assert.equal(id, "board");
+    assert.equal(command, "agent.status");
+    ++calls;
+    return wait.promise;
+  };
+  const readers = Array.from({ length: 8 }, () => tide.refreshLife(true));
+  assert.equal(calls, 1);
+  trace.on = false;
+  await tide.refreshLife();
+  trace.on = true;
+  wait.resolve(status);
+  for (const p of await Promise.all(readers)) assert.deepEqual(p, { state: "unknown" });
+  assert.equal((await tide.refreshLife()).state, "awake");
+  assert.equal(calls, 2);
+  trace.time += 16_000;
+  assert.equal(tide.view().presence.state, "unknown");
+});
 
 test("a meeting changes the next independent exploration and a new painting cannot talk back", async t => {
   const solo = await fixture(t), met = await fixture(t, { initial: { lifeInspiration: true } });

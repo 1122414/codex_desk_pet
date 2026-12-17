@@ -60,12 +60,12 @@ export class TideService {
   #failure = false;
 
   constructor({
-    store, repository = new TideRepository(), now = Date.now, journal = readJournal,
+    store, repository = new TideRepository(), now = Date.now, journal = readJournal, requireBoard = false,
     find = (request) => discover(request, { visit: visitVideo }),
     chat = composeChat, ask = composeQuestion, keep = makeKeepsake, ping = notify,
     capabilities = async () => ({ model: await hasLocalModel(), browser: await hasBrowser() }),
   }) {
-    Object.assign(this, { store, repository, now, journal, find, chat, ask, keep, ping, capabilities });
+    Object.assign(this, { store, repository, now, journal, find, chat, ask, keep, ping, capabilities, requireBoard });
     this.revision = randomUUID();
   }
 
@@ -109,6 +109,19 @@ export class TideService {
     return !this.#quiet() && this.#state.snoozeUntil <= this.now();
   }
 
+  get presence() {
+    return this.friendship?.body.presence ?? (this.requireBoard ? { state: "unknown" } : null);
+  }
+
+  async refreshLife(fresh = false) {
+    return this.friendship ? this.friendship.refreshLife(fresh) : this.presence;
+  }
+
+  rest() {
+    // A direct message may still need a receipt. Never let a late visit or nudge surface after waking.
+    if (this.#running?.kind !== "chat") this.#interrupt();
+  }
+
   // Only the existing public topic vocabulary may leave the local activity summary.
   todayTopics() {
     if (this.#failure || this.#stopped || this.#state.policy.paused || this.#journal.status !== "ready" ||
@@ -150,15 +163,17 @@ export class TideService {
     const s = this.#state;
     if (!s) throw new InboxError("信箱尚未载入");
     const now = this.now();
+    const presence = this.presence;
     return {
       revision: this.revision, policy: s.policy, policyVersion: s.policyVersion, capabilities: this.#capabilities,
-      status: this.#reason(), doing: this.#running?.kind ?? null,
+      status: this.#reason(), presence, doing: this.#running?.kind ?? null,
       journal: this.#journal, recent: this.#recent?.until > now ? this.#recent.topic : null,
       interests: this.#interests().filter((v) => v.signals.length).map(({ score, ...item }) => item),
       unread: s.messages.filter((m) => m.role === "fish" && m.at > s.readAt).length,
       messages: s.messages.map((m) => m.role === "fish" ? { ...m, explanation: explainMessage(m) } : m),
       audit: s.audit, finds: s.finds.map((v) => ({ ...v, key: keyOf(v), url: videoLink(v.source, v.id) })),
-      snoozeUntil: s.snoozeUntil, allowedVisit: this.#capabilities.browser && canVisit(s, now, true),
+      snoozeUntil: s.snoozeUntil, allowedVisit: (!presence || presence.state === "awake") &&
+        this.#capabilities.browser && canVisit(s, now, true),
       attempts: s.attempts.filter((a) => a.at > now - DAY).length,
     };
   }
@@ -250,6 +265,8 @@ export class TideService {
 
   async tick() {
     if (this.#stopped || this.#failure || this.#state.policy.paused) return;
+    const presence = await this.refreshLife();
+    if (presence && presence.state !== "awake") return;
     await this.#sample();
     await this.#tail;
     if (this.#running || this.#quiet() || this.#state.snoozeUntil > this.now()) return;
@@ -286,6 +303,8 @@ export class TideService {
   }
 
   async #deliver(text, details, signal) {
+    const presence = await this.refreshLife(true);
+    if (presence && presence.state !== "awake") return;
     const sent = await this.#edit((s, now) => {
       const separateInbox = details.video && this.friendship?.acceptsVideo(details.video);
       if (this.#reason(separateInbox) !== "ready" || s.messages.some((m) => m.text === text && !details.video)) return false;
@@ -297,7 +316,7 @@ export class TideService {
     if (sent && details.video && this.friendship && !this.#quiet() && this.now() >= this.#busyUntil) {
       if (await this.friendship.video(details.video).catch(() => false)) return;
     }
-    if (sent && this.#state.policy.notifications && !this.#quiet() && this.now() >= this.#busyUntil) {
+    if (sent && !signal.aborted && this.#state.policy.notifications && !this.#quiet() && this.now() >= this.#busyUntil) {
       try { await this.ping(signal); } catch {
         await this.#edit((s, now) => log(s, now, "系统通知未送达，消息已留在信箱"), signal);
       }
@@ -305,6 +324,8 @@ export class TideService {
   }
 
   async #visit(manual, signal) {
+    const presence = await this.refreshLife(true);
+    if (presence && presence.state !== "awake") return;
     const events = [];
     const started = await this.#edit((s, now) => {
       if (!canVisit(s, now, manual) || (!manual && this.#quiet())) return false;
@@ -323,6 +344,8 @@ export class TideService {
       },
     });
     signal.throwIfAborted();
+    const after = await this.refreshLife(true);
+    if (after && after.state !== "awake") return;
     const video = found ? { ...found, at: this.now() } : null;
     await this.#edit((next, now) => {
       for (const event of events) log(next, now, event);
@@ -348,6 +371,14 @@ export class TideService {
   async #reply(text, signal) {
     const s = this.#state;
     const reply = localReply(text, this.#journal, s, this.now());
+    const presence = await this.refreshLife(true);
+    if (presence && presence.state !== "awake") {
+      await this.#edit((next) => {
+        if (reply.snoozeUntil) next.snoozeUntil = reply.snoozeUntil;
+        next.messages.at(-1).delivery = presence.state;
+      }, signal);
+      return;
+    }
     const fixed = reply.fixed || reply.snoozeUntil || reply.video;
     let answer = "";
     if (!fixed && s.policy.model && this.#capabilities.model) {
@@ -363,6 +394,11 @@ export class TideService {
   async command({ action, commandId, version, patch, text, messageId, vote }) {
     if (!validId(commandId)) throw new InboxError("私信操作编号无效");
     if (this.#state.commands.includes(commandId)) return;
+    if (action === "explore") {
+      const presence = await this.refreshLife(true);
+      if (presence?.state === "asleep") throw new InboxError("大肥鱼正在" + presence.activity + "，等她醒来再邀请吧");
+      if (presence?.state === "unknown") throw new InboxError("暂时连不上桌上的小屋，未开始探索");
+    }
     const accepted = await this.#edit((s, now) => {
       if (s.commands.includes(commandId)) return false;
       if (action === "policy" || action === "forget") {

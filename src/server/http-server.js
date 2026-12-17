@@ -200,8 +200,10 @@ export class DeskHttpServer {
       this.#requireMutationAccess(req);
       if (!this.tide) throw new HttpError(503, "私信服务不可用，请检查本机存档");
       if (req.method === "GET" && route === "/api/tide") {
+        await this.tide.refreshLife?.();
         const state = this.tide.view();
-        const key = [state.revision, state.status, state.allowedVisit, state.attempts].join("-");
+        const key = [state.revision, state.status, state.allowedVisit, state.attempts,
+          state.presence?.state, encodeURIComponent(state.presence?.activity ?? "")].join("-");
         if (req.headers["x-tide-revision"] === key) {
           res.writeHead(204, { "Cache-Control": "no-store" });
           res.end();

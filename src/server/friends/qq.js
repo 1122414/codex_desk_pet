@@ -32,8 +32,8 @@ export class QQChannel {
   #peers = new Map();
   #closed = false;
   #published = 0;
-  constructor({ dir, book, reply, now = Date.now, bot = (options) => new QQBot(options) }) {
-    Object.assign(this, { dir, book, reply, now, bot });
+  constructor({ dir, book, reply, presence, now = Date.now, bot = (options) => new QQBot(options) }) {
+    Object.assign(this, { dir, book, reply, presence, now, bot });
   }
 
   refresh() {
@@ -138,30 +138,46 @@ export class QQChannel {
     const shareKey = "share:" + peer.identity;
     if (text === "关闭分享" || text === "开启分享") {
       this.book.set(shareKey, text === "开启分享");
-      return send(text === "开启分享" ? "碰到想给你看的东西，我会发到这里。" : "好，先不主动发消息了。");
+      return send(text === "开启分享" ? "【设置】已开启主动分享。" : "【设置】已关闭主动分享。");
     }
     if (text === "清空对话") {
       peer.active?.abort();
       peer.turns = [];
+      peer.sleepNotified = false;
       return send("这次 QQ 对话的上下文清空了。");
     }
-    if (text === "帮助") return send((peer.role === "fish" ? "我是大肥鱼。" : "我是浊蒂。") +
+    if (text === "帮助") return send((peer.role === "fish" ? "【大肥鱼】" : "【浊蒂】") +
       "可以直接聊天。发「表情 小船」试试，也可以说「近况」「开启分享」「关闭分享」或「清空对话」。" +
-      (peer.role === "fish" ? "想知道我在你的日常里注意到了什么，可以问「我的近况」。" : ""));
+      (peer.role === "fish" ? "想知道她注意到了什么，可以问「我的近况」。" : ""));
     if (/^表情(?:\s|$)/.test(text)) {
+      if (peer.role === "fish" && this.presence) {
+        const body = await this.presence();
+        if (body.state !== "awake") return send(body.state === "asleep" ?
+          "【状态】大肥鱼正在" + body.activity + "。" : "【状态】暂时连不上桌上的小屋。");
+      }
       const name = text.slice(2).trim();
       return Object.hasOwn(stickers, name) ? send("", name) : send("选一个吧，" + Object.keys(stickers).join("、"));
     }
-    if (!text || msg.attachments?.length) return send("现在我能收文字，图片里的内容我还看不到。");
-    if (Buffer.byteLength(text) > 1400) return send("这条有点长，分几句发给我吧。");
-    if (peer.active) return send("上一句我还在想，等一下。");
+    if (!text || msg.attachments?.length) return send("【提示】暂时只支持文字消息。");
+    if (Buffer.byteLength(text) > 1400) return send("【提示】消息太长，请分几句发。");
+    if (peer.active) return send("【提示】上一条还在处理中，请稍后再发。");
     const controller = peer.active = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(50_000)]);
     try {
       const answer = await this.reply({ role: peer.role, text, id, turns: peer.turns.slice(-4), signal })
         .catch(() => null);
       if (signal.aborted || !this.#live(peer)) return;
-      if (!answer?.text) return send("现在还接不上，等一会儿再说吧。");
+      if (answer?.held === "unknown") return send("【状态】暂时连不上大肥鱼的小屋，这条消息没有送达。");
+      if (answer?.held === "asleep") {
+        const status = "【状态】大肥鱼正在" + answer.activity + "。";
+        if (text === "近况" || text === "我的近况") return send(status);
+        peer.turns = [...peer.turns, { from: "you", text: text.slice(0, 180) }].slice(-4);
+        if (peer.sleepNotified) return;
+        peer.sleepNotified = true;
+        return send(status + "暂留最近四句，醒来后你再发消息时一起看。");
+      }
+      peer.sleepNotified = false;
+      if (!answer?.text) return send("【状态】这次没有收到回复，未自动重试。");
       if (await this.#send(peer, answer, msg.messageId) && this.#live(peer) && !signal.aborted) {
         peer.turns = [...peer.turns, { from: "you", text: text.slice(0, 180) },
           { from: peer.role, text: answer.text.slice(0, 180) }].slice(-4);

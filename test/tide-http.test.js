@@ -52,4 +52,13 @@ test("IM requires a local host, private session and CSRF on reads and writes, ev
   assert.match(await (await fetch(inbox, { headers: auth })).text(), /不会送到/);
   assert.equal((await fetch(inbox, json({ action: "explore" }))).status, 409);
   assert.equal((await fetch(inbox, json({ action: "command", path: "/etc" }))).status, 409);
+  const body = { presence: { state: "awake", activity: "看海" } };
+  tide.friendship = { body, refreshLife: async () => body.presence };
+  const awake = await fetch(inbox, { headers: auth });
+  const headers = { ...auth, "x-tide-revision": awake.headers.get("x-tide-revision") };
+  assert.equal((await fetch(inbox, { headers })).status, 204);
+  body.presence = { state: "asleep", activity: "打盹" };
+  const sleep = await fetch(inbox, { headers });
+  assert.equal(sleep.status, 200);
+  assert.deepEqual((await sleep.json()).presence, body.presence);
 });
