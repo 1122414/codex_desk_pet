@@ -81,8 +81,11 @@ export class Recollections {
     return stamp(since) && since <= this.now() && this.state.last <= this.now();
   }
 
-  touch() {
-    this.state.last = Math.max(this.now(), this.state.last);
+  touch(at) {
+    const now = this.now();
+    this.state.last = Math.max(now, this.state.last);
+    // Compare QQ timestamps with each other. Local receipt time includes transport delay.
+    if (stamp(at) && at <= now) this.state.latest = Math.max(this.state.latest ?? 0, at);
     this.save();
   }
 

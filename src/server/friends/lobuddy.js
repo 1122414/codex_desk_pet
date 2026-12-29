@@ -19,10 +19,10 @@ export class Lobuddy {
   mode() { return permit(this.dir)?.mode ?? "off"; }
   async request(request, signal) {
     const access = permit(this.dir);
-    if (!access || signal?.aborted || (request.op === "meet" && access.mode !== "social")) return null;
+    if (!access || signal?.aborted || (["meet", "idea"].includes(request.op) && access.mode !== "social")) return null;
     const frame = JSON.stringify({ key: access.key, request }) + "\n";
     if (Buffer.byteLength(frame) > 12_288) return null;
-    const ms = { pulse: 2500, direct: 49_000, meet: 98_000 }[request.op];
+    const ms = { pulse: 2500, direct: 49_000, meet: 98_000, idea: 49_000 }[request.op];
     if (!ms) return null;
     return new Promise((resolve) => {
       const socket = connect({ path: join(this.dir, "peer.sock"), signal });

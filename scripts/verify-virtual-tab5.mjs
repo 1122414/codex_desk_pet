@@ -255,7 +255,10 @@ export async function verifyVirtualTab5() {
       "虚拟 Tab5 未能开始专注",
     );
     deviceWifi.sendCommand("focus.start", { presetId: "standard" }, focusStartId);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitFor(
+      () => commandResults.some(event => event.commandId === focusStartId && event.ok && event.result?.duplicate),
+      "虚拟 Tab5 未收到重复专注命令的确认",
+    );
     assert.equal(focusService.snapshot().status, "focusing");
 
     const focusPauseId = "virtual-focus-pause-0001";
@@ -286,7 +289,10 @@ export async function verifyVirtualTab5() {
       text: "虚拟提醒",
       dueAt: reminderDueAt,
     }, reminderCreateId);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitFor(
+      () => commandResults.some(event => event.commandId === reminderCreateId && event.ok && event.result?.duplicate),
+      "虚拟 Tab5 未收到重复提醒命令的确认",
+    );
     assert.equal(reminderScheduler.list().length, 1);
     const reminderId = reminderScheduler.list()[0].id;
     reminderScheduler.close();

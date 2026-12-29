@@ -1,4 +1,4 @@
-#include "life_commands.hpp"
+#include "journey.hpp"
 
 #include <cassert>
 #include <cstring>
@@ -10,7 +10,8 @@
 using namespace codex;
 using namespace codex::firmware;
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && !std::strcmp(argv[1], "--journey")) return runJourney();
   M5Canvas canvas;
   canvas.setPsram(true);
   canvas.setColorDepth(16);

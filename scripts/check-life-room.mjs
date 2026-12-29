@@ -44,6 +44,10 @@ try {
     ...application.map(name => path.join(core, name)), ...sources.map(name => path.join(lib, name)),
     ...objects, ...sdl("--libs"), ...(process.platform === "darwin" ? ["-Wl,-dead_strip"] : []), "-o", exe,
   ], { stdio: "inherit" });
+  if (process.argv.includes("--journey")) {
+    const { runJourney } = await import("./life-journey.mjs");
+    await runJourney(exe);
+  }
   execFileSync(exe, [], { cwd: temp, stdio: "inherit" });
   await mkdir(output, { recursive: true });
   for (const file of (await readdir(temp)).filter(name => name.endsWith(".rgb"))) {

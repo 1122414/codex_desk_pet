@@ -61,6 +61,8 @@ npm run test:life-room
 
 最后一项是本机可选测试，需要 C++17、SDL2 的 `sdl2-config` 和上一步的 PlatformIO 编译记录。它从编译依赖里定位对应的 M5GFX，运行真实的房间代码并核对每次局部刷新。合成时钟和内存卡只在这个测试进程中使用，图片保存在 `output/life/previews/`，不接触实机。没有生成 `room.hpp` 的干净检出会使用原主题首页。
 
+需要连同 QQ 与 Lobuddy 一起验证时，先在相邻的 `Lobuddy` 仓库构建 `npm run build:packages`，再在本仓库执行 `npm run test:life-room -- --journey`。可用 `LOBUDDY_RUNTIME_ROOT` 指向待验应用的 `Contents/Resources/app`。测试在临时目录使用真实本机套接字协议、模拟 QQ 和模型、合成时钟及内存卡。它从同一份起始记录回放三天，分别验证回来翻完、只翻一张、取消和回执丢失后离线取消。测试不接触私聊账号、真实额度或板端。
+
 ## 设计依据
 
 [Generative Agents](https://arxiv.org/abs/2304.03442) 提供了把经历用于后续行动的设计参考，[HermitClaw](https://github.com/brendanhogan/hermitclaw) 展示了让角色在独立环境里积累活动的实验。这里复用原有的 M5GFX、设备协议、RTC 和 microSD，活动选择和作品生成在板端执行，节省网络与推理开销。代价是活动范围、文字和创作题材受固件限制。

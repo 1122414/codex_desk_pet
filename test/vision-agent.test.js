@@ -7,11 +7,7 @@ import path from "node:path";
 import { DeskStore } from "../src/server/desk-store.js";
 import { VisionAgent } from "../src/server/vision-agent.js";
 
-async function settle() {
-  await new Promise((resolve) => setTimeout(resolve, 15));
-}
-
-test("camera JPEG is authenticated, reassembled, analyzed, and removed", async (t) => {
+test("camera JPEG is authenticated, reassembled, analyzed, and removed", { timeout: 3_000 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-vision-test-"));
   const observations = [];
   const careAgent = {
@@ -26,11 +22,12 @@ test("camera JPEG is authenticated, reassembled, analyzed, and removed", async (
   };
   const store = new DeskStore();
   const events = [];
+  const reply = Promise.withResolvers();
   const session = {
     ready: true,
     deviceId: "tab5-vision-1",
     transport: { kind: "wifi" },
-    sendEvent: (event) => events.push(event),
+    sendEvent: (event) => { events.push(event); reply.resolve(); },
   };
   const agent = new VisionAgent({ store, careAgent, root });
   t.after(() => agent.close());
@@ -62,7 +59,7 @@ test("camera JPEG is authenticated, reassembled, analyzed, and removed", async (
     event: "vision.capture.end",
     captureId,
   }), true);
-  await settle();
+  await reply.promise;
 
   assert.deepEqual(observations, [{
     image: jpeg,

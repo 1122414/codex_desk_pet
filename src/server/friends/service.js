@@ -4,7 +4,8 @@ import { QQChannel } from "./qq.js";
 import { Lobuddy } from "./lobuddy.js";
 import { BoardLife, asleep, worldOf } from "./board-life.js";
 import { Agreements, agreementIntent } from "./agreements.js";
-import { projectText } from "../../shared/life-actions.js";
+import { newMaterial, stillCurrent } from "./ideas.js";
+import { projectText, validIdea } from "../../shared/life-actions.js";
 import { videoLink } from "../tide/videos.js";
 import { TOPICS } from "../tide/curiosity.js";
 
@@ -42,16 +43,20 @@ export class Friendship {
   #life = new AbortController();
   #lastCheck = -Infinity;
   #release = null;
+  #thinking;
+  #contactAt = 0;
   constructor({ hub, tide, dir = FRIENDS_HOME, peer = new Lobuddy(), now = Date.now,
     book = new Book(dir), bot } = {}) {
     Object.assign(this, { hub, tide, now, peer, book });
     this.#start = this.now();
     this.body = new BoardLife(hub, now, () => {
       this.#recent = null;
+      this.pauseIdeas();
       this.tide?.rest();
     });
     this.agreements = new Agreements({ book, hub, body: this.body, now, owner: () => this.qq.owner });
     this.qq = new QQChannel({ dir, now, book, bot, agreements: this.agreements, reply: (message) => this.respond(message),
+      contact: () => { this.#contactAt = this.now(); this.pauseIdeas(); },
       presence: () => this.refreshLife(true) });
   }
 
@@ -67,6 +72,7 @@ export class Friendship {
   start() {
     if (this.#timer) return;
     const tick = () => {
+      if (this.#thinking && !this.#idle()) this.pauseIdeas();
       try { this.qq.refresh(); } catch { /* Faults stay local to the optional channel. */ }
       if (this.#task || this.now() - this.#lastCheck < 60_000) {
         void this.refreshLife().catch(() => {});
@@ -121,6 +127,37 @@ export class Friendship {
     }
   }
 
+  pauseIdeas() { this.#thinking?.abort(); }
+
+  #idle() {
+    const owner = this.qq.owner;
+    return this.#eligible() && this.tide.idleForIdea?.() && owner?.enabled("ideas") &&
+      this.now() - Math.max(this.#contactAt, owner.state.last) >= 12 * 60_000;
+  }
+
+  async #imagine(request, current, signal) {
+    const owner = this.qq.owner;
+    if (!this.#idle() || !owner || request.at < owner.state.flags.ideas || signal.aborted || this.#thinking) return;
+    const controller = this.#thinking = new AbortController();
+    const run = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(55_000)]);
+    const live = () => !run.aborted && this.qq.owner === owner && this.#idle() &&
+      request.at >= owner.state.flags.ideas;
+    try {
+      const fresh = await this.body.read(true);
+      if (!live() || !stillCurrent(fresh, current, this.now()) ||
+          !this.book.claim(request.id, "ideas", this.now(), 48)) return;
+      const proposal = await this.peer.request(request, run);
+      if (!live() || !validIdea(proposal)) return;
+      const pulse = await this.#available();
+      if (!live() || pulse?.ideas !== 1) return;
+      const after = await this.body.read(true);
+      if (!live() || !stillCurrent(after, current, this.now())) return;
+      await this.hub.lifeAction(current.device, "idea", {
+        ...proposal, expected: current.status.lifeChange, at: Math.floor(this.now() / 1000),
+      }).catch(() => null);
+    } finally { if (this.#thinking === controller) this.#thinking = null; }
+  }
+
   async check() {
     const current = await this.body.read();
     await this.agreements.reconcile(current);
@@ -129,6 +166,7 @@ export class Friendship {
     if (!pulse) { this.#recent = null; return; }
     const now = this.now();
     const change = independentChange(this.#recent, current);
+    const material = pulse.ideas === 1 && this.#idle() ? newMaterial(this.#recent, current) : null;
     this.#recent = current && !asleep(current.status) && !signal.aborted ? current : null;
     const release = publicRelease(pulse.release, now, this.#start);
     const fresh = release && release.id !== this.#release;
@@ -138,6 +176,10 @@ export class Friendship {
       await this.#contact("buddy", release.id, "我刚看到订阅里有个新版本，想把这条留给你。\n" + release.url);
     }
     const event = change ?? (fresh ? release : null);
+    // An actual encounter takes precedence. A refused encounter never triggers a second inference.
+    if (material && !fresh && (!event || pulse.usage?.encounters >= 2 || pulse.usage?.social >= 4)) {
+      return this.#imagine(material, current, signal);
+    }
     if (!event || !this.#recent || !this.#eligible() || (await this.refreshLife(true)).state !== "awake" ||
         signal.aborted || !this.book.claim(event.id, "encounters", now, 48)) return;
     const memories = this.#notes();
@@ -158,6 +200,7 @@ export class Friendship {
   }
 
   async respond({ role, text, id, turns = [], channel = "qq", signal, recall }) {
+    this.pauseIdeas();
     if (signal.aborted || this.#life.signal.aborted) return null;
     const fish = role === "fish";
     const current = fish ? await this.body.read(true) : null;

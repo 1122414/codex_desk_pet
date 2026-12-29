@@ -60,6 +60,12 @@ The closed-inbox control exposed a second loss point. After 15 minutes of contin
 
 In [the seven-day QQ test](../../../test/friends-service.test.js), the two authorized workloads now each yield 28 explorations, four questions and three videos. With desktop questions disabled the control yields zero questions and seven videos. With no answers only the first two attempts survive. The first two tests in that group also exercise owner-only recall across restart and withdrawal while a reply is pending. A synthetic gateway acceptance is not evidence of phone receipt. For rebind, decay, quotes, single-use permission and lost acknowledgement see [QQ tests](../../../test/friends-qq.test.js).
 
+### Consent, clocks and one-off ideas
+
+A fresh message can still arrive out of order. A synthetic delayed opt-in with a different message ID re-enabled ideas after withdrawal on restart. Compare the QQ creation time with the owner's previous QQ timestamp, keeping the local receipt time separate for inactivity. The real SDK loopback uses two clocks and exposed a regression when a slightly fast platform clock was treated as a blanket refusal. Keep the existing skew tolerance for incoming messages and apply the stricter evidence time at the write. [The delayed opt-in case](../../../test/friends-qq.test.js) and [SDK handshake](../../../test/friends-sdk.test.js) both passed after this change.
+
+A second failure appeared at the return from the model. Dropping the uptime field let a proposal through because a less-than comparison against a missing value is false. Require positive proof that uptime **and** committed generation have not gone backwards before writing. See “current activity wins” in [the service tests](../../../test/friends-service.test.js). Verify both the installed receiver and the board logic in isolation with [the three-day journey](../../../scripts/life-journey.mjs). The four branches used real socket and store code with a synthetic model, owner and SD card.
+
 ## Checks and limits
 
 - `npm run test:tide -- --native --live` uses synthetic activity, the installed local model, an offscreen WKWebView and a separate Chrome process. Inspect the printed seconds, the card and its message origin. A successful navigation alone cannot establish playback.

@@ -118,6 +118,12 @@ export class TideService {
     return !this.#quiet() && this.#state.snoozeUntil <= this.now();
   }
 
+  idleForIdea() {
+    const now = this.now();
+    return this.friendsAllowed() && !this.#running && !this.#retiring.size && now >= this.#busyUntil &&
+      !(this.#state.messages.at(-1)?.at > now - 12 * MIN) && !(this.#state.sent.at(-1) > now - 12 * MIN);
+  }
+
   get presence() {
     return this.friendship?.body.presence ?? (this.requireBoard ? { state: "unknown" } : null);
   }
@@ -265,6 +271,7 @@ export class TideService {
 
   #launch(kind, work) {
     if (this.#running || this.#stopped || this.#failure || this.#state.policy.paused) return false;
+    this.friendship?.pauseIdeas?.();
     const controller = new AbortController();
     const task = { controller, kind };
     this.#running = task;
@@ -525,6 +532,7 @@ export class TideService {
       s.commands.push(commandId);
     });
     if (!accepted) return;
+    this.friendship?.pauseIdeas?.();
     if (action === "chat") this.#launch("chat", (signal) => this.#reply(item, commandId, engine, signal));
     if (action === "explore") this.#launch("exploring", (signal) => this.#visit(true, signal));
     if (action === "policy") await this.#sample();

@@ -150,7 +150,8 @@ export class QQChannel {
     const at = Date.parse(msg.timestamp);
     const last = memory?.state.last;
     if (last && (now - last >= DAY || now < last)) peer.turns = [];
-    memory?.touch();
+    const delayed = memory && at < memory.state.latest;
+    memory?.touch(at);
     const interrupt = () => {
       peer.active?.abort();
       peer.active = null;
@@ -159,6 +160,9 @@ export class QQChannel {
     };
     if (quoted || msg.attachments?.length) return send("【提示】请直接发一条文字，引用或附件不作为指令和记忆。");
     if (!text || Buffer.byteLength(text) > 1400) return send("【提示】请发一条简短的文字消息。");
+    if (delayed && !/^(?:关闭|停止|忘记|忘掉|删除|清空)/.test(text)) {
+      return send("【提示】这条消息比已经收到的消息更早，没有用于对话、授权或记忆。");
+    }
     const shareKey = "share:" + peer.identity;
     if (text === "关闭分享" || text === "开启分享") {
       this.book.set(shareKey, text === "开启分享");

@@ -281,3 +281,26 @@ test("revocation or a correction retires a prepared QQ question, and failed tran
   f.advance(3*DAY);
   assert.equal(f.qq.greeting(),undefined);
 });
+
+test("a delayed opt-in or old owner statement cannot undo withdrawal or forgetting across restart", async t => {
+  const reply = async input => ({ text: "听见啦", candidate: { subject: "钢琴", evidence: input.text, salience: "recent" } });
+  const f = fixture(t, reply);
+  const delayed = { timestamp: new Date(1_812_345_678_000).toISOString() };
+  await f.msg("a", "开启记忆");
+  await f.msg("b", "我在学钢琴");
+  f.advance(3_000);
+  await f.msg("c", "忘掉所有近况");
+  await f.msg("d", "关闭独处构思");
+  f.close();
+  const g = fixture(t, reply, f.dir);
+  g.advance(5_000);
+  await g.msg("e", "开启独处构思", fish, delayed);
+  assert.equal(g.qq.owner.enabled("ideas"), false);
+  await g.msg("f", "只记这件：我刚买了钢琴", fish, delayed);
+  await g.msg("g", "我在练钢琴", fish, delayed);
+  assert.deepEqual(g.qq.owner.items, []);
+  await g.msg("h", "开启独处构思");
+  assert.equal(g.qq.owner.enabled("ideas"), true);
+  await g.msg("i", "我在学钢琴");
+  assert.equal(g.qq.owner.items.length, 1);
+});

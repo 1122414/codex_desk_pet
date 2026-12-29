@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { Friendship, independentChange } from "../src/server/friends/service.js";
 import { DAY } from "../src/server/friends/book.js";
+import { newMaterial } from "../src/server/friends/ideas.js";
 import { bind } from "../src/server/friends/private-files.js";
 import { TideService } from "../src/server/tide/service.js";
 import { emptyState } from "../src/server/tide/repository.js";
@@ -832,4 +833,137 @@ test("project replies separate one completed craft and an unfulfilled wish and n
   await f.dm("最近好吗");
   assert.deepEqual(f.trace.requests[0].world, { activity: "看海", boats: 2, paintings: 3 });
   assert.ok(!JSON.stringify(f.trace.requests).includes("海的另一边"));
+});
+
+const workshop = { ...modern, lifeQuiet: true, lifeOpenIdea: true, lifeUptimeMs: 10_000, lifeChange: 8,
+  lifeChangedAt: start / 1000 - 45, lifeMaterial: 2, lifeSkies: 0x22, lifeGoal: 1, lifeStep: 2, lifeAttempts: 0 };
+const proposal = { title: "带着小船去找长夜", aim: 2, need: 2 };
+async function studio(t, { opt = true, compatible = true, active = true } = {}) {
+  const f = await fixture(t, { initial: workshop });
+  const { trace } = f;
+  const writes = [];
+  await f.startQQ();
+  if (opt) await f.dm("开启独处构思");
+  const other = f.peer.request;
+  f.peer.request = async (req, signal) => {
+    if (req.op === "pulse") return { ...await other(req, signal), ideas: compatible ? 1 : undefined,
+      usage: { encounters: trace.encounters ?? 0, social: 0 } };
+    if (req.op !== "idea") return other(req, signal);
+    trace.requests.push(req);
+    return trace.answerIdea ? trace.answerIdea(signal) : proposal;
+  };
+  f.hub.lifeAction = async (...data) => { writes.push(data); return { saved: true }; };
+  if (active) await f.step({}, 13 * 60_000);
+  const finish = (patch = {}) => f.step({
+    lifeUptimeMs: trace.status.lifeUptimeMs + 60_000, lifeArt: trace.status.lifeArt + 1, lifeMaterial: 1,
+    lifeChange: trace.status.lifeChange + 1, lifeChangedAt: trace.time / 1000 + 40, ...patch,
+  });
+  return { f, trace, writes, finish };
+}
+
+test("one witnessed material becomes one tool-free proposal, never a QQ post, transcript, new invitation or reboot job", async t => {
+  const { f, trace, writes, finish } = await studio(t);
+  const count = trace.sent.length;
+  await finish();
+  assert.equal(trace.requests.length, 1);
+  const [request] = trace.requests;
+  assert.match(request.id, /^[a-f0-9]{64}$/);
+  assert.deepEqual(request, { op: "idea", version: 1, optIn: true, id: request.id,
+    at: trace.time - 20_000, event: "picture", paintings: 4, boats: 2, skies: [1,1],
+    capability: 0, goal: 1, step: 2, attempts: 0 });
+  assert.deepEqual(writes, [["board","idea",{ ...proposal, at: trace.time / 1000, expected: 9 }]]);
+  await f.step({ lifeDream: proposal.title, lifeOpenIdea: false, lifeStep: 4, lifeCommitted: 50 });
+  await f.reload();
+  f.friends.qq.refresh();
+  await f.step({ lifeOpenIdea: true });
+  await f.step();
+  assert.equal(trace.requests.length, 1);
+  assert.equal(trace.sent.length, count);
+  assert.equal(f.friends.book.get("fish"), null);
+});
+
+test("unknown peer, no permission, recent contact, rest, lost clock or a first sample cannot spend idea quota", async t => {
+  for (const options of [{ opt:false }, { compatible:false }, { active:false }]) {
+    const { trace, writes, finish } = await studio(t, options);
+    await finish();
+    assert.deepEqual(trace.requests, []);
+    assert.deepEqual(writes, []);
+  }
+  const { f, trace, writes, finish } = await studio(t);
+  await f.dm("陪伴设置");
+  await finish();
+  await f.step({}, 13 * 60_000);
+  trace.focused = true;
+  await finish();
+  trace.focused = false;
+  await f.step();
+  await finish({ lifeActivity: "睡觉" });
+  await f.step({ lifeActivity: "画画" });
+  await finish({ lifeQuiet: false });
+  await f.step({ lifeQuiet: true });
+  await finish({ lifeUptimeMs: 10 });
+  await finish({ lifeChange: 34 });
+  await finish({ lifeChangedAt: trace.time / 1000 - 200 });
+  await finish({ lifeChangedAt: trace.time / 1000 + 65 });
+  await finish({ lifeCanSave: false });
+  await finish({ lifeCanSave: true });
+  await finish({ lifeApi: undefined });
+  assert.deepEqual(trace.requests, []);
+  assert.deepEqual(writes, []);
+});
+
+test("current activity wins against an idea in flight, authorization and the same board are rechecked", async t => {
+  for (const change of ["disable","private","paused","focus","sleep","material","device","touch","late","restart","missing","rollback"]) {
+    const { f, trace, writes, finish } = await studio(t);
+    const started = Promise.withResolvers(), answer = Promise.withResolvers();
+    trace.answerIdea = signal => { started.resolve(signal); return answer.promise; };
+    const task = finish();
+    const signal = await started.promise;
+    if (change === "disable") await f.dm("关闭独处构思");
+    if (change === "private") await f.dm("我想做机器人");
+    if (change === "paused") trace.mode = "direct";
+    if (change === "focus") trace.focused = true;
+    if (change === "sleep") trace.status.lifeActivity = "打盹";
+    if (change === "material") trace.status.lifeChange++;
+    if (change === "device") trace.device = "two";
+    if (change === "touch") trace.status.lifeQuiet = false;
+    if (change === "late") trace.time += 170_000;
+    if (change === "restart") trace.status.lifeUptimeMs = 10;
+    if (change === "missing") delete trace.status.lifeUptimeMs;
+    if (change === "rollback") trace.status.lifeCommitted--;
+    if (change === "disable" || change === "private") assert.equal(signal.aborted, true);
+    if (change === "private") assert.equal(trace.sent.at(-1).text, "听到了");
+    answer.resolve(proposal);
+    await task;
+    assert.deepEqual(writes, [], change);
+    assert.equal(f.friends.book.used("ideas", start), 1);
+  }
+});
+
+test("an encounter precedes an idea, malformed or failed proposals never reach USB or retry", async t => {
+  const { f, trace, writes, finish } = await studio(t);
+  await finish({ lifeMaterial: 2, lifeArt: 3, lifeBoats: 3, lifeSkies: 0x321 });
+  assert.deepEqual(trace.requests.map(r => r.op), ["meet"]);
+  trace.encounters = 2;
+  await finish({ lifeMaterial: 2, lifeArt: 3, lifeBoats: 4, lifeSkies: 0x132 });
+  assert.deepEqual(trace.requests.at(-1).skies, [1,2,0]);
+  assert.equal(writes.length, 1);
+  for (const result of [null, { ...proposal, tool: "write" }, { ...proposal, title: "http://x" }, { ...proposal, need: 4 }]) {
+    trace.answerIdea = () => result;
+    await finish();
+    await f.step();
+  }
+  assert.equal(writes.length, 1);
+  assert.equal(trace.requests.length, 6);
+});
+
+test("a setback or new ability must have a real source and disciplined window", () => {
+  const prev = { device:"one", at:start, status:{ ...status, ...workshop } };
+  const candidate = patch => newMaterial(prev, { device:"one", at:start + 60_000,
+    status:{ ...prev.status, lifeChange:9, lifeUptimeMs:70_000, lifeChangedAt:start/1000+15, ...patch } });
+  assert.equal(candidate({ lifeMaterial:3, lifeArt:4, lifeAttempts:1 }).event, "setback");
+  assert.equal(candidate({ lifeMaterial:4, lifeNeed:2 }).capability, 2);
+  for (const patch of [{ lifeMaterial:3 }, { lifeMaterial:1 }, { lifeMaterial:2 }, { lifeMaterial:4 },
+    { lifeMaterial:1, lifeArt:4, lifeCommitted:40 }, { lifeMaterial:1, lifeArt:4, lifeSkies:0x55 }, { lifeMaterial:1, lifeArt:4, lifeSkies:0x111 }])
+    assert.equal(candidate(patch), undefined);
 });
