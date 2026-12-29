@@ -1,3 +1,4 @@
+import { lifePayload } from "./life-actions.js";
 import { validateStandaloneAgentCommand } from "./standalone-agent.js";
 import {
   createCipheriv,
@@ -64,6 +65,10 @@ export const MESSAGE_TYPES = Object.freeze([
 
 export const DEVICE_COMMANDS = Object.freeze([
   "life.inspire",
+  "life.reserve",
+  "life.release",
+  "life.query",
+  "life.idea",
   "agent.configure",
   "agent.status",
   "agent.message",
@@ -351,6 +356,10 @@ function validatePayload(type, payload) {
         !["star", "whale", "sail", "light"].includes(payload.idea) ||
         Object.keys(payload).some((key) => !["command", "commandId", "after", "idea"].includes(key)))) {
       throw new ProtocolError("Invalid painting inspiration");
+    }
+    if (["life.reserve", "life.release", "life.query", "life.idea"].includes(payload.command)) {
+      const { command, commandId, version, ...args } = payload;
+      if (version !== 1 || !lifePayload(command.slice(5), args)) throw new ProtocolError("Invalid room action");
     }
     if (payload.command?.startsWith("agent.")) {
       try {

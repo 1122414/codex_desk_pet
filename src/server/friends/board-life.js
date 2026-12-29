@@ -1,3 +1,5 @@
+import { lifeFields } from "../../shared/life-actions.js";
+
 const counter = (n) => Number.isSafeInteger(n) && n >= 0 && n <= 0xffffffff;
 
 export function worldOf(status) {
@@ -102,7 +104,7 @@ export class BoardLife {
       if (data && elapsed <= 2000) {
         const { lifeReady, lifeBoats, lifeArt, lifeGames, lifeDays, lifeRead, lifeActivity, lifeInspiration, lifePose } = data;
         return this.#publish({ device, at, status: { lifeReady, lifeBoats, lifeArt, lifeGames, lifeDays, lifeRead,
-          lifeActivity, lifeInspiration, lifePose } });
+          lifeActivity, lifeInspiration, lifePose, ...lifeFields(data) } });
       }
       if (asleep(data)) break;
       this.#last = null;

@@ -144,7 +144,9 @@ export class Recollections {
       if (name === "memory" && !on) for (const item of s.items) item.once = false;
       this.save();
       const hint = name === "memory" ? on ? "只从你接下来在这里说的近况里挑选，逐渐淡忘。可说「你记得什么」或「忘掉所有近况」。" :
-        "暂停记忆和使用旧近况。发「忘掉所有近况」可删除。" : "";
+        "暂停记忆和使用旧近况。发「忘掉所有近况」可删除。" :
+        name === "reserve" && on ? "可以说「下次翻贝壳，最后一对留给我」。发「留牌进度」查看，发「取消留牌」撤回。" :
+        name === "ideas" && on ? "只从小屋里的新经历出发，按 WorkBuddy 实际余量每天最多两次。发「你的打算」看看。" : "";
       return "【设置】" + (on ? "已开启" : "已关闭") + option[2] + "。" + hint;
     }
     if (clean === "陪伴设置") return Object.entries(settings).map(([t, n]) => t + (this.enabled(n) ? "已开" : "已关")).join("，") +

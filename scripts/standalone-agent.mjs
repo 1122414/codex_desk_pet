@@ -41,5 +41,9 @@ const response = await fetch(`${baseUrl}/api/devices/agent`, {
 });
 const result = await response.json();
 if (!response.ok) throw new Error(result.error ?? "设备配置失败");
-// The server projects a fixed diagnostic allowlist; never print the request or credentials.
+// A status probe can carry the previous voice reply and a private wish.
+if (operation === "status") {
+  delete result.lastReply;
+  delete result.lifeDream;
+}
 console.log(JSON.stringify(result, null, 2));

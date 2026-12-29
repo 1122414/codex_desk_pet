@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DAY, digest, identityFor } from "./book.js";
 import { boundAccount, ROLES } from "./private-files.js";
 import { Recollections } from "./recollections.js";
+import { agreementIntent } from "./agreements.js";
 
 const stickers = Object.freeze({
   鲸鱼: "spouting_whale", 小船: "sailboat", 大笑: "grinning_squinting_face",
@@ -33,8 +34,8 @@ export class QQChannel {
   #peers = new Map();
   #closed = false;
   #published = 0;
-  constructor({ dir, book, reply, presence, now = Date.now, bot = (options) => new QQBot(options) }) {
-    Object.assign(this, { dir, book, reply, presence, now, bot });
+  constructor({ dir, book, reply, presence, agreements, contact, now = Date.now, bot = (options) => new QQBot(options) }) {
+    Object.assign(this, { dir, book, reply, presence, agreements, contact, now, bot });
   }
 
   refresh() {
@@ -140,6 +141,7 @@ export class QQChannel {
     if (!accepts(msg, peer.owner, now) || !this.#live(peer)) return;
     const id = digest("qq", peer.identity, msg.messageId);
     if (!this.book.claim(id, "incoming:" + peer.identity, now, 16, 60_000)) return;
+    this.contact?.();
     this.book.set("unanswered:" + peer.identity, 0);
     const text = msg.content.trim();
     const send = (line, sticker) => this.#send(peer, { text: line, sticker }, msg.messageId);
@@ -169,12 +171,13 @@ export class QQChannel {
     if (text === "帮助") return send((peer.role === "fish" ? "【大肥鱼】" : "【浊蒂】") +
       "可以直接聊天。发「表情 小船」试试，也可以说「近况」「开启分享」「关闭分享」或「清空对话」。" +
       (memory ? "发「陪伴设置」看独立开关。「开启记忆」仅用于此后的本人私聊。「只记这件：…」可单独指定。" +
-        "可以问「你记得什么」「你怎么知道的」，说「这件事别问了」「忘掉这件事」「停止记忆」。" : ""));
+        "可以问「你记得什么」「你怎么知道的」，说「这件事别问了」「忘掉这件事」「停止记忆」。" +
+        "发「开启留牌」再约下一局，或问「留牌进度」「你的打算」。" : ""));
     const control = memory?.control(text);
-    if (control) {
-      interrupt();
-      return send(control);
-    }
+    const releasing = memory && /^(?:关闭|停止)留牌[。！？!?]*$/u.test(text);
+    const op = releasing ? "release" : memory && !control && agreementIntent(text);
+    if (control || op === "release") interrupt();
+    if (control && !(releasing && this.agreements)) return send(control);
     if (/^表情(?:\s|$)/.test(text)) {
       if (peer.role === "fish" && this.presence) {
         const body = await this.presence();
@@ -188,6 +191,12 @@ export class QQChannel {
     const controller = peer.active = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(50_000)]);
     try {
+      if (op) {
+        const reply = await this.agreements?.handle({ op, id, owner: memory, at, signal })
+          .catch(() => "【状态】还没有核实存档，请发「留牌进度」查询。");
+        if (signal.aborted || !this.#live(peer)) return;
+        return send((control || "") + (reply || "【状态】现在还不能留牌。"));
+      }
       const single = memory && text.match(/^(只记这件|确认记住)[：:]\s*(.+)$/);
       if (single) {
         const body = await this.presence?.();
@@ -212,7 +221,7 @@ export class QQChannel {
       peer.sleepNotified = false;
       if (!answer?.text) return send("【状态】这次没有收到回复，未自动重试。");
       if (recall?.propose && answer.candidate) memory.remember(text, answer.candidate, id, at);
-      if (await this.#send(peer, answer, msg.messageId) && this.#live(peer) && !signal.aborted) {
+      if (await this.#send(peer, answer, msg.messageId) && !answer.local && text !== "我的近况" && this.#live(peer) && !signal.aborted) {
         peer.turns = [...peer.turns, { from: "you", text: text.slice(0, 180) },
           { from: peer.role, text: answer.text.slice(0, 180) }].slice(-4);
       }

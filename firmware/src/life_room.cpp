@@ -34,6 +34,9 @@ constexpr Rect paper{596, 335, 116, 95};
 constexpr Rect shell{232, 240, 86, 80};
 constexpr Rect sign_button{638, 400, 276, 64};
 constexpr Rect paper_button{215, 365, 174, 62};
+constexpr Rect project_button{458, 110, 192, 55};
+constexpr Rect later_button{130, 466, 168, 66};
+constexpr Rect release_button{130, 557, 168, 66};
 constexpr Rect frame{307, 162, 180, 180};
 constexpr int frame_step = 245;
 constexpr std::uint16_t ink = 0x21c9;
@@ -98,13 +101,13 @@ void paperBoat(M5Canvas& c, const life::Boat& boat, int x, int y, int half) {
   }
 }
 
-void shellBoard(M5Canvas& c, const life::ShellGame& game) {
+void shellBoard(M5Canvas& c, const life::ShellGame& game, unsigned guest) {
   c.fillRoundRect(316, 440, 439, 226, 23, wood);
   c.fillRoundRect(319, 442, 433, 217, 21, ink);
   for (unsigned i = 0; i < life::kShells; ++i) {
     const auto r = tile(i);
     const int x = r.x + 47, y = r.y + 45;
-    const bool up = game.visible(i);
+    const bool up = game.visible(i) || guest == i;
     const bool pair = (game.matched & (1U << i)) != 0;
     c.fillRoundRect(r.x, r.y, r.width, r.height, 16, pair ? 0xbfb6 : up ? ivory : 0x232b);
     c.drawRoundRect(r.x + 3, r.y + 3, 88, 84, 14, up ? wood : 0xedf1);
@@ -205,10 +208,19 @@ bool LifeRoom::begin(bool mounted) {
 #endif
 }
 
+bool LifeRoom::apply(const life::Change& change, std::uint32_t now) {
+  if (change.kind == life::Change::Kind::Idea && !quiet(now)) return false;
+  if (!available() || !started_ || !can_save_ || now - last_tick_ > 2'000 ||
+      !store_.apply(world_, change, now, true)) return false;
+  redraw_ = true;
+  return true;
+}
+
 void LifeRoom::update(std::uint32_t now, life::Time time, bool music, bool interrupted,
                       bool can_save, bool low_battery) {
   if (!available()) return;
   time_ = time;
+  can_save_ = can_save && !interrupted && !low_battery;
   if (!started_) {
     world_.begin(time, esp_random());
     started_ = true;
@@ -227,7 +239,11 @@ void LifeRoom::update(std::uint32_t now, life::Time time, bool music, bool inter
   const auto before = mem.completed;
   const auto boats = mem.past.boats;
   const auto days = mem.journal.days;
+  const auto state = mem.growth.agreement.state;
+  const auto step = mem.growth.project.step;
+  if (interrupted && mem.growth.agreement.parked()) world_.leaveTable();
   world_.tick(elapsed, time, music, interrupted || person_pressed_, low_battery);
+  if (state != mem.growth.agreement.state || step != mem.growth.project.step) redraw_ = true;
   if ((view_ == View::Album && before && before != mem.completed) ||
       (view_ == View::Boat && boats != mem.past.boats) ||
       (view_ == View::Diary && index_ && days != mem.journal.days)) {
@@ -275,6 +291,10 @@ RoomAction LifeRoom::touch(Point point, TouchPhase phase, std::uint32_t now) {
   if (view_ != View::Room) {
     redraw_ = true;
     if (close_button.contains(point)) view_ = View::Room;
+    else if (project_button.contains(point) && (view_ == View::Diary || view_ == View::Project)) {
+      view_ = view_ == View::Diary ? View::Project : View::Diary;
+      index_ = 0;
+    }
     else if (view_ == View::Boat && sign_button.contains(point)) world_.sign(index_);
     else if (view_ == View::Diary && paper_button.contains(point)) {
       const auto& mem = world_.memory();
@@ -293,15 +313,21 @@ RoomAction LifeRoom::touch(Point point, TouchPhase phase, std::uint32_t now) {
     else if (next.contains(point) && index_) --index_;
     return RoomAction::None;
   }
-  if (tool_button.contains(point)) return RoomAction::Tools;
-  if (call_button.contains(point)) return RoomAction::Call;
   if (!visiting() && world_.action() == A::Play) {
     for (unsigned i = 0; i < life::kShells; ++i) {
       if (!tile(i).contains(point)) continue;
       if (world_.flip(i)) redraw_ = true;
       return RoomAction::None;
     }
+    if (world_.memory().growth.agreement.parked()) {
+      const bool release = release_button.contains(point);
+      world_.leaveTable(release);
+      redraw_ = true;
+      if (release || later_button.contains(point)) return RoomAction::None;
+    }
   }
+  if (tool_button.contains(point)) return RoomAction::Tools;
+  if (call_button.contains(point)) return RoomAction::Call;
   if (clock_button.contains(point)) {
     if (!world_.memory().clock_minutes) showHint("小钟还没做好，先去画室看看吧。");
     else world_.toggleTimer();
@@ -324,6 +350,7 @@ RoomAction LifeRoom::touch(Point point, TouchPhase phase, std::uint32_t now) {
     redraw_ = true;
   } else if (!gallery() && !studio() && shell.contains(point)) {
     world_.invite(A::Play);
+    if (world_.action() == A::Play) visit(Visit::None);
   } else if (!visiting() && std::abs(point.x - x_) < 119 &&
              point.y >= y_ - 246 && point.y < y_ + 10) {
     person_pressed_ = true;
@@ -470,7 +497,18 @@ void LifeRoom::drawFrames(M5Canvas& c) {
   } else {
     if (const auto* pinned = mem.journal.pick()) artwork(c, *pinned, 141, 247, 2);
     if (const auto* boat = mem.past.boat()) paperBoat(c, *boat, 654, 410, 49);
-    if (!visiting() && world_.action() == A::Play) shellBoard(c, mem.past.shells);
+    const auto& agreement = mem.growth.agreement;
+    if (agreement.parked()) {
+      c.fillRoundRect(211, 324, 130, 35, 14, teal);
+      label(c, 276, 342, "留着一对", ivory, true);
+    }
+    if (!visiting() && world_.action() == A::Play) {
+      shellBoard(c, mem.past.shells, world_.guestCard());
+      if (agreement.parked()) {
+        button(c, later_button, "先放着", teal);
+        button(c, release_button, "让她收尾", ivory, ink);
+      }
+    }
   }
 }
 
@@ -545,15 +583,48 @@ void LifeRoom::drawDay(M5Canvas& c) {
   if (day->pages) write(String("在窗边翻了 ") + day->pages + " 页小诗。");
   if (day->listens) write("听歌的时候，想到了星星。");
   if (notes && notes->boat) write(String("第 ") + notes->boat + " 艘纸船，停在窗台。");
-  if (notes && notes->together) write("今天，我们一起翻完了贝壳。");
+  if (day->date == mem.growth.last_joint_day) write("留着的最后一对，是你翻开的。");
+  else if (notes && notes->together) write("今天，你也来翻了贝壳。");
   else if (notes && notes->games) write("地毯上的贝壳，一对也没剩。");
   else if (day->visits) write("你也来过我的房间。");
   else if (day->naps) write("在床上打了个盹。");
   if (notes && notes->written) {
-    write(notes->together ? "想记住最后一对翻过来的时候。" :
+    write(notes->together ? "想记住一起翻贝壳的时候。" :
           notes->boat ? "要是有一天，纸船也能出海呢？" : "今天的海，就收在这里吧。");
   }
   if (y == 216) write("这一页还空着。");
+}
+
+void LifeRoom::drawProject(M5Canvas& c) {
+  const auto& m = world_.memory();
+  const auto& p = m.growth.project;
+  const auto& dream = m.growth.dream;
+  label(c, 722, 224, life::goalName(p.aim), ink);
+  label(c, 722, 277, life::stepName(p.step), teal);
+  if (p.source) {
+    const life::Picture* source = nullptr;
+    for (unsigned i = 0; const auto* art = m.latest(i); ++i) if (art->seed == p.source) source = art;
+    if (!source && p.outcome) {
+      if (const auto* boat = m.past.boat(m.past.boats - p.outcome)) source = &boat->source;
+    }
+    if (source) {
+      artwork(c, *source, 223, 205, 6);
+      label(c, 319, 422, title(*source), wood, true);
+    }
+  }
+  if (p.outcome) label(c, 722, 328, String("做成了第 ") + p.outcome + " 艘纸船", wood, true);
+  else if (p.attempts) label(c, 722, 328, String("试过 ") + p.attempts + " 回", wood, true);
+  else if (p.why == life::Reason::SameColor) label(c, 722, 328, "窗台上的船有两艘撞色了。", wood, true);
+  else if (p.why == life::Reason::Starlight) label(c, 722, 328, "刚画的星星还没搭过船呢。", wood, true);
+  else if (p.why == life::Reason::Poem) label(c, 722, 328, "上次那句诗，已经跟着船走了。", wood, true);
+  if (dream.title[0]) {
+    label(c, 722, 391, String("我想") + dream.title.data(), ink);
+    label(c, 722, 435, dream.reconsidered ? "这个念头可以再想想了。" :
+        dream.need == life::Need::None ? "想从手边的事开始。" : "现在还做不到，先把它收好。", wood, true);
+  }
+  const auto& a = m.growth.agreement;
+  if (a.pending()) label(c, 640, 495, String(a.parked() ? "相框里留了一对，等到 " : "下一局留一对，等到 ") +
+      dateText(a.until, time_.offset_minutes, true), teal, true);
 }
 
 void LifeRoom::drawBoat(M5Canvas& c) {
@@ -597,13 +668,18 @@ void LifeRoom::drawBook(M5Canvas& c) {
   c.fillRoundRect(114, 96, 1052, 552, 32, ink);
   c.fillRoundRect(120, 95, 1040, 544, 28, ivory);
   label(c, 322, 138, album ? "大肥鱼的画册" : view_ == View::Boat ? "折进船里的诗" :
-      view_ == View::Sea ? "三天的海" : view_ == View::Events ? "最近的事" : "大肥鱼的手记", ink);
+      view_ == View::Sea ? "三天的海" : view_ == View::Events ? "最近的事" :
+      view_ == View::Project ? "我的打算" : "大肥鱼的手记", ink);
   button(c, close_button, "合上");
   c.drawFastHLine(164, 177, 952, 0xdc72);
   const auto total = pages();
   if (view_ == View::Diary) {
+    button(c, project_button, "我的打算", teal);
     label(c, 800, 138, String("生日  ") + dateText(m.birthday, time_.offset_minutes, true), wood, true);
     drawDay(c);
+  } else if (view_ == View::Project) {
+    button(c, project_button, "看手记", teal);
+    drawProject(c);
   } else if (view_ == View::Sea) {
     drawSea(c);
   } else if (view_ == View::Boat) {
@@ -772,6 +848,33 @@ void LifeRoom::describe(JsonObject result) const {
   result["lifeRead"] = world_.memory().page;
   result["lifeInspiration"] = true;
   const auto& past = world_.memory().past;
+  const auto& growth = world_.memory().growth;
+  result["lifeApi"] = 1;
+  result["lifeUptimeMs"] = last_tick_;
+  result["lifeQuiet"] = quiet(last_tick_);
+  result["lifeCanSave"] = can_save_ && durable() && time_.known() && !world_.sleeping();
+  result["lifeRevision"] = store_.agreement().revision;
+  result["lifeAgreement"] = static_cast<unsigned>(store_.agreement().state);
+  result["lifeReason"] = static_cast<unsigned>(growth.project.why);
+  result["lifeGoal"] = static_cast<unsigned>(growth.project.aim);
+  result["lifeStep"] = static_cast<unsigned>(growth.project.step);
+  result["lifeAttempts"] = growth.project.attempts;
+  result["lifeOutcome"] = growth.project.outcome;
+  result["lifeSource"] = growth.project.source;
+  result["lifeChange"] = growth.change;
+  result["lifeChangedAt"] = growth.changed_at;
+  result["lifeMaterial"] = static_cast<unsigned>(growth.material);
+  result["lifeOpenIdea"] = growth.change > growth.considered &&
+      (!growth.dream.title[0] || growth.dream.reconsidered);
+  if (growth.dream.title[0]) {
+    result["lifeDream"] = growth.dream.title.data();
+    result["lifeOrigin"] = static_cast<unsigned>(growth.dream_origin);
+    result["lifeReconsidered"] = growth.dream.reconsidered != 0;
+    result["lifeNeed"] = static_cast<unsigned>(growth.dream.need);
+  }
+  unsigned skies = 0;
+  for (unsigned i = 0; const auto* boat = past.boat(i); ++i) skies |= (boat->source.palette + 1) << (i * 4);
+  result["lifeSkies"] = skies;
   result["lifeBoats"] = past.boats;
   result["lifeFold"] = past.folding_ms / 1000;
   result["lifePairs"] = __builtin_popcount(past.shells.matched) / 2;

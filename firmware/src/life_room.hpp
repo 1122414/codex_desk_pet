@@ -19,6 +19,10 @@ class LifeRoom {
   RoomAction touch(Point point, TouchPhase phase, std::uint32_t now);
   bool drawPortrait(M5Canvas& canvas, int x, int y);
   void describe(JsonObject result) const;
+  bool apply(const life::Change& change, std::uint32_t now);
+  const life::Agreement& agreement() const { return store_.agreement(); }
+  bool durable() const { return store_.writable() && store_.committed() != 0; }
+  unsigned generation() const { return store_.committed(); }
   const life::World& world() const { return world_; }
   bool inspire(std::uint32_t after, life::Inspiration idea) {
     return available() && started_ && world_.inspire(after, idea);
@@ -30,7 +34,8 @@ class LifeRoom {
   bool available() const { return background_ != nullptr; }
 
  private:
-  enum class View { Room, Diary, Album, Sea, Events, Boat };
+  enum class View { Room, Diary, Album, Sea, Events, Boat, Project };
+  void drawProject(M5Canvas& canvas);
   void drawBar(M5Canvas& canvas);
   void drawFrames(M5Canvas& canvas);
   unsigned pages() const;
@@ -52,12 +57,17 @@ class LifeRoom {
   std::uint16_t* sprites_ = nullptr;
   std::uint16_t* mirror_ = nullptr;
   bool started_ = false;
+  bool can_save_ = false;
   bool redraw_ = true;
   bool pressed_ = false;
   bool person_pressed_ = false;
   enum class Visit { None, Bedroom, Studio, Gallery };
   Visit visit_ = Visit::None;
   bool visiting() const { return visit_ != Visit::None; }
+  bool quiet(std::uint32_t now) const {
+    return view_ == View::Room && !visiting() && !pressed_ &&
+        (!down_at_ || now - down_at_ >= 120'000) && !world_.timerMs();
+  }
   Visit location() const;
   Visit visibleRoom() const { return visiting() ? visit_ : location(); }
   bool gallery() const { return visibleRoom() == Visit::Gallery; }

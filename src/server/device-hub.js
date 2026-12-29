@@ -8,6 +8,7 @@ import {
   evaluateDeviceCompatibility,
   normalizeWifiProvisioning,
 } from "../shared/device-protocol.js";
+import { lifeFields, lifePayload, lifeReceipt } from "../shared/life-actions.js";
 import { DeviceSession } from "./device-session.js";
 import { PairingCodeManager } from "./device-credential-repository.js";
 import { validateStandaloneAgentCommand } from "../shared/standalone-agent.js";
@@ -821,6 +822,16 @@ export class DeviceHub extends EventEmitter {
     return result?.accepted === true;
   }
 
+  // Internal to the bound companion. The HTTP command allowlist stays unchanged.
+  async lifeAction(deviceId, op, args) {
+    const payload = lifePayload(op, args);
+    if (!payload) return null;
+    const session = [...this.#sessions].find(s => s.ready && s.deviceId === deviceId && s.transport.kind === "usb");
+    if (!session) return null;
+    const result = await this.#requestDesktopCommand(session, deviceId, "life." + op, payload);
+    return lifeReceipt(op, payload, result);
+  }
+
   async standaloneAgentCommand(deviceId, command, args = {}) {
     const normalized = validateStandaloneAgentCommand(command, args);
     const session = [...this.#sessions].find((candidate) =>
@@ -836,6 +847,7 @@ export class DeviceHub extends EventEmitter {
     }
     if (Number.isSafeInteger(result.completedTurns) && result.completedTurns >= 0) safe.completedTurns = result.completedTurns;
     if (command === "agent.status") {
+      Object.assign(safe, lifeFields(result));
       for (const name of ["lifeReady", "lifeSaved", "lifeVisible", "lifeAway", "lifeInspiration"]) {
         if (typeof result[name] === "boolean") safe[name] = result[name];
       }

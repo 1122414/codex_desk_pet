@@ -11,7 +11,7 @@
 #include "codex_core/theme.hpp"
 #include "codex_core/types.hpp"
 #include "pet_store.hpp"
-#include "life_room.hpp"
+#include "life_commands.hpp"
 
 namespace codex::firmware {
 
@@ -74,6 +74,12 @@ class Tab5Ui {
   const life::World* resident() const { return room_ ? &room_->world() : nullptr; }
   bool inspire(std::uint32_t after, life::Inspiration idea) {
     return room_ && room_->inspire(after, idea);
+  }
+  bool lifeRequest(const String& command, JsonObjectConst payload, JsonObject result) {
+    if (!room_ || !room_->available()) return false;
+    if (command != "life.query" && (!pet_store_ || !pet_store_->available() || pet_store_->transferActive() ||
+        camera_busy_ || phone_call_active_ || voice_recording_)) return false;
+    return lifeCommand(*room_, command, payload, result, millis());
   }
   void callFailed(const String& detail) { if (room_) room_->callFailed(detail); }
   bool approvalCanAccept(const Approval& approval) const;

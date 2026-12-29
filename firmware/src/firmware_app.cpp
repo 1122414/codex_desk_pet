@@ -391,6 +391,11 @@ bool FirmwareApp::handleDeviceCommand(
     result["accepted"] = ui_.inspire(payload["after"].as<std::uint32_t>(), chosen);
     return true;
   }
+  if (command.startsWith("life.")) {
+    if (strcmp(client.transportKind(), "usb") != 0) { error = "USB_REQUIRED"; return false; }
+    if (!ui_.lifeRequest(command, payload, result)) { error = "LIFE_UNAVAILABLE"; return false; }
+    return true;
+  }
   if (command.startsWith("agent.")) {
     if (strcmp(client.transportKind(), "usb") != 0) { error = "USB_REQUIRED"; return false; }
     if (command == "agent.configure") {

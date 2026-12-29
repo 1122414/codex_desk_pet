@@ -17,7 +17,8 @@ bool readSlot(int slot, life::Memory& memory, std::size_t* length = nullptr) {
   if (!f || f.isDirectory()) return false;
   const auto bytes = f.size();
   if (length) *length = bytes;
-  return (bytes == sizeof(memory) || bytes == life::kLegacySize || bytes == life::kJournalSize) &&
+  return (bytes == sizeof(memory) || bytes == life::kLegacySize || bytes == life::kJournalSize ||
+      bytes == life::kPastimesSize) &&
       f.read(reinterpret_cast<std::uint8_t*>(&memory), bytes) == bytes &&
       memory.restore(bytes);
 }
@@ -45,6 +46,8 @@ void LifeStore::load(life::World& world, bool mounted) {
   }
   error_ = Error::None;
   committed_ = memory.generation;
+  backup_ = memory.growth.backup_generation;
+  agreement_ = memory.growth.agreement;
   const auto size = active_ == 1 ? size_b : size_a;
   if (active_ >= 0 && size != sizeof(memory)) legacy_bytes_ = size;
 }
@@ -60,10 +63,31 @@ bool LifeStore::backupPrevious() {
   if (!scratch_.restore(legacy_bytes_) || scratch_.generation != committed_) return false;
   char path[56];
   snprintf(path, sizeof(path), "%s/backup-v%u-%08lx.bin", root,
-           legacy_bytes_ == life::kLegacySize ? 1U : 2U, static_cast<unsigned long>(committed_));
+           legacy_bytes_ == life::kLegacySize ? 1U : legacy_bytes_ == life::kJournalSize ? 2U : 3U,
+           static_cast<unsigned long>(committed_));
   if (writeVerified(path, legacy_bytes_) != Error::None) return false;
   backup_ = committed_;
   legacy_bytes_ = 0;
+  return true;
+}
+
+// External actions publish a new snapshot only after reading the exact bytes back.
+// A failed write never goes into the normal dirty-checkpoint retry path.
+bool LifeStore::apply(life::World& world, const life::Change& change, std::uint32_t now, bool available) {
+  if (!available || !writable() || !committed_ || legacy_bytes_ || !world.prepare(scratch_, change)) return false;
+  scratch_.seal();
+  if (!scratch_.valid()) return false;
+  const int target = active_ == 0 ? 1 : 0;
+  last_attempt_ = now;
+  std::memcpy(bitmap_, &scratch_, sizeof(scratch_));
+  if (writeVerified(slots[target], sizeof(scratch_)) != Error::None) {
+    error_ = Error::Verify;
+    return false;
+  }
+  committed_ = scratch_.generation;
+  agreement_ = scratch_.growth.agreement;
+  active_ = target;
+  world.committed(scratch_);
   return true;
 }
 
@@ -79,6 +103,7 @@ void LifeStore::checkpoint(life::World& world, std::uint32_t now, bool available
   if (world.dirty()) {
     const int target = active_ == 0 ? 1 : 0;
     auto& mem = world.storage();
+    mem.growth.backup_generation = backup_;
     mem.seal();
     auto file = SD_MMC.open(slots[target], FILE_WRITE);
     if (!file) { error_ = Error::Open; return; }
@@ -92,6 +117,7 @@ void LifeStore::checkpoint(life::World& world, std::uint32_t now, bool available
       return;
     }
     committed_ = mem.generation;
+    agreement_ = mem.growth.agreement;
     active_ = target;
     world.saved();
   }

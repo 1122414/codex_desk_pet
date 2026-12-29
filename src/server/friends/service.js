@@ -3,6 +3,8 @@ import { FRIENDS_HOME } from "./private-files.js";
 import { QQChannel } from "./qq.js";
 import { Lobuddy } from "./lobuddy.js";
 import { BoardLife, asleep, worldOf } from "./board-life.js";
+import { Agreements, agreementIntent } from "./agreements.js";
+import { projectText } from "../../shared/life-actions.js";
 import { videoLink } from "../tide/videos.js";
 import { TOPICS } from "../tide/curiosity.js";
 
@@ -48,7 +50,8 @@ export class Friendship {
       this.#recent = null;
       this.tide?.rest();
     });
-    this.qq = new QQChannel({ dir, now, book, bot, reply: (message) => this.respond(message),
+    this.agreements = new Agreements({ book, hub, body: this.body, now, owner: () => this.qq.owner });
+    this.qq = new QQChannel({ dir, now, book, bot, agreements: this.agreements, reply: (message) => this.respond(message),
       presence: () => this.refreshLife(true) });
   }
 
@@ -120,6 +123,7 @@ export class Friendship {
 
   async check() {
     const current = await this.body.read();
+    await this.agreements.reconcile(current);
     const signal = AbortSignal.any([this.#life.signal, this.body.signal]);
     const pulse = await this.#available();
     if (!pulse) { this.#recent = null; return; }
@@ -167,9 +171,12 @@ export class Friendship {
       return { text: "今天的活动里有些跟" + topics.map(id => TOPICS[id].label).join("、") +
         "有关。我只看得到摘要，你手头具体在做什么，我还不知道。" };
     }
+    if (fish && agreementIntent(text)) return { text: "留牌只在本人绑定的大肥鱼 QQ 里确认，可以发「留牌进度」核对。" };
+    if (fish && /^(?:你(?:的|有)?|我的)?(?:打算|有什么打算|有什么梦想|梦想|愿望|想做什么)[呢吗？?。]*$/.test(text))
+      return { local: true, text: projectText(current.status) || "还看不到小屋里的打算，等能核对后再告诉你。" };
     if (fish && text === "近况") {
-      if (world) return { text: "我" + (world.activity ? "正在" + world.activity : "在海边的小屋里") +
-        "。到现在画了 " + world.paintings + " 幅画，折了 " + world.boats + " 艘纸船。" };
+      if (world) return { local: true, text: "我" + (world.activity ? "正在" + world.activity : "在海边的小屋里") +
+        "。到现在画了 " + world.paintings + " 幅画，折了 " + world.boats + " 艘纸船。" + projectText(current.status) };
       return { text: "暂时没连上桌上的小屋，我还不知道那边的近况。" };
     }
     if (!linked) return null;
@@ -184,6 +191,8 @@ export class Friendship {
     if (fish && (await this.refreshLife(true)).state !== "awake") return this.#held();
     if (run.aborted || this.peer.mode() === "off" || !line(answer?.text, 180) ||
         turns.findLast(t => t.from === role)?.text === answer.text) return null;
+    if (fish && /留(?:好|下)?(?:了|着)?(?:牌|最后一对)|最后(?:的)?一对.{0,10}(?:留|等|翻)|给你留.{0,8}贝壳/.test(answer.text))
+      return { text: "留牌要由小屋确认。可以在大肥鱼 QQ 发「留牌进度」核对。" };
     return { text: answer.text, sticker: answer.sticker, origin: "workbuddy",
       ...(supported && recall.propose && answer.candidate ? { candidate: answer.candidate } : {}) };
   }

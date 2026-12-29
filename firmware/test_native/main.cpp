@@ -548,6 +548,335 @@ void testPastimes() {
   }
 }
 
+void testLifeAgreement() {
+  using namespace codex::life;
+  using codex::firmware::LifeStore;
+  constexpr Time morning{1797296400};
+  constexpr auto a = "/codex-desk/life/home-a.bin";
+  constexpr auto b = "/codex-desk/life/home-b.bin";
+  constexpr auto backup = "/codex-desk/life/backup-v3-0000007b.bin";
+  // LIF3 laid out independently of the new structs. CRC verified with node:zlib.
+  std::array<std::uint32_t, kPastimesSize / 4> old{};
+  old[0] = 0x3346494c;
+  old[1] = 123;
+  old[2] = 789;
+  old[3] = old[23] = 2'000'000'000;
+  old[7] = old[307] = old[311] = 1;
+  old[19] = 626;
+  old[310] = 23148;
+  old[621] = old[622] = kShells;
+  old.back() = 0x93a207b6;
+  SD_MMC = {};
+  const auto* data = reinterpret_cast<const std::uint8_t*>(old.data());
+  const TestCard::Bytes bytes(data, data + kPastimesSize);
+  SD_MMC.files[a] = bytes;
+  World previous;
+  LifeStore upgrading;
+  upgrading.load(previous, true);
+  expect(upgrading.committed() == 123 && previous.memory().valid() && previous.memory().latest() &&
+         previous.memory().latest()->seed == 626, "exact LIF3 layout with independent checksum imports");
+  previous.begin({2'000'000'000}, 8);
+  SD_MMC.fail = backup;
+  upgrading.checkpoint(previous, 1'000, true);
+  expect(upgrading.error() == LifeStore::Error::Backup && SD_MMC.files[a] == bytes && !SD_MMC.exists(b),
+         "a failed legacy backup leaves both slots alone");
+  SD_MMC.fail.clear();
+  SD_MMC.corrupt_read = backup;
+  upgrading.checkpoint(previous, 16'500, true);
+  expect(upgrading.error() == LifeStore::Error::Backup && SD_MMC.files[a] == bytes && !SD_MMC.exists(b),
+         "old bytes must read back exactly before migration");
+  SD_MMC.corrupt_read.clear();
+  upgrading.checkpoint(previous, 32'000, true);
+  expect(upgrading.committed() == 124 && SD_MMC.files[a] == bytes && SD_MMC.files[backup] == bytes &&
+         SD_MMC.files[b].size() == sizeof(Memory), "V4 is durable and original version remains recoverable");
+  World upgraded;
+  LifeStore reopened;
+  reopened.load(upgraded, true);
+  expect(reopened.committed() == 124 && reopened.backupGeneration() == 123 &&
+      upgraded.memory().latest()->seed == 626, "migration evidence and actual old art survive a reboot");
+  SD_MMC.files[b].resize(40);
+  World restored;
+  LifeStore restore;
+  restore.load(restored, true);
+  expect(restored.memory().valid() && restore.committed() == 123, "a torn V4 falls back to valid V3");
+  SD_MMC.files[a][32] ^= 1;
+  World damaged;
+  LifeStore invalid;
+  invalid.load(damaged, true);
+  expect(!invalid.writable(), "reject corrupted V3 alongside truncated V4");
+  SD_MMC.files[a] = SD_MMC.files[backup];
+  LifeStore rollback;
+  rollback.load(damaged, true);
+  expect(rollback.committed() == 123 && damaged.memory().valid(), "manual recovery from exact independent backup");
+
+  SD_MMC = {};
+  World w;
+  LifeStore store;
+  store.load(w, true);
+  w.begin(morning, 123);
+  store.checkpoint(w, 500, true);
+  Change request;
+  request.at = morning.epoch;
+  std::memcpy(request.event.data(), "0123456789abcdef0123456789abcdef", 32);
+  Change stale = request;
+  stale.at -= 300;
+  expect(!store.apply(w, request, 1000, false) && !store.apply(w, stale, 1000, true),
+         "no SD bus or expired request cannot establish a promise");
+  SD_MMC.fail = b;
+  expect(!store.apply(w, request, 1100, true) && !w.memory().growth.agreement.pending() &&
+      store.committed() == 1, "a failed write cannot publish or promise");
+  SD_MMC.fail.clear();
+  World fish;
+  LifeStore card;
+  card.load(fish, true);
+  fish.begin(morning, 123);
+  fish.invite(Activity::Play);
+  const auto existing = fish.memory().past.shells.tiles;
+  expect(card.apply(fish, request, 2000, true) && card.committed() == 2 &&
+      card.agreement().state == Promise::NextDeal && fish.memory().past.shells.tiles == existing &&
+      !card.apply(fish, request, 2100, true), "new agreement persists once and excludes current game");
+  unsigned now = 0;
+  const auto advance = [&](World& who, unsigned seconds) {
+    for (unsigned i = 0; i < seconds; ++i) who.tick(1000, {morning.epoch + ++now}, false, false);
+  };
+  for (unsigned t = 0; t < 300 && fish.memory().past.shells.active(); ++t) advance(fish,1);
+  expect(!fish.memory().past.shells.active() && fish.memory().growth.agreement.state == Promise::NextDeal,
+      "old game can finish normally");
+  fish.invite(Activity::Play);
+  const auto deal = fish.memory().past.shells.tiles;
+  for (unsigned i = 0; i < 180 && !fish.memory().growth.agreement.parked(); ++i) advance(fish,1);
+  const auto& game = fish.memory().past.shells;
+  expect(fish.memory().growth.agreement.parked() && game.tiles == deal && __builtin_popcount(game.matched) == 6 &&
+      fish.action() != Activity::Play && !game.shared, "third pair resolves, original deal pauses, she leaves");
+  card.checkpoint(fish, now * 1000, true);
+  expect(card.agreement().parked() && !fish.dirty(), "parked deal is durable");
+  const auto checkpoint = SD_MMC;
+  const auto held = fish.memory();
+  std::vector<unsigned> last;
+  for (unsigned i = 0; i < kShells; ++i) if (!game.visible(i)) last.push_back(i);
+  if (last.size() != 2) { expect(false, "two cards left"); return; }
+  const unsigned at = now;
+  advance(fish, 3600);
+  expect(game.tiles == deal && !game.won() && !game.shared && fish.memory().completed > held.completed &&
+      fish.memory().past.boats > held.past.boats, "holding two cards cannot occupy an entire day");
+  while (fish.sleeping() && now < 7200) advance(fish,1);
+  fish.invite(Activity::Play);
+  expect(fish.flip(last[0]) && !fish.flip(last[0]) && !game.shared && game.first == kShells,
+      "one look is transient, no joint move or auto flip");
+  advance(fish,31);
+  expect(fish.guestCard() == kShells && fish.action() != Activity::Play &&
+      fish.memory().growth.agreement.parked(), "after a short visit both are concealed again");
+  fish.invite(Activity::Play);
+  expect(fish.flip(last[0]) && fish.leaveTable() && fish.guestCard() == kShells &&
+      fish.memory().growth.agreement.parked(), "explicit departure leaves no partial contribution");
+  fish.invite(Activity::Play);
+  expect(fish.flip(last[0]) && fish.flip(last[1]) && !fish.flip(last[1]) &&
+      fish.memory().growth.agreement.state == Promise::Kept && fish.memory().notes()->together == 1,
+      "two different guest taps alone can finish the parked pair");
+  card.checkpoint(fish, now * 1000, true);
+  World again;
+  LifeStore restart;
+  restart.load(again, true);
+  again.begin({morning.epoch + now}, 91);
+  advance(again,90);
+  expect(again.memory().notes()->together == 1 && restart.agreement().state == Promise::Kept,
+      "winning restart does not count twice");
+
+  SD_MMC = checkpoint;
+  World waiting;
+  LifeStore paused;
+  paused.load(waiting, true);
+  now = at;
+  waiting.begin({morning.epoch + now}, 77);
+  advance(waiting, 7);
+  expect(waiting.action() != Activity::Play && waiting.memory().past.shells.tiles == deal,
+      "a parked deal is not required recovery work after boot");
+  World cancelled = waiting;
+  cancelled.invite(Activity::Play);
+  expect(cancelled.leaveTable(true) && cancelled.memory().growth.agreement.state == Promise::Released,
+      "release through the room");
+  auto release = request;
+  release.kind = Change::Kind::Release;
+  release.at = morning.epoch + now;
+  release.expected = 1;
+  auto wrong = release;
+  wrong.event[0] = '9';
+  expect(!paused.apply(waiting, wrong, 2000, true) && paused.apply(waiting, release, 2200, true) &&
+      !paused.apply(waiting, release, 2300, true), "cancellation is scoped to one revision and event");
+  request.event[0] = '8';
+  request.expected = 1;
+  request.at = release.at;
+  expect(paused.apply(waiting, request, 2400, true) && !paused.apply(waiting, release, 2500, true) &&
+      paused.agreement().revision == 2, "a late release cannot cancel a newer promise");
+  World uncertain;
+  uncertain.storage() = held;
+  uncertain.begin({}, 15);
+  uncertain.invite(Activity::Play);
+  expect(!uncertain.flip(last[0]) && uncertain.leaveTable(true) &&
+      uncertain.memory().growth.agreement.state == Promise::Released,
+      "an unknown clock permits manual release but cannot resolve a reserved card");
+  World shifted;
+  shifted.storage() = held;
+  shifted.begin({held.growth.agreement.until - 1, -180}, 15);
+  shifted.tick(1000, {held.growth.agreement.until - 1, -180}, false, false);
+  expect(shifted.memory().growth.agreement.parked(), "a new time zone never moves the absolute deadline");
+  shifted.tick(1000, {held.growth.agreement.until, -180}, false, false);
+  expect(shifted.memory().growth.agreement.state == Promise::Expired, "original expiry is kept across a time zone change");
+  World expired;
+  expired.storage() = held;
+  const Time deadline{held.growth.agreement.until};
+  expect(deadline.hour() == 22 && deadline.local() / 86400 == morning.local() / 86400 + 1,
+         "until 22:00 on the following local day");
+  expired.begin({deadline.epoch - 1}, 5);
+  expired.invite(Activity::Play);
+  expired.flip(last[0]);
+  expired.tick(1000, deadline, false, false);
+  expect(expired.memory().growth.agreement.state == Promise::Expired && !expired.memory().past.shells.shared &&
+      expired.guestCard() == kShells && !expired.memory().growth.last_joint_day,
+      "expiry after a single look creates no joint finish");
+  auto bad = held;
+  bad.past.shells.matched = 0;
+  bad.seal();
+  expect(!bad.valid(), "structurally invalid parked state rejected even with a valid checksum");
+}
+
+void testLifeGoals() {
+  using namespace codex::life;
+  using codex::firmware::LifeStore;
+  constexpr unsigned start = 1797296400; // 09:00
+  constexpr unsigned date = (start + 480 * 60) / 86400;
+  const auto setup = [](bool alternative, bool diverse = false, unsigned at = start) {
+    World w;
+    auto& m = w.storage();
+    m.random = 7;
+    m.page = 4;
+    m.clock_minutes = 15;
+    for (unsigned i = 0; i < 3; ++i) {
+      const unsigned color = alternative && i == 0 ? 1 : 2;
+      const unsigned finished = start - (3 - i) * 86400;
+      Picture art{20 + i, Motif::Whale, color, 0, finished};
+      m.paintings[m.completed++] = art;
+      m.journal.collect(art, date - 3 + i);
+      if (diverse) art.palette = i;
+      m.past.shelf[m.past.boats++] = {art, 3, finished + 100};
+    }
+    m.past.last_game = at;
+    m.today = date;
+    w.begin({at}, 42);
+    return w;
+  };
+  const auto until = [](World& w, unsigned& now, auto stop, unsigned limit = 1500) {
+    for (unsigned i = 0; i < limit && !stop(); ++i) w.tick(1000, {++now}, false, false);
+    return stop();
+  };
+  auto older = setup(true), missing = setup(false), diverse = setup(true, true);
+  unsigned selected_at = start;
+  for (World* w : {&older, &missing, &diverse}) {
+    unsigned now = start;
+    expect(until(*w, now, [&]() { return w->memory().growth.project.active(); }),
+           "initial project chosen using available materials");
+    if (w == &older) selected_at = now;
+    else expect(now == selected_at, "same starting time for all three materials");
+  }
+  const auto& choice = older.memory().growth.project;
+  expect(choice.aim == Aim::Skies && choice.step == Step::Fold && choice.source == 20 &&
+      older.memory().latest()->seed == 22, "a matching older sheet is chosen ahead of the latest");
+  expect(missing.memory().growth.project.step == Step::Paint &&
+      missing.memory().growth.project.aim == Aim::Skies, "without an older match try painting");
+  expect(diverse.memory().growth.project.aim == Aim::Verse && diverse.memory().growth.project.step == Step::Read,
+      "three different colors already present, choose a different goal");
+  unsigned now = selected_at;
+  expect(until(older, now, [&]() { return older.memory().past.boats == 4; }) &&
+      older.memory().past.boat()->source.seed == 20 && choice.attempts == 1 && !choice.outcome,
+      "the actual boat, not just the caption, uses the old painting, one different color is not yet three");
+  now = start + 86400;
+  older.tick(1000, {now}, false, false);
+  expect(until(older, now, [&]() { return older.memory().past.boats == 5; }, 5000) &&
+      choice.step == Step::Done && choice.outcome == 5 &&
+      choice.source == older.memory().past.boat()->source.seed,
+      "a later boat actually makes the third color");
+  now = selected_at;
+  expect(until(diverse, now, [&]() { return diverse.memory().past.boats == 4; }) &&
+      diverse.memory().past.boat()->verse != diverse.memory().past.boat(1)->verse &&
+      diverse.memory().growth.project.step == Step::Done, "reading changes the verse before folding");
+
+  now = start + 10 * 3600;
+  auto night = setup(false, false, now);
+  const auto& ng = night.memory().growth;
+  expect(until(night, now, [&]() { return ng.project.step == Step::Daylight; }) &&
+      ng.project.attempts == 1 && ng.change == 1 && ng.material == Material::Setback,
+      "a real night color collision counts once and waits for daylight");
+  auto snapshot = night.memory();
+  snapshot.seal();
+  expect(snapshot.valid(), "setback survives checksum validation");
+  World resume;
+  resume.storage() = snapshot;
+  resume.begin({now + 120}, 10);
+  now += 120;
+  until(resume, now, [] { return false; }, 500);
+  const auto& retried = resume.memory().growth.project;
+  expect(retried.step == Step::Daylight && retried.attempts == 1, "no busy retry or failure on reboot");
+  now = start + 86400;
+  resume.tick(1000, {now}, false, false);
+  expect(until(resume, now, [&]() { return resume.memory().past.boats == 4; }) &&
+      resume.memory().past.boat()->source.palette != 2, "next awake period changes the method");
+  Growth habits;
+  for (int i = 0; i < 3; ++i) {
+    habits.newDay(1);
+    habits.chose(Activity::Tea);
+    habits.chose(Activity::Shell);
+    habits.colors.back() = 3;
+    expect(habits.preference(Activity::Tea) == (i == 2) && !habits.preference(Activity::Shell) &&
+        habits.favoritePalette() == (i == 2 ? 2 : -1), "only distinct days can form a preference");
+  }
+  habits.newDay(14);
+  expect(!habits.preference(Activity::Tea) && habits.favoritePalette() == -1, "old habits fade over unpowered days");
+  auto invited = setup(false);
+  invited.invite(Activity::Sketch);
+  expect(!invited.memory().growth.colors.back() && !invited.memory().growth.own_draft &&
+      !night.memory().growth.colors.back(), "an invitation and a forced night palette are not preferences");
+
+  auto idea = setup(true, true);
+  auto& g = idea.storage().growth;
+  g.experience(Material::Boat, start);
+  Change request;
+  request.kind = Change::Kind::Idea;
+  request.at = start;
+  request.expected = g.change;
+  request.idea.need = Need::Travel;
+  request.idea.experiment = Aim::Starlight;
+  std::strcpy(request.idea.title.data(), "坐纸船去找海的另一头");
+  SD_MMC = {};
+  LifeStore card;
+  card.load(idea, true);
+  card.checkpoint(idea, 1000, true);
+  auto stale = request;
+  stale.expected = 0;
+  auto unsafe = request;
+  std::strcpy(unsafe.idea.title.data(), "海船\nURL");
+  expect(!card.apply(idea, unsafe, 2000, true) && !card.apply(idea, stale, 2000, true) &&
+      card.apply(idea, request, 2000, true) && !card.apply(idea, request, 2100, true) &&
+      g.dream_origin == Material::Boat && g.dreamed_at == start && g.change == 1,
+      "a timely bounded proposal can be persisted once without generating a second event");
+  World dreaming;
+  LifeStore restored;
+  restored.load(dreaming, true);
+  dreaming.begin({start}, 31);
+  now = start;
+  const auto& dream = dreaming.memory().growth;
+  expect(until(dreaming, now, [&]() { return dream.dream.explored; }) &&
+      dream.project.step == Step::Done && dream.project.why == Reason::Idea &&
+      dreaming.memory().past.boat()->source.stars && !dream.dream.reconsidered &&
+      dream.change == 1 && dream.dream.title == request.idea.title, "a real starry boat does not count as a voyage");
+  expect(!dreaming.reconsider(Need::Build) && dreaming.reconsider(Need::Travel) &&
+      !dreaming.reconsider(Need::Travel) && dream.change == 2 && dream.material == Material::Capability,
+      "only the actual new capability can reopen a dream, once");
+  auto incomplete = dreaming.memory();
+  incomplete.growth.dream.title[5] = 0;
+  incomplete.seal();
+  expect(!incomplete.valid(), "malformed UTF-8 dream cannot be restored");
+}
+
 void testGcmChunks() {
   codex::GcmChunkBuffers buffers;
   for (const std::size_t size : {1U, 15U, 16U, 17U, 4095U, 4096U, 4097U, 8193U, 524288U}) {
@@ -1122,6 +1451,8 @@ int main() {
   testLifeJournal();
   testShellGame();
   testPastimes();
+  testLifeAgreement();
+  testLifeGoals();
   testGcmChunks();
   testAgentReadinessAndToolLeases();
   testAnimations();

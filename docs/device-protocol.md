@@ -204,18 +204,35 @@ Bridge 只接受已知的活动、画名、诗句、事件和有限数值，按�
 | --- | --- |
 | `lifeReady`、`lifeVisible`、`lifeFrames`、`lifeDecodeErrors` | 房间初始化、最近是否显示房间、成功绘制次数和背景解码错误次数。打开册页时可暂停重画。计数不能证明屏幕已显示。 |
 | `lifeActivity`、`lifeHour`、`lifePose`、`lifeX`、`lifeY` | 当前活动、本地小时（24 表示时间未知）、最近的姿势与脚底坐标。 |
-| `lifeRoom`、`lifeView`、`lifePage`、`lifeAway` | 场景号 0 至 3 分别为白天、夜晚、画室、阁楼。视图号 0 至 5 分别为房间、手记、画册、长卷、事件、纸船。页码从 0 开始。独自参观其他房间时 `lifeAway` 为真。 |
+| `lifeRoom`、`lifeView`、`lifePage`、`lifeAway` | 场景号 0 至 3 分别为白天、夜晚、画室、阁楼。视图号 0 至 6 分别为房间、手记、画册、长卷、事件、纸船、我的打算。页码从 0 开始。独自参观其他房间时 `lifeAway` 为真。 |
 | `lifeRead`、`lifeInspiration` | 可选的累计阅读页数和是否支持画作建议。`lifePage` 是界面下标，只用于展示。旧固件没有新字段时只观察原有的纸船和贝壳局数。 |
 | `lifeArt`、`lifeRows`、`lifeDays`、`lifeSelections`、`lifePanel` | 总作品数、当前草稿行数、累计有记录的日期数、累计入选数。可选的 `lifePanel` 仅含当前卷首幅的种子、题材、色板、星光标记和完成时间。 |
 | `lifeClock`、`lifeTimer`、`lifeBoats`、`lifeFold`、`lifePairs`、`lifeGames` | 小钟分钟数、倒计时剩余秒数、已完成的纸船总数、当前折船秒数、当前已配对数和最近一页完成的贝壳局数。 |
-| `lifeGeneration`、`lifeCommitted`、`lifeBackup` | 最近尝试写入的版本、已回读确认的版本、本次开机迁移时已核对的旧存档版本。普通重启的备份计数为 0。 |
+| `lifeGeneration`、`lifeCommitted`、`lifeBackup` | 最近尝试写入的版本、已回读确认的版本、迁移时已核对的旧存档版本。LIF4 会保留该版本号，普通重启不会重新检查备份文件。 |
 | `lifeSaved`、`lifeExported`、`lifeSeries`、`lifeStoreError`、`lifeDmaBlock` | 最近存档点与位图是否写齐、已检查的作品和长卷序号、存储错误枚举、当前最大连续内部 DMA 块字节数。错误 0 表示正常，其他值见 [LifeStore](../firmware/src/life_store.hpp)。 |
+
+### 留牌与独处构思
+
+新板子通过 `lifeApi: 1` 协商能力。`lifeUptimeMs` 是最近一次小屋更新时的毫秒计数，可与帧、已确认存档和各链路心跳交叉核对。旧心跳里的数字并非实时读数。`lifeCanSave` 表示当前可尝试，成功仍需单独回执。`lifeQuiet` 排除册页、参观其他房间、触摸后的两分钟和正在走的小钟。
+
+下列命令使用已配对的加密 USB 连接，不在公开 HTTP 命令列表中。每次带独立的 `commandId` 和 `version: 1`。写入还要有 `at`（Unix 秒，允许过去 90 秒和未来 15 秒）和 `expected`（uint32）。设备只接收列出的字段。
+
+| 命令 | 字段与结果 |
+| --- | --- |
+| `life.reserve` | `event` 为 32 位小写十六进制，`expected` 等于当前 `lifeRevision`。仅新约定增加版本。 |
+| `life.query` | 只带原 `event`，查询最近已回读确认的版本。只有 `matched` 为真才返回事件号、状态和固定的到期时间 `until`。 |
+| `life.release` | 仅原 `event` 和同一约定版本能解除仍生效的保留。 |
+| `life.idea` | `expected` 等于独立经历序号 `lifeChange`。经过不超过 180 秒，且未处理时才可能采纳。`title` 为 2 至 16 个汉字。`need` 为无需新能力、建造、出行、作曲之一（0 至 3），`aim` 为只保留想法、不同天色、星光、换诗句之一（0 至 3）。两者不能同时为零。 |
+
+写操作回执带 `version`、`saved` 和 `generation`。留牌另带 `revision` 和匹配结果。`lifeAgreement` 的 0 至 6 分别表示无约定、下一局、进行中、已留两张、共同收尾、已释放、已到期。未确认时只查原事件，不重发操作。板端按实际已发生的事写手记。
+
+`lifeGoal`、`lifeReason`、`lifeStep`、`lifeAttempts`、`lifeSource`、`lifeOutcome` 对应 [Project](../firmware/lib/codex_core/src/codex_core/life.hpp) 的目标、起因、步骤、尝试次数、原画种子和成品船号。`lifeSkies` 低位起每四位表示一艘船的色板编号加一，0 代表空位。`lifeMaterial` 和 `lifeChangedAt` 标记最近一次独立经历及其时间。`lifeOpenIdea` 为可提议提示。愿望的内容、所需能力、起因和重新考虑标志是独立字段，探针不输出愿望正文。
 
 ### 画作建议
 
 仅当单台已配对设备通过加密 USB 宣告 `lifeInspiration: true` 且两人都已回应时，Bridge 才能在该通道尝试一次 `life.inspire`。载荷只有 `command`、`commandId`、`after`（刚读到的 `lifeArt`，uint32）及 `idea`（`star`、`whale`、`sail` 或 `light`）。无公开 HTTP 转发入口。未知值、额外字段和其他传输方式会被拒绝。
 
-返回 `accepted`。已有建议、作品数变化、尚无成品、已有草稿或睡觉时都可拒绝，不重试。建议仅在内存中影响下一幅新画，长卷选题约束仍然生效。重启清掉待用建议，沿用原有 LIF3 存档。作画、展示、回复和回执均不能再发起交流。
+返回 `accepted`。已有建议、作品数变化、尚无成品、已有草稿或睡觉时都可拒绝，不重试。建议仅在内存中影响下一幅新画，长卷选题约束仍然生效。重启清掉待用建议，该临时建议不写入 LIF4 存档。作画、展示、回复和回执均不能再发起交流。
 
 ## 语音、视觉与主动关怀
 

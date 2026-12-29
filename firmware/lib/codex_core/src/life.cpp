@@ -28,7 +28,8 @@ std::uint32_t crc(const Memory& mem, std::size_t size = offsetof(Memory, checksu
   static_assert(std::is_trivially_copyable_v<Memory>);
   static_assert(offsetof(Memory, journal) + 4 == kLegacySize);
   static_assert(offsetof(Memory, past) + 4 == kJournalSize);
-  static_assert(sizeof(Memory) == 3100);
+  static_assert(offsetof(Memory, growth) + 4 == kPastimesSize);
+  static_assert(sizeof(Memory) == offsetof(Memory, checksum) + 4);
   const auto* bytes = reinterpret_cast<const unsigned char*>(&mem);
   std::uint32_t sum = ~0U;
   for (std::size_t i = 0; i < size; ++i) {
@@ -98,13 +99,14 @@ const Event* Memory::recent(unsigned ago) const {
 
 bool Memory::restore(std::size_t size) {
   // Each extension starts where the preceding record stored its CRC.
-  if (size == kLegacySize || size == kJournalSize) {
-    const bool first = size == kLegacySize;
-    if (format != (first ? 0x3146494cU : 0x3246494cU) ||
-        (first ? journal.days : past.boats) != crc(*this, size - 4)) return false;
-    if (first) journal = {};
-    past = {};
-    format = 0x3346494c;
+  if (size == kLegacySize || size == kJournalSize || size == kPastimesSize) {
+    const auto version = size == kLegacySize ? 1U : size == kJournalSize ? 2U : 3U;
+    const auto original = version == 1 ? journal.days : version == 2 ? past.boats : growth.agreement.revision;
+    if (format != 0x3046494cU + (version << 24) || original != crc(*this, size - 4)) return false;
+    if (version == 1) journal = {};
+    if (version <= 2) past = {};
+    growth = {};
+    format = 0x3446494c;
     checksum = crc(*this);
   } else if (size != sizeof(*this)) return false;
   return valid();
@@ -116,7 +118,7 @@ void Memory::seal() {
 }
 
 bool Memory::valid() const {
-  if (format != 0x3346494c || !generation || !random || crc(*this) != checksum ||
+  if (format != 0x3446494c || !generation || !random || crc(*this) != checksum || !growth.valid(past) ||
       work_ms >= kPaintingMs || (work_ms && !draft.seed) ||
       clock_palette >= 4 || (clock_minutes && clock_minutes != 15 && clock_minutes != 25) ||
       drawn_today > completed || music > 1) return false;
@@ -221,7 +223,7 @@ bool World::inStudio() const {
 bool World::inspire(std::uint32_t after, Inspiration idea) {
   if (idea <= Inspiration::None || idea > Inspiration::Beacon || inspiration_ != Inspiration::None ||
       !after || after != memory_.completed || memory_.draft.seed || sleeping()) return false;
-  // A suggestion can wait for one sketch without waking her or changing the saved LIF3 layout.
+  // A friend's spontaneous suggestion still waits for just one sketch in RAM.
   inspiration_ = idea;
   return true;
 }
@@ -244,6 +246,7 @@ Motif World::chooseMotif() {
 }
 
 void World::enter(A next) {
+  if (next != A::Play) guest_card_ = kShells;
   action_ = next;
   age_ = 0;
   reaction_ms_ = 0;
@@ -255,6 +258,7 @@ void World::enter(A next) {
       duration_ = 6'000;
       say(memory_.draft.seed ? "我的画还差几笔，接着来。" :
           memory_.past.folding.source.seed ? "那艘纸船，我还没折完呢。" :
+          memory_.growth.agreement.parked() ? "相框里有我们留的那一对。" :
           memory_.past.shells.active() ? "地毯上还有一局贝壳。" :
           memory_.completed ? "你来啦。画室里还挂着我的画。" :
           "嗨，我是大肥鱼。陪我看看海吧。", 5'500);
@@ -270,12 +274,26 @@ void World::enter(A next) {
     case A::Sketch: {
       auto& draft = memory_.draft;
       if (!draft.seed) {
+        auto& growth = memory_.growth;
+        growth.own_draft = !invited_ && !memory_.past.pending_star && inspiration_ == Inspiration::None;
         draft.seed = roll();
         draft.motif = chooseMotif();
-        const auto favorite = memory_.journal.favoritePalette();
+        const auto favorite = growth.favoritePalette();
         draft.palette = time_.known() && time_.hour() >= 19 ? 2 :
             favorite >= 0 && roll() % 3 == 0 ? static_cast<unsigned>(favorite) : roll() % 4;
+        const auto& project = growth.project;
+        if (growth.own_draft && project.step == Step::Paint && project.aim == Aim::Skies &&
+            time_.hour() < 19 && project.attempts) {
+          const auto* first = memory_.past.boat();
+          const auto* second = memory_.past.boat(1);
+          for (int i = 0; i < 4 && ((first && skyColor(draft) == skyColor(first->source)) ||
+              (second && skyColor(draft) == skyColor(second->source))); ++i) draft.palette = (draft.palette + 1) % 4;
+        }
+        if (growth.own_draft && time_.known() && time_.local() / 86400 == memory_.today &&
+            time_.hour() < 19 && project.step != Step::Paint && !growth.colors.back())
+          growth.colors.back() = draft.palette + 1;
         draft.stars = memory_.music || draft.palette == 2 || memory_.past.pending_star ||
+                      (growth.own_draft && project.step == Step::Paint && project.aim == Aim::Starlight) ||
                       inspiration_ == Inspiration::Star;
         inspiration_ = Inspiration::None;
         memory_.past.pending_star = 0;
@@ -327,16 +345,25 @@ void World::enter(A next) {
       duration_ = 68'000 + roll() % 97'000;
       if (roll() % 6 == 0) say(time_.hour() >= 19 ? "望远镜里，月亮有点歪。" : "远处的帆，大概有指甲那么小。");
       break;
-    case A::Play:
-      if (!memory_.past.shells.active()) memory_.past.shells.deal(roll());
+    case A::Play: {
+      auto& agreement = memory_.growth.agreement;
+      if (!memory_.past.shells.active()) {
+        memory_.past.shells.deal(roll());
+        if (agreement.state == Promise::NextDeal) agreement.state = Promise::Playing;
+      }
       flip_ms_ = 4'500;
-      if (!memory_.past.last_game) say("翻两张，找一对。你也可以翻哦。", 7'000);
+      if (agreement.parked()) say(time_.known() ? "剩下的两张，交给你啦。" : "时钟还没对好，先不翻牌。", 6'000);
+      else if (!memory_.past.last_game) say("翻两张，找一对。你也可以翻哦。", 7'000);
       break;
+    }
     case A::Fold: {
       auto& past = memory_.past;
       if (!past.folding.source.seed) {
-        past.folding = {*memory_.latest(), memory_.page - 1};
-        say("把刚读的那句诗，折进一艘纸船里。", 6'000);
+        const auto* choice = memory_.growth.project.step == Step::Fold ? materialForBoat() : nullptr;
+        if (!choice) choice = memory_.latest();
+        past.folding = {*choice, memory_.page - 1};
+        say(choice != memory_.latest() ? "翻到一张旧画，正好缺这片天色。" :
+            "把书里的这句诗，折进一艘纸船里。", 6'000);
       }
       duration_ = kFoldMs - past.folding_ms;
       break;
@@ -364,6 +391,7 @@ void World::touch(bool pat) {
 
 void World::invite(A next) {
   if (time_.bedtime() || conserving_) return touch();
+  if (next == A::Play && memory_.growth.agreement.parked() && sleeping()) return;
   if (next == A::Listen && !music_playing_) {
     say("等你在电脑放首歌，我就一起听。");
     return;
@@ -372,13 +400,43 @@ void World::invite(A next) {
       next != A::Tea && next != A::Watch &&
       next != A::Listen && next != A::Rest && !(next == A::Gallery && hasGallery())) return;
   if (next == action_) return touch();
+  invited_ = true;
   enter(next);
+  invited_ = false;
 }
 
 bool World::flip(unsigned index) {
-  if (action_ != A::Play || !memory_.past.shells.reveal(index, true)) return false;
+  if (action_ != A::Play || index >= kShells) return false;
+  auto& game = memory_.past.shells;
+  auto& agreement = memory_.growth.agreement;
+  if (agreement.parked()) {
+    if (!time_.known() || time_.epoch >= agreement.until || game.visible(index) || guest_card_ == index) return false;
+    age_ = 0;
+    if (guest_card_ == kShells) {
+      // A single look belongs to this visit only. Leaving or restoring conceals the card again.
+      guest_card_ = index;
+      return true;
+    }
+    if (!game.reveal(guest_card_, true) || !game.reveal(index, true)) return false;
+    guest_card_ = kShells;
+    game.resolve();
+    agreement.state = Promise::Kept;
+    memory_.growth.last_joint_day = time_.local() / 86400;
+    finishGame(true);
+    return true;
+  }
+  if (!game.reveal(index, true)) return false;
   flip_ms_ = memory_.past.shells.second < kShells ? 1'500 : 4'500;
   dirty_ = true;
+  return true;
+}
+
+bool World::leaveTable(bool release) {
+  auto& agreement = memory_.growth.agreement;
+  if (!agreement.parked() || action_ != A::Play) return false;
+  if (release) agreement.state = Promise::Released;
+  enter(A::Window);
+  say(release ? "好，等会儿我来收尾。" : "这两张先放在相框里。");
   return true;
 }
 
@@ -393,6 +451,11 @@ bool World::sign(unsigned ago) {
 }
 
 void World::play(unsigned elapsed) {
+  auto& agreement = memory_.growth.agreement;
+  if (agreement.parked()) {
+    if (age_ >= 30'000) leaveTable();
+    return;
+  }
   flip_ms_ -= std::min(flip_ms_, elapsed);
   if (flip_ms_) return;
   auto& past = memory_.past;
@@ -409,14 +472,29 @@ void World::play(unsigned elapsed) {
   game.resolve();
   dirty_ = true;
   flip_ms_ = 3'800;
+  if (agreement.state == Promise::Playing && __builtin_popcount(game.matched) == 6) {
+    agreement.state = Promise::Waiting;
+    leaveTable();
+    return;
+  }
   if (!game.won()) return;
+  finishGame();
+}
+
+void World::finishGame(bool final_pair) {
+  auto& past = memory_.past;
+  const auto& game = past.shells;
   past.last_game = time_.epoch;
   if (auto* today = todayNotes()) {
     ++today->games;
     if (game.shared) ++today->together;
   }
   note(game.shared ? kTogether : kPlayed);
-  if (game.shared) say("最后一对也找到了！一人一半。", 5'500);
+  if (game.shared) {
+    memory_.growth.shared_at = time_.epoch;
+    say(final_pair ?
+        "这最后一对，是你翻出来的！" : "这局有你帮忙呢。", 5'500);
+  }
   flip_ms_ = 6'000;
 }
 
@@ -434,7 +512,7 @@ void World::decide() {
   if (action_ == A::Hello || action_ == A::Wake) {
     if (memory_.draft.seed) return enter(A::Sketch);
     if (memory_.past.folding.source.seed && time_.known()) return enter(A::Fold);
-    if (memory_.past.shells.active()) return enter(A::Play);
+    if (memory_.past.shells.active() && !memory_.growth.agreement.parked()) return enter(A::Play);
     return enter(A::Window);
   }
   if (action_ == A::Sketch) {
@@ -442,6 +520,7 @@ void World::decide() {
     work.finished = time_.epoch;
     memory_.paintings[memory_.completed++ % kAlbum] = work;
     memory_.journal.collect(work, time_.local() / 86400);
+    learnedFromPicture(work);
     memory_.work_ms = 0;
     work = {};
     ++memory_.drawn_today;
@@ -470,6 +549,7 @@ void World::decide() {
     past.folding.finished = time_.epoch;
     past.shelf[past.boats % past.shelf.size()] = past.folding;
     today->boat = ++past.boats;
+    learnedFromBoat(past.folding);
     past.folding = {};
     past.folding_ms = 0;
     note(kFinishedBoat);
@@ -492,7 +572,7 @@ void World::decide() {
     // A real song can still interrupt a quiet day with another idea.
     const auto* piece = memory_.journal.pick();
     const auto appetite = piece ? 1U + (piece->seed >> 12) % 3 : 1U;
-    if (!memory_.drawn_today || (memory_.music && since >= 1'200) ||
+    if ((!memory_.drawn_today && !memory_.past.boats) || (memory_.music && since >= 1'200) ||
         (memory_.drawn_today < appetite && since >= 3 * 3600 && roll() % 8 == 0))
       return enter(A::Sketch);
   }
@@ -506,7 +586,14 @@ void World::tick(std::uint32_t elapsed, Time time, bool playing, bool interrupte
     dirty_ = true;
   }
   const auto day = time.local() / 86400;
+  auto& agreement = memory_.growth.agreement;
+  if (agreement.pending() && time.known() && time.epoch >= agreement.until) {
+    agreement.state = Promise::Expired;
+    guest_card_ = kShells;
+    dirty_ = true;
+  }
   if (day > memory_.today) {
+    memory_.growth.newDay(day - memory_.today);
     memory_.today = day;
     memory_.drawn_today = 0;
     dirty_ = true;

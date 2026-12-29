@@ -73,6 +73,17 @@ test("protocol rejects unsupported commands", () => {
   );
 });
 
+test("versioned room commands reject extra fields, invalid dates and unknown actions before encryption", () => {
+  const event = "a".repeat(32);
+  const send = data => createEnvelope({ sequence: 1, type: "command", id: "room-test-1",
+    payload: { command: "life.query", commandId: "room-command", version: 1, event, ...data } });
+  assert.doesNotThrow(() => send({}));
+  assert.doesNotThrow(() => send({ command: "life.reserve", at: 1800000000, expected: 0 }));
+  for (const fields of [{ version: 2 }, { event: event.toUpperCase() }, { extra: true }, { command: "life.tool" },
+    { command: "life.release", at: 0, expected: 1 }, { command: "life.reserve", at: 1800000000, expected: -1 }])
+    assert.throws(() => send(fields), ProtocolError);
+});
+
 test("protocol rejects malformed command payloads before they reach the Bridge", () => {
   assert.throws(() => createEnvelope({
     sequence: 1,

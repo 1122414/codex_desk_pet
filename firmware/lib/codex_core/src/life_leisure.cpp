@@ -103,34 +103,56 @@ void World::chooseBreak() {
     return !last || (time_.epoch > last && time_.epoch - last >= seconds);
   };
   if (past.folding.source.seed && date && day && day->date <= date) return enter(A::Fold);
-  if (past.shells.active()) return enter(A::Play);
-  if (today && today->paintings && today->pages && memory_.page && (!notes || !notes->boat))
-    return enter(A::Fold);
-  if (today && today->paintings && !today->pages) return enter(A::Read);
-  if (notes && notes->boat && !notes->games) return enter(A::Play);
-  if (today && today->paintings && (!notes || !notes->written) &&
-      (time_.hour() >= 18 || (notes && notes->games))) return enter(A::Write);
-
-  // Reconsider only at a natural break. A real song, an unfinished project
-  // or an invitation takes precedence over this quiet part of the day.
+  auto& g = memory_.growth;
+  if (past.shells.active() && !g.agreement.parked()) return enter(A::Play);
+  const bool dated = date && day && day->date == date && date == memory_.today;
+  // The first boat needs an actual picture and a line from the book. Subsequent days
+  // can start from the shelf instead of repeating the first morning's lesson.
+  if (dated && memory_.completed && !past.boats) return enter(memory_.page ? A::Fold : A::Read);
+  if (dated && past.boats == 1 && !past.last_game && !g.agreement.parked()) return enter(A::Play);
+  if (dated) considerProject();
+  const auto& p = g.project;
   const auto* picked = memory_.journal.pick();
   const auto pages = picked ? 2U + picked->seed % 5 : 2U;
-  const bool read = date && (!today || today->pages < pages) && due(past.last_read, 90 * 60);
-  const bool play = date && due(past.last_game, 45 * 60);
-  const bool evening = time_.known() && time_.hour() >= 19;
-  const struct { A activity; unsigned weight; } choices[] = {
-    {A::Window, 25}, {A::Tea, 21}, {A::Watch, evening ? 23U : 15U}, {A::Shell, 17},
-    {A::Gallery, hasGallery() ? 12U : 0U}, {A::Read, read ? 60U : 0U},
-    {A::Play, play ? 55U : 0U}, {A::Listen, music_playing_ ? 48U : 0U}
-  };
-  unsigned sum = 0;
-  for (const auto& c : choices) if (c.activity != action_) sum += c.weight;
-  auto pick = roll() % sum;
-  for (const auto& c : choices) {
-    if (c.activity == action_) continue;
-    if (pick < c.weight) return enter(c.activity);
-    pick -= c.weight;
+  const bool read = dated && today->pages < pages && due(past.last_read, 90 * 60);
+  const bool play = dated && !g.agreement.parked() && due(past.last_game, 45 * 60);
+  const bool new_art = dated && !memory_.drawn_today;
+  const bool sketch = new_art || (dated && p.step == Step::Paint && memory_.drawn_today < 3 &&
+      due(memory_.latest()->finished, 20 * 60));
+  const bool fold = dated && memory_.page && memory_.completed && (!notes || !notes->boat) &&
+      (!p.active() || p.step == Step::Fold || memory_.drawn_today >= 3 || time_.hour() >= 21);
+  const bool write = dated && today->paintings && (!notes || !notes->written) &&
+      time_.hour() >= 14 + picked->seed % 7;
+  const bool echo = play && action_ != A::Play && g.shared_at && time_.epoch >= g.shared_at &&
+      time_.epoch - g.shared_at < 86400;
+  if (g.shared_at && (echo || due(g.shared_at, 86400))) {
+    g.shared_at = 0;
+    dirty_ = true;
   }
+  struct Option { A action; bool allowed; int weight; bool project; };
+  const Option options[] = {
+    {A::Sketch, sketch, new_art ? 2 : 0, p.step == Step::Paint},
+    {A::Read, read, today && !today->pages ? 2 : 1, p.step == Step::Read},
+    {A::Play, play, (!notes || !notes->games ? 2 : 1) + (echo ? 1 : 0), false},
+    {A::Fold, fold, 2, p.step == Step::Fold},
+    {A::Write, write, 2, false}, {A::Listen, music_playing_, 1, false},
+    {A::Window, true, 0, false}, {A::Tea, true, 0, false},
+    {A::Watch, true, 0, false}, {A::Shell, true, 0, false},
+    {A::Gallery, hasGallery(), 0, false},
+  };
+  const Option* selected = nullptr;
+  int best = -1;
+  for (const auto& option : options) {
+    if (!option.allowed || option.action == action_) continue;
+    const int score = (option.weight + (option.project ? 2 : 0) + g.preference(option.action)) * 100 +
+        static_cast<int>(roll() % 300);
+    if (score > best) {
+      selected = &option;
+      best = score;
+    }
+  }
+  if (dated && !selected->project && !echo && !selected->weight) g.chose(selected->action);
+  enter(selected->action);
 }
 
 }  // namespace codex::life

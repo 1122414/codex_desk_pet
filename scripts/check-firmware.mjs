@@ -583,7 +583,19 @@ try {
 
   const run = spawnSync(executable, [], { stdio: "inherit" });
   if (run.error) throw run.error;
-  process.exitCode = run.status ?? 1;
+  if (run.status !== 0) process.exit(run.status ?? 1);
+
+  const behavior = path.join(temporary, "life-behavior");
+  const replay = spawnSync(compiler, [
+    "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-I", coreDirectory,
+    ...sources.filter(file => path.basename(file).startsWith("life")),
+    path.join(root, "firmware", "test_native", "life_behavior.cpp"), "-o", behavior,
+  ], { stdio: "inherit" });
+  if (replay.error) throw replay.error;
+  if (replay.status !== 0) process.exit(replay.status ?? 1);
+  const measurements = spawnSync(behavior, [], { stdio: "inherit" });
+  if (measurements.error) throw measurements.error;
+  process.exitCode = measurements.status ?? 1;
 } finally {
   await rm(temporary, { recursive: true, force: true });
 }

@@ -47,6 +47,11 @@ test("standalone agent provisioning is encrypted USB-only and projects no creden
     commandHandler: async (command) => {
       received.push(command);
       if (command.command === "life.inspire") return { accepted: true };
+      if (command.command === "life.idea") return { version: 1, generation: 19, saved: true };
+      if (command.command === "life.reserve" || command.command === "life.query") return {
+        version: 1, generation: 18, revision: 2, saved: command.command !== "life.query", matched: true,
+        event: command.event, state: 1, until: 1800030000, secret: "strip",
+      };
       if (command.command === "agent.status") return { lifeSaved: true, lifePose: 3, lifeRoom: -2, lifeRead: 12, lifeInspiration: true,
         lifeActivity: "画画", lifeStoreError: 0, lifeCommitted: 8, lifeDmaBlock: 9836,
         lifeBackup: 42, lifeBoats: 1, lifeFold: 23, lifeGames: 2, lifePairs: 3,
@@ -74,7 +79,24 @@ test("standalone agent provisioning is encrypted USB-only and projects no creden
   assert.equal(await hub.offerInspiration("tab5-agent", 1, "anything"), false);
   assert.equal(await hub.offerInspiration("tab5-agent", -1, "star"), false);
   await assert.rejects(() => hub.standaloneAgentCommand("tab5-agent", "life.inspire"), /无效/);
+  const event = "0123456789abcdef0123456789abcdef";
+  const at = 1800000000;
+  const reserve = { event, at, expected: 1 };
+  const accepted = { saved: true, generation: 18, revision: 2, matched: true, event, state: 1, until: 1800030000 };
+  assert.deepEqual(await hub.lifeAction("tab5-agent", "reserve", reserve), accepted);
+  assert.equal(received.at(-1).version, 1);
+  assert.deepEqual(await hub.lifeAction("tab5-agent", "query", { event }), { ...accepted, saved: false });
+  const idea = { title: "想听听月亮的声音", need: 3, aim: 0, expected: 2, at };
+  assert.deepEqual(await hub.lifeAction("tab5-agent", "idea", idea), { saved: true, generation: 19 });
+  const before = received.length;
+  for (const [op, invalid] of [["reserve", { ...reserve, event: "bad" }], ["query", reserve], ["life.idea", idea],
+    ["idea", { ...idea, tool: "open" }], ["idea", { ...idea, title: "a/b" }], ["idea", { ...idea, need: 0 }],
+    ["release", { ...reserve, expected: -1 }]]) assert.equal(await hub.lifeAction("tab5-agent", op, invalid), null);
+  assert.equal(received.length, before);
+  assert.ok([event, idea.title, "life.reserve"].every(value => !wire.join("\n").includes(value)));
+  await assert.rejects(() => hub.standaloneAgentCommand("tab5-agent", "life.reserve", reserve), /无效/);
   device.close();
+  assert.equal(await hub.lifeAction("tab5-agent", "query", { event }), null);
   await assert.rejects(() => hub.standaloneAgentCommand("tab5-agent", "agent.status"), /USB/);
   assert.equal(await hub.offerInspiration("tab5-agent", 1, "star"), false);
 });

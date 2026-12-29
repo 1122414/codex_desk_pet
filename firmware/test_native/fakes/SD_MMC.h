@@ -14,11 +14,13 @@ struct TestCard {
   using Bytes = std::vector<std::uint8_t>;
   std::map<std::string, Bytes> files;
   std::string fail;
+  std::string corrupt_read;
   unsigned writes = 0;
   struct File {
     Bytes* data = nullptr;
     bool truncate = false;
     std::size_t offset = 0;
+    bool corrupt = false;
     explicit operator bool() const { return data != nullptr; }
     bool isDirectory() const { return false; }
     std::size_t size() const { return data->size(); }
@@ -31,6 +33,7 @@ struct TestCard {
     std::size_t read(std::uint8_t* target, std::size_t count) {
       count = std::min(count, data->size() - offset);
       std::copy_n(data->begin() + offset, count, target);
+      if (corrupt && !offset && count) target[0] ^= 1;
       offset += count;
       return count;
     }
@@ -40,7 +43,7 @@ struct TestCard {
   File open(const char* path, int mode) {
     if (mode == FILE_READ && !exists(path)) return {};
     if (mode == FILE_WRITE) ++writes;
-    return {&files[path], mode == FILE_WRITE && path == fail};
+    return {&files[path], mode == FILE_WRITE && path == fail, 0, mode == FILE_READ && path == corrupt_read};
   }
 };
 

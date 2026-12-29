@@ -52,7 +52,7 @@ async function fixture(t, { fresh = false, initial = {}, legacy = false, journal
   });
   await tide.start({ schedule: false });
   const hub = Object.assign(new EventEmitter(), {
-    listDevices: () => trace.on ? [{ deviceId: "board", connected: true, transports: ["usb"], compatibility: { compatible: true } }] : [],
+    listDevices: () => trace.on ? [{ deviceId: trace.device ?? "board", connected: true, transports: ["usb"], compatibility: { compatible: true } }] : [],
     standaloneAgentCommand: async () => ({ ...trace.status, lastReply: "private voice turn", model: "other-model" }),
     offerInspiration: async (...args) => { trace.ideas.push(args); return true; },
   });
@@ -80,8 +80,7 @@ async function fixture(t, { fresh = false, initial = {}, legacy = false, journal
       await tide.command({ action: "chat", commandId, engine: "workbuddy", text });
       await tide.idle();
     },
-    async dm(content) {
-      const messageId = randomUUID();
+    async dm(content, messageId = randomUUID()) {
       await events.message({}, { kind: "c2c", senderId: "test_owner", messageId, content,
         timestamp: new Date(now()).toISOString(), replyTarget: { scope: "c2c", targetId: "test_owner", msgId: messageId } });
     },
@@ -678,4 +677,159 @@ test("seven closed-inbox days keep the QQ cap with new activity, quiet gaps and 
     assert.equal(new Set(questions.map(q=>q.text)).size, questions.length);
     t.diagnostic([app, enabled, answer, f.trace.views.length, questions.length, posts.length-questions.length].join(" "));
   }
+});
+
+const modern = { lifeApi: 1, lifeCanSave: true, lifeCommitted: 41, lifeStoreError: 0, lifeRevision: 0, lifeAgreement: 0 };
+const askForPair = "下次翻贝壳，最后一对留给我。";
+
+function pairedRoom(f) {
+  const trace = f.trace, s = trace.status;
+  Object.assign(s, modern);
+  const ops = [];
+  let event, until;
+  f.hub.lifeAction = async (device, op, args) => {
+    ops.push({ device, op, args });
+    const reply = saved => ({ saved, generation: s.lifeCommitted, matched: event === args.event, event,
+      state: s.lifeAgreement, revision: s.lifeRevision, until });
+    if (op === "query") return reply(false);
+    assert.equal(args.expected, s.lifeRevision);
+    assert.equal(args.at, Math.floor(trace.time / 1000));
+    if (op === "reserve") {
+      event = args.event;
+      until = args.at + 36 * 3600;
+      s.lifeRevision++;
+      s.lifeAgreement = 1;
+    } else {
+      assert.equal(op, "release");
+      assert.equal(args.event, event);
+      s.lifeAgreement = 5;
+    }
+    s.lifeCommitted++;
+    if (trace.lost === op) throw new Error("ack lost");
+    return reply(true);
+  };
+  return { ops, last: () => trace.sent.at(-1).text };
+}
+
+test("only a fresh opt-in and matching committed receipt can promise a pair, then ask the original event", async t => {
+  const f = await fixture(t);
+  const { trace } = f;
+  const { ops, last } = pairedRoom(f);
+  await f.startQQ();
+  await f.dm(askForPair);
+  assert.match(last(), /先发「开启留牌」/);
+  assert.equal(ops.length, 0);
+  await f.dm("开启留牌");
+  for (const state of [{ lifeApi: undefined }, { lifeActivity: "睡觉" }, { lifeStoreError: 5 }, { lifeCanSave: false }]) {
+    Object.assign(trace.status, modern, { lifeActivity: "看海" }, state);
+    await f.dm(askForPair);
+    assert.doesNotMatch(last(), /最后一对留给你/);
+  }
+  assert.equal(ops.length, 0);
+  Object.assign(trace.status, modern);
+  await f.dm(askForPair, "same");
+  assert.match(last(), /好，下一局要是开了，最后一对留给你/);
+  assert.deepEqual(Object.keys(ops[0].args).sort(), ["at", "event", "expected"]);
+  await f.dm(askForPair, "same");
+  await f.dm(askForPair);
+  await f.reload();
+  f.friends.qq.refresh();
+  await f.step({ lifeAgreement: 3, lifeCommitted: 43 }, DAY);
+  await f.dm("留牌进度");
+  assert.match(last(), /点小屋里的贝壳相框/);
+  await f.step({ lifeAgreement: 4, lifeCommitted: 44 });
+  await f.dm("留好了吗？");
+  assert.match(last(), /你翻出了最后一对/);
+  assert.deepEqual(ops.map(o => o.op), ["reserve", "query", "query", "query"]);
+  assert.ok(ops.every(o => o.args.event === ops[0].args.event));
+  assert.equal(trace.requests.length, 0);
+});
+
+test("both missing acknowledgements reconcile by query, independent of social permission and after restart", async t => {
+  const f = await fixture(t);
+  const { trace } = f;
+  const { ops, last } = pairedRoom(f);
+  await f.startQQ();
+  trace.mode = "off";
+  await f.dm("开启留牌");
+  trace.lost = "reserve";
+  await f.dm(askForPair);
+  assert.match(last(), /还没有核实/);
+  await f.reload();
+  f.friends.qq.refresh();
+  await f.step();
+  assert.deepEqual(ops.map(o => o.op), ["reserve", "query"]);
+  trace.on = false;
+  await f.dm("不用等我了");
+  assert.match(last(), /已记下取消请求/);
+  trace.on = true;
+  trace.lost = "release";
+  await f.step({ lifeActivity: "睡觉" });
+  trace.device = "different";
+  await f.step({ lifeActivity: "画画" });
+  assert.equal(ops.length, 2);
+  trace.device = "board";
+  await f.step();
+  await f.reload();
+  f.friends.qq.refresh();
+  await f.step();
+  await f.dm("留牌进度");
+  assert.match(last(), /已经取消/);
+  assert.deepEqual(ops.map(o => o.op), ["reserve", "query", "query", "release", "query"]);
+  assert.ok(ops.every(o => o.args.event === ops[0].args.event));
+  assert.equal(trace.requests.length, 0);
+});
+
+test("revoking with an outstanding pair checks only the old event, never a newer game", async t => {
+  const f = await fixture(t);
+  const { trace } = f;
+  const { ops, last } = pairedRoom(f);
+  await f.startQQ();
+  await f.dm("开启留牌");
+  await f.dm(askForPair);
+  trace.on = false;
+  await f.dm("关闭留牌");
+  assert.match(last(), /已关闭留牌.*取消请求/);
+  trace.on = true;
+  await f.step({ lifeRevision: 2, lifeAgreement: 1, lifeCommitted: 60 });
+  assert.deepEqual(ops.map(o => o.op), ["reserve", "query"]);
+  assert.equal(trace.status.lifeAgreement, 1);
+  await f.dm(askForPair);
+  assert.match(last(), /开启留牌/);
+  assert.equal(trace.requests.length, 0);
+});
+
+test("a late reserve confirmation cannot overtake an explicit cancellation or be used as a chat turn", async t => {
+  const f = await fixture(t);
+  const { ops, last } = pairedRoom(f);
+  await f.startQQ();
+  await f.dm("开启留牌");
+  const apply = f.hub.lifeAction;
+  const arrived = Promise.withResolvers(), unblock = Promise.withResolvers();
+  f.hub.lifeAction = async (...args) => {
+    const value = await apply(...args);
+    if (args[1] === "reserve") { arrived.resolve(); await unblock.promise; }
+    return value;
+  };
+  const pending = f.dm(askForPair);
+  await arrived.promise;
+  await f.dm("不用等我了");
+  assert.match(last(), /取消请求/);
+  unblock.resolve();
+  await pending;
+  await f.step();
+  assert.deepEqual(ops.map(o => o.op), ["reserve", "query", "release"]);
+  assert.equal(f.trace.sent.some(m => m.text.includes("好，下一局")), false);
+  assert.equal(f.trace.requests.length, 0);
+});
+
+test("project replies separate one completed craft and an unfulfilled wish and never enter the peer prompt", async t => {
+  const f = await fixture(t, { initial: { ...modern, lifeGoal: 2, lifeStep: 6, lifeOutcome: 2, lifeDream: "去看看海的另一边", lifeNeed: 2 } });
+  await f.startQQ();
+  await f.dm("你的打算");
+  assert.match(f.trace.sent.at(-1).text, /星光.*第 2 艘纸船做到了.*还做不到/);
+  assert.deepEqual(f.trace.requests, []);
+  await f.dm("最近好吗");
+  assert.deepEqual(f.trace.requests[0].world, { activity: "看海", boats: 2, paintings: 3 });
+  assert.ok(!JSON.stringify(f.trace.requests).includes("海的另一边"));
 });
