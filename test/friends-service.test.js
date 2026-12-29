@@ -31,12 +31,12 @@ test("the album index, a changed picture and a reconnect can never start a conve
   assert.equal(change({ lifeBoats: 3 }).event, "boat");
 });
 
-async function fixture(t, { fresh = false, initial = {}, legacy = false, journal, proactive = true } = {}) {
+async function fixture(t, { fresh = false, initial = {}, legacy = false, journal, proactive = true, policy = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "desk-friends-"));
   const trace = { time: start, mode: "social", on: true, status: { ...status, ...initial }, requests: [], ideas: [],
     views: [], sent: [], focused: false };
   const s = emptyState();
-  s.policy = { ...s.policy, proactive, browser: true, clips: true, sources: ["nasa"] };
+  s.policy = { ...s.policy, proactive, browser: true, clips: true, sources: ["nasa"], ...policy };
   if (legacy) s.messages = [1, 2].map(n => ({ id: randomUUID(), role: "fish", at: start - DAY * n,
     text: String(n), proactive: true, topic: "writing", origin: "deskRule" }));
   const now = () => trace.time;
@@ -499,4 +499,183 @@ test("only a fresh public discovery can invite a friend, one time, without sendi
   assert.equal(f.trace.requests[0].event, "release");
   assert.ok(!Object.hasOwn(f.trace.requests[0], "url"));
   assert.deepEqual(f.trace.sent, []);
+});
+
+function recallPeer(f) {
+  const recorded = [];
+  const original = f.peer.request;
+  f.peer.request = async (request, signal) => {
+    if (request.op === "pulse") return { ...await original(request,signal), recall: 1 };
+    if (request.op !== "direct") return original(request,signal);
+    recorded.push(request);
+    const subject = request.text.match(/机器人|几何节点|电机|钢琴|手术|旧项目/)?.[0];
+    const candidate = subject && { subject, evidence: request.text, salience: "recent" };
+    return { text: "听到了" + recorded.length, candidate };
+  };
+  return recorded;
+}
+
+test("authorized QQ memories survive unrelated turns and restart, corrections remove only their own source", async t => {
+  const f = await fixture(t, { policy: { browser: false } });
+  const seen = recallPeer(f);
+  await f.startQQ();
+  await f.dm("我在做旧项目");
+  assert.equal(seen[0].recall, undefined);
+  await f.dm("开启记忆");
+  await f.dm("我想做个机器人");
+  assert.equal(seen.at(-1).recall.propose, true);
+  for (let i = 0; i < 5; i++) await f.dm("听海浪" + i);
+  assert.doesNotMatch(JSON.stringify(seen.at(-1)), /机器人|旧项目/);
+  await f.reload();
+  f.friends.qq.refresh();
+  f.trace.time += DAY;
+  await f.dm("还记得我想做什么？");
+  assert.deepEqual(seen.at(-1).recall.facts, ["我想做个机器人"]);
+  assert.deepEqual(seen.at(-1).turns, []);
+  await f.dm("我选好了电机");
+  await f.dm("你记得什么");
+  assert.match(f.trace.sent.at(-1).text, /电机.*长期兴趣/);
+  f.trace.time += DAY;
+  await f.dm("我终于让机器人走起来了");
+  await f.dm("我正在练钢琴");
+  await f.dm("你记得什么");
+  assert.match(f.trace.sent.at(-1).text, /走起来了.*深刻印象/);
+  await f.dm("忘掉钢琴");
+  await f.dm("你怎么知道的");
+  assert.match(f.trace.sent.at(-1).text, /这里告诉我的.*机器人/);
+  await f.dm("清空对话");
+  await f.chat("机器人");
+  assert.equal(seen.at(-1).recall, undefined);
+  await f.dm("我说的是朋友的项目");
+  await f.dm("机器人");
+  assert.deepEqual(seen.at(-1).recall.facts, []);
+  assert.deepEqual(seen.at(-1).turns, []);
+  assert.doesNotMatch(JSON.stringify(f.friends.book.get("qq:fish:recollections")), /电机|钢琴|机器人/);
+  await f.reload();
+  f.friends.qq.refresh();
+  await f.dm("你记得什么");
+  assert.match(f.trace.sent.at(-1).text, /没有/);
+});
+
+test("old peers, fabricated evidence, one-time consent, held messages and in-flight forgetting", async t => {
+  const f = await fixture(t);
+  await f.startQQ();
+  await f.dm("开启记忆");
+  await f.dm("我在做机器人");
+  assert.equal(f.trace.requests[0].recall, undefined);
+  assert.equal(f.friends.qq.owner.items.length, 0);
+  const seen = recallPeer(f);
+  await f.dm("我明天手术");
+  assert.equal(seen.at(-1).recall.propose, false);
+  await f.dm("我的密码是机器人123456");
+  assert.equal(seen.at(-1).recall.propose, false);
+  await f.dm("朋友说他在学钢琴");
+  assert.equal(seen.at(-1).recall.propose, false);
+  f.trace.status.lifeActivity = "睡觉";
+  await f.dm("我在做机器人");
+  f.trace.status.lifeActivity = "画画";
+  await f.dm("睡得好吗？");
+  assert.equal(f.friends.qq.owner.items.length, 0);
+  await f.dm("停止记忆");
+  await f.dm("只记这件：我想弹钢琴");
+  await f.dm("钢琴有什么练法？");
+  assert.deepEqual(seen.at(-1).recall, {version:1, facts:["我想弹钢琴"],propose:false});
+  const original = f.peer.request;
+  f.peer.request = async r => r.op === "pulse" ? { recall:1 } :
+    { text:"合法回答", candidate:{subject:"机器人",evidence:"我买了机器人",salience:"recent"} };
+  await f.dm("开启记忆");
+  await f.dm("我想做个机器人");
+  assert.equal(f.trace.sent.at(-1).text, "合法回答");
+  assert.equal(f.friends.qq.owner.items.length, 1);
+  const wait = Promise.withResolvers(), started = Promise.withResolvers();
+  f.peer.request = (r, signal) => {
+    if (r.op !== "direct") return original(r, signal);
+    started.resolve(signal);
+    return wait.promise;
+  };
+  const pending = f.dm("我正在做机器人");
+  const signal = await started.promise;
+  await f.dm("忘掉所有近况");
+  assert.equal(signal.aborted, true);
+  wait.resolve({ text:"迟到", candidate:{subject:"机器人",evidence:"我正在做机器人",salience:"recent"} });
+  await pending;
+  assert.equal(f.friends.qq.owner.items.length, 0);
+  assert.doesNotMatch(f.trace.sent.at(-1).text, /迟到/);
+});
+
+test("a QQ follow-up outranks a video with the local inbox closed and a fresh desktop category stays private", async t => {
+  let total = 0;
+  const f = await fixture(t, { legacy: true, policy: { apps: true }, journal: async (_, now) => ({
+    status:"ready",updatedAt:now,apps:[{name:"Blender-敏感原文",seconds:total}],sites:[],
+  }) });
+  recallPeer(f);
+  await f.startQQ();
+  await f.dm("开启记忆");
+  await f.dm("开启问候");
+  await f.dm("开启桌面线索");
+  await f.dm("最近学几何节点，想让一排窗户逐个亮起来");
+  f.trace.focused = true;
+  f.trace.time += DAY;
+  await f.tide.tick();
+  total = 30;
+  f.trace.time += 60_000;
+  await f.tide.tick();
+  assert.ok(f.trace.sent.every(s => s.target.msgId));
+  f.trace.focused = false;
+  await f.tide.tick();
+  const posts = () => f.trace.sent.filter(s => !s.target.msgId);
+  assert.deepEqual(posts().map(s=>s.text), ["上次那排窗户，后来能一盏一盏亮了吗？"]);
+  assert.equal(f.tide.view().messages.length, 2);
+  assert.equal(f.tide.view().status, "unread");
+  assert.equal(f.friends.qq.canShare("fish"), false);
+  f.trace.time += 2 * DAY;
+  await f.dm("这件事别问了");
+  f.trace.time += 15 * 60_000;
+  await f.tide.tick();
+  f.trace.time += 60_000;
+  total += 30;
+  await f.tide.tick();
+  assert.ok(posts().every(s => !s.text.includes("敏感原文")));
+  assert.equal(posts().filter(s=>s.text.includes("窗户")).length,1);
+});
+
+test("seven closed-inbox days keep the QQ cap with new activity, quiet gaps and no desktop titles", async t => {
+  for (const [app, enabled, answer] of [["Blender",true,true],["Xcode",true,true],["Xcode",true,false],["Xcode",false,true]]) {
+    let total = 0;
+    const f = await fixture(t, { legacy:true, policy:{apps:true},journal:async (_,now) => ({
+      status:"ready",updatedAt:now,apps:[{name:app + " 私人文件",seconds:total}],sites:[],
+    }) });
+    await f.startQQ();
+    await f.dm("开启问候");
+    if (enabled) await f.dm("开启桌面线索");
+    f.tide.find = async ({interests}) => {
+      const index = f.trace.views.push(interests[0].id);
+      return { id:"Video" + index, source:"nasa", topic:interests[0].id, title:"Fixture", author:"Fixture",
+        seconds:4,cover:"",tint:"blue" };
+    };
+    const posts = [];
+    for (let d=0;d<7;d++) {
+      total = 0;
+      for (let minute=1;minute<=720;minute++) {
+        f.trace.time = start + d * DAY + minute * 60_000;
+        if (minute % 120 < 65) total += 53;
+        const count = f.trace.sent.length;
+        await f.tide.tick();
+        for (const p of f.trace.sent.slice(count)) {
+          assert.equal(p.target.msgId, undefined);
+          assert.doesNotMatch(p.text,/私人文件|Blender|Xcode|Fixture/);
+          assert.ok(!posts.length || f.trace.time - posts.at(-1).at >= DAY);
+          posts.push({at:f.trace.time,text:p.text});
+          if (answer) await f.dm("帮助");
+        }
+      }
+    }
+    const questions = posts.filter(p=>!p.text.includes("https://"));
+    assert.equal(f.trace.views.length, 28);
+    assert.equal(posts.length,answer ? 7 : 2);
+    assert.equal(questions.length,enabled ? answer ? 4 : 1 : 0);
+    if (enabled) assert.match(questions[0].text, app==="Blender" ? /动画/ : /编程/);
+    assert.equal(new Set(questions.map(q=>q.text)).size, questions.length);
+    t.diagnostic([app, enabled, answer, f.trace.views.length, questions.length, posts.length-questions.length].join(" "));
+  }
 });

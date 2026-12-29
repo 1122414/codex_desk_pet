@@ -6,6 +6,9 @@ import { privateDirectory } from "./private-files.js";
 
 export const digest = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 export const DAY = 86_400_000;
+// Pre-upgrade bindings keep their existing share preference. A new scan starts from zero.
+export const identityFor = (role, config) => config.binding ? digest(role, config.appId, config.owner, config.binding) :
+  digest(role, config.appId, config.owner);
 
 // The Bridge owns this file. Lobuddy keeps its own memories and the model meter.
 export class Book {
@@ -23,7 +26,7 @@ export class Book {
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
     this.db = new DatabaseSync(path, { readOnly });
     if (readOnly) return;
-    this.db.exec("PRAGMA busy_timeout=500; PRAGMA synchronous=FULL;" +
+    this.db.exec("PRAGMA busy_timeout=500; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;" +
       "CREATE TABLE IF NOT EXISTS claims(id TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS notes(key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   }

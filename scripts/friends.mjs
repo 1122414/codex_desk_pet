@@ -2,9 +2,9 @@ import { lstatSync, renameSync, unlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { LINK_HOME, Lobuddy, permit } from "../src/server/friends/lobuddy.js";
-import { Book, digest } from "../src/server/friends/book.js";
+import { Book, identityFor } from "../src/server/friends/book.js";
 import { configureActivity } from "./friends-policy.mjs";
-import { account, createPrivateFile, FRIENDS_HOME, privateDirectory } from "../src/server/friends/private-files.js";
+import { boundAccount, createPrivateFile, FRIENDS_HOME, privateDirectory } from "../src/server/friends/private-files.js";
 
 const [op = "status", ...names] = process.argv.slice(2);
 const policy = ["permissions", "pause", "resume", "allow", "deny"].includes(op);
@@ -28,9 +28,9 @@ async function main() {
       const presence = book?.get("presence");
       const fresh = presence?.at <= Date.now() && presence.at > Date.now() - 90_000;
       for (const [role, title] of [["fish","大肥鱼"],["buddy","浊蒂"]]) {
-        const config = account(FRIENDS_HOME, role);
+        const config = boundAccount(FRIENDS_HOME, role);
         if (!config) { console.log(title, "QQ 未绑定"); continue; }
-        const id = digest(role, config.appId, config.owner);
+        const id = identityFor(role, config);
         const online = fresh && presence.online?.includes(id);
         const sharing = book?.get("share:" + id) === true;
         const paused = book?.get("unanswered:" + id) >= 2;

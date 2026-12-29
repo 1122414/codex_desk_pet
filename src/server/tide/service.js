@@ -129,6 +129,23 @@ export class TideService {
   rest() {
     // A direct message may still need a receipt. Never let a late visit or nudge surface after waking.
     if (this.#running?.kind !== "chat") this.#interrupt();
+    this.#recent = null;
+    this.#journal = blankJournal("off");
+  }
+
+  deskClue() {
+    const { policy } = this.#state;
+    if ((!policy.apps && !policy.sites) || !this.#recent || this.#journal.status !== "ready") return;
+    const { topic, at } = this.#recent;
+    if (at > this.now() || at < this.#startedAt || this.now() - at >= 8 * MIN) return;
+    return { topic, at };
+  }
+
+  contactAllowed(topic) {
+    const s = this.#state;
+    return this.friendsAllowed() && s.policy.proactive && this.now() >= this.#busyUntil &&
+      s.messages.findLast(m => m.topic === topic && m.vote && m.at > this.now() - 21 * DAY)?.vote !== "less" &&
+      !s.messages.some(m => m.proactive && !m.video && m.topic === topic && m.at > this.now() - 2 * DAY);
   }
 
   // Only the existing public topic vocabulary may leave the local activity summary.
@@ -225,7 +242,7 @@ export class TideService {
     if (this.#stopped || this.#failure || policyVersion !== this.#state.policyVersion) return;
     const { recent } = observe(page, this.#journal);
     if (recent) {
-      this.#recent = { topic: recent.topic, until: now + 10 * MIN };
+      this.#recent = { topic: recent.topic, at: page.updatedAt, until: now + 10 * MIN };
       if (["code", "writing", "design", "animation"].includes(recent.topic) && recent.delta >= 35) {
         if (now >= this.#busyUntil) this.#busySince = now;
         this.#busyUntil = now + 2 * MIN;
@@ -285,10 +302,14 @@ export class TideService {
     const s = this.#state;
     const now = this.now();
     const canSpeak = this.#reason() === "ready";
-    const lead = canSpeak && question(s, this.#interests(), now, this.#journal);
-    const unsent = (canSpeak || this.#reason(true) === "ready") && s.finds.findLast((v) =>
+    const qq = this.#reason(true) === "ready" && this.friendship?.greeting?.();
+    const lead = canSpeak && question(s, this.#interests().filter(i =>
+      i.id !== qq?.topic && !this.friendship?.recentlyAsked?.(i.id)), now, this.#journal);
+    const unsent = (canSpeak || (now >= this.#busyUntil && this.#reason(true) === "ready")) && s.finds.findLast((v) =>
       canShare(s, v, now) && (canSpeak || this.friendship?.acceptsVideo(v)));
-    if (lead) {
+    if (qq && this.contactAllowed(qq.topic)) {
+      this.#launch("thinking", (signal) => this.friendship.greet(qq, signal));
+    } else if (lead) {
       this.#launch("thinking", (signal) => this.#ask(lead, signal));
     } else if (unsent) {
       this.#launch("sharing", (signal) => this.#deliver(this.#share(unsent), { topic: unsent.topic, video: unsent }, signal));
@@ -319,6 +340,8 @@ export class TideService {
     if (presence && presence.state !== "awake") return;
     const sent = await this.#edit((s, now) => {
       const separateInbox = details.video && this.friendship?.acceptsVideo(details.video);
+      // A silent local note while the user is working cannot consume a QQ-only delivery.
+      if (separateInbox && now < this.#busyUntil && this.#reason() !== "ready") return false;
       if (this.#reason(separateInbox) !== "ready" || s.messages.some((m) => m.text === text && !details.video)) return false;
       if (details.video && !canShare(s, details.video, now)) return false;
       if (s.messages.findLast((m) => m.topic === details.topic && m.vote && m.at > now - 21 * DAY)?.vote === "less") return false;

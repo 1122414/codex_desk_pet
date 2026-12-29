@@ -71,7 +71,10 @@ function fixture(t, reply, dir = temporary(t)) {
     return {
       on: (event, fn) => { h[event] = fn; },
       start: async () => { h.ready(); }, stop: () => { h.stopped = true; },
-      sendText: async (target, text) => { sent.push({ appId, target, text }); },
+      sendText: async (target, text) => {
+        sent.push({ appId, target, text });
+        if (h.ambiguous) throw Error("lost acknowledgement");
+      },
       sendImage: async (target, { buffer }, { content }) => { sent.push({ appId, target, buffer, content }); },
     };
   } });
@@ -195,4 +198,86 @@ test("unlink during a pending reply drops the result and stops the gateway", asy
   f.qq.refresh();
   assert.equal(f.bots.get(fish.appId).stopped, true);
   assert.deepEqual(f.sent, []);
+});
+
+test("old statements, quoted grants and even a new scan of the same bot cannot transfer consent", async t => {
+  const log = [];
+  const reply = async input => {
+    log.push(input);
+    return {text:"在听",candidate:{subject:"机器人",evidence:input.text,salience:"milestone"}};
+  };
+  const f = fixture(t, reply);
+  await f.msg("q", "开启记忆",fish,{ refMsgIdx: "old" });
+  await f.msg("n", "我想做机器人");
+  assert.equal(log.at(-1).recall, undefined);
+  await f.msg("m", "开启记忆");
+  await f.msg("delayed", "我刚买机器人",fish,{ timestamp:new Date(1812345677000).toISOString() });
+  assert.equal(f.qq.owner.items.length,0);
+  await f.msg("1", "我想做机器人");
+  await f.msg("1", "我已经做好机器人");
+  assert.equal(f.qq.owner.items[0].level,"recent");
+  await f.msg("s", "开启分享");
+  await f.msg("g", "开启问候");
+  const old = f.qq.owner.identity;
+  unlinkSync(join(f.dir,"fish.qq"));
+  bind(f.dir,"fish",fish);
+  f.qq.refresh();
+  assert.notEqual(f.qq.owner.identity, old);
+  assert.equal(f.qq.canShare("fish"), false);
+  assert.deepEqual(f.qq.owner.items, []);
+  assert.equal(f.qq.owner.enabled("greetings"), false);
+  await f.msg("new", "机器人");
+  assert.equal(log.at(-1).recall, undefined);
+  assert.deepEqual(log.at(-1).turns, []);
+});
+
+test("natural decay stops asking first, fades details and finally removes an interest even across reopens", async t => {
+  for (const [text,level,detail,expiry] of [["我想做机器人","recent",10,21],["我终于让机器人走起来了","deep",90,365]]) {
+    const reply = async input => ({text:"在听",candidate:{subject:"机器人",evidence:input.text,salience:"recent"}});
+    const f=fixture(t,reply);
+    await f.msg("1","开启记忆");
+    await f.msg("2","开启问候");
+    await f.msg("3",text);
+    f.advance(DAY);
+    await f.msg("4",text);
+    assert.equal(f.qq.owner.items[0].level,level);
+    f.advance(DAY);
+    assert.match(f.qq.greeting()?.text,/机器人/);
+    f.advance((detail-2)*DAY);
+    assert.equal(f.qq.greeting(),undefined);
+    assert.equal(f.qq.owner.items[0].evidence,"");
+    assert.doesNotMatch(JSON.stringify(f.qq.owner.items),/我想做|走起来/);
+    f.close();
+    const g=fixture(t,reply,f.dir);
+    g.advance(expiry*DAY);
+    assert.equal(g.qq.owner.items.length,0);
+    g.advance(-DAY);
+    assert.equal(g.qq.owner.items.length,0);
+  }
+});
+
+test("revocation or a correction retires a prepared QQ question, and failed transport cannot replay", async t => {
+  const f=fixture(t,async input=>({text:"听到了",candidate:{subject:"钢琴",evidence:input.text,salience:"recent"}}));
+  await f.msg("1","开启记忆");
+  await f.msg("2","开启问候");
+  await f.msg("3","我在练钢琴");
+  f.advance(DAY);
+  const first=f.qq.greeting();
+  await f.msg("4","关闭问候");
+  assert.equal(await f.qq.greet(first),false);
+  await f.msg("5","开启问候");
+  f.advance(30*60_000);
+  const next=f.qq.greeting();
+  await f.msg("6","我只是帮别人导出");
+  assert.equal(await f.qq.greet(next),false);
+  assert.deepEqual(f.qq.owner.items,[]);
+  await f.msg("7","我想学钢琴");
+  f.advance(DAY);
+  const third=f.qq.greeting();
+  assert.ok(third);
+  f.bots.get(fish.appId).ambiguous=true;
+  await assert.rejects(f.qq.greet(third),/lost acknowledgement/);
+  assert.equal(await f.qq.greet(third),false);
+  f.advance(3*DAY);
+  assert.equal(f.qq.greeting(),undefined);
 });

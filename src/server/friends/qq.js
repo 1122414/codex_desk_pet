@@ -1,7 +1,8 @@
 import { QQBot } from "@tencent-connect/qqbot-nodejs";
 import { readFileSync } from "node:fs";
-import { DAY, digest } from "./book.js";
-import { account, ROLES } from "./private-files.js";
+import { DAY, digest, identityFor } from "./book.js";
+import { boundAccount, ROLES } from "./private-files.js";
+import { Recollections } from "./recollections.js";
 
 const stickers = Object.freeze({
   鲸鱼: "spouting_whale", 小船: "sailboat", 大笑: "grinning_squinting_face",
@@ -39,13 +40,14 @@ export class QQChannel {
   refresh() {
     if (this.#closed) return;
     const accounts = ROLES.map((r) => {
-      try { return account(this.dir, r); } catch { return null; }
+      try { return boundAccount(this.dir, r); } catch { return null; }
     });
     const collision = accounts[0] && accounts[0].appId === accounts[1]?.appId;
     ROLES.forEach((role, i) => {
       const config = collision ? null : accounts[i];
       const current = this.#peers.get(role);
       if (config && current?.key === digest(config) && !process.env.QQBOT_DEBUG) {
+        current.memory?.prune();
         if (current.reconnectAt <= this.now()) this.#connect(current);
         return;
       }
@@ -54,7 +56,8 @@ export class QQChannel {
       const bot = this.bot({ appId: config.appId, appSecret: config.appSecret,
         markdownSupport: false, reconnect: { maxAttempts: 5 } });
       const peer = { bot, role, key: digest(config), owner: config.owner, ready: false, turns: [], failures: 0,
-        identity: digest(role, config.appId, config.owner), active: null, abort: new AbortController() };
+        identity: identityFor(role, config), active: null, abort: new AbortController() };
+      if (role === "fish") peer.memory = new Recollections(this.book, peer.identity, this.now);
       this.#peers.set(role, peer);
       const status = ready => {
         if (this.#peers.get(role) !== peer) return;
@@ -97,7 +100,7 @@ export class QQChannel {
 
   #live(peer) {
     if (this.#closed || !peer.ready || this.#peers.get(peer.role) !== peer) return false;
-    try { return digest(account(this.dir, peer.role)) === peer.key; }
+    try { return digest(boundAccount(this.dir, peer.role)) === peer.key; }
     catch { return false; }
   }
 
@@ -117,6 +120,11 @@ export class QQChannel {
 
   connected(role) { return !!this.#peers.get(role)?.ready; }
 
+  get owner() {
+    const peer = this.#peers.get("fish");
+    return peer && this.#live(peer) ? peer.memory : null;
+  }
+
   async #send(peer, answer, msgId) {
     if (!this.#live(peer) || typeof answer?.text !== "string" || answer.text.length > 800) return false;
     const target = { scope: "c2c", targetId: peer.owner, ...(msgId ? { msgId } : {}) };
@@ -135,20 +143,38 @@ export class QQChannel {
     this.book.set("unanswered:" + peer.identity, 0);
     const text = msg.content.trim();
     const send = (line, sticker) => this.#send(peer, { text: line, sticker }, msg.messageId);
+    const quoted = msg.refMsgIdx != null || msg.quote != null || msg.raw?.message_reference != null;
+    const memory = peer.memory;
+    const at = Date.parse(msg.timestamp);
+    const last = memory?.state.last;
+    if (last && (now - last >= DAY || now < last)) peer.turns = [];
+    memory?.touch();
+    const interrupt = () => {
+      peer.active?.abort();
+      peer.active = null;
+      peer.turns = [];
+      peer.sleepNotified = false;
+    };
+    if (quoted || msg.attachments?.length) return send("【提示】请直接发一条文字，引用或附件不作为指令和记忆。");
+    if (!text || Buffer.byteLength(text) > 1400) return send("【提示】请发一条简短的文字消息。");
     const shareKey = "share:" + peer.identity;
     if (text === "关闭分享" || text === "开启分享") {
       this.book.set(shareKey, text === "开启分享");
       return send(text === "开启分享" ? "【设置】已开启主动分享。" : "【设置】已关闭主动分享。");
     }
     if (text === "清空对话") {
-      peer.active?.abort();
-      peer.turns = [];
-      peer.sleepNotified = false;
+      interrupt();
       return send("这次 QQ 对话的上下文清空了。");
     }
     if (text === "帮助") return send((peer.role === "fish" ? "【大肥鱼】" : "【浊蒂】") +
       "可以直接聊天。发「表情 小船」试试，也可以说「近况」「开启分享」「关闭分享」或「清空对话」。" +
-      (peer.role === "fish" ? "想知道她注意到了什么，可以问「我的近况」。" : ""));
+      (memory ? "发「陪伴设置」看独立开关。「开启记忆」仅用于此后的本人私聊。「只记这件：…」可单独指定。" +
+        "可以问「你记得什么」「你怎么知道的」，说「这件事别问了」「忘掉这件事」「停止记忆」。" : ""));
+    const control = memory?.control(text);
+    if (control) {
+      interrupt();
+      return send(control);
+    }
     if (/^表情(?:\s|$)/.test(text)) {
       if (peer.role === "fish" && this.presence) {
         const body = await this.presence();
@@ -158,13 +184,20 @@ export class QQChannel {
       const name = text.slice(2).trim();
       return Object.hasOwn(stickers, name) ? send("", name) : send("选一个吧，" + Object.keys(stickers).join("、"));
     }
-    if (!text || msg.attachments?.length) return send("【提示】暂时只支持文字消息。");
-    if (Buffer.byteLength(text) > 1400) return send("【提示】消息太长，请分几句发。");
     if (peer.active) return send("【提示】上一条还在处理中，请稍后再发。");
     const controller = peer.active = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(50_000)]);
     try {
-      const answer = await this.reply({ role: peer.role, text, id, turns: peer.turns.slice(-4), signal })
+      const single = memory && text.match(/^(只记这件|确认记住)[：:]\s*(.+)$/);
+      if (single) {
+        const body = await this.presence?.();
+        if (!this.#live(peer) || signal.aborted) return;
+        if (body?.state !== "awake") return send("【状态】小屋没有确认清醒，没有记下这件事。");
+        const saved = memory.remember(single[2], null, id, at, true);
+        return send(saved ? "好，这件事记下了。" : "没有新增记忆。请用一句简短的本人近况，不要包含账号、凭证或引用。");
+      }
+      const recall = memory?.recall(text, at, quoted);
+      const answer = await this.reply({ role: peer.role, text, id, turns: peer.turns.slice(-4), signal, recall })
         .catch(() => null);
       if (signal.aborted || !this.#live(peer)) return;
       if (answer?.held === "unknown") return send("【状态】暂时连不上大肥鱼的小屋，这条消息没有送达。");
@@ -178,27 +211,51 @@ export class QQChannel {
       }
       peer.sleepNotified = false;
       if (!answer?.text) return send("【状态】这次没有收到回复，未自动重试。");
+      if (recall?.propose && answer.candidate) memory.remember(text, answer.candidate, id, at);
       if (await this.#send(peer, answer, msg.messageId) && this.#live(peer) && !signal.aborted) {
         peer.turns = [...peer.turns, { from: "you", text: text.slice(0, 180) },
           { from: peer.role, text: answer.text.slice(0, 180) }].slice(-4);
       }
-    } finally { peer.active = null; }
+    } finally { if (peer.active === controller) peer.active = null; }
   }
 
-  canShare(role) {
+  #canPost(role) {
     const peer = this.#peers.get(role);
-    return !!peer && this.#live(peer) && !peer.active && this.book.get("share:" + peer.identity) === true &&
+    return !!peer && this.#live(peer) && !peer.active &&
       (this.book.get("unanswered:" + peer.identity) ?? 0) < 2 &&
       this.book.used("posts:" + role, this.now() - DAY) === 0;
   }
 
+  canShare(role) {
+    return this.#canPost(role) && this.book.get("share:" + this.#peers.get(role).identity) === true;
+  }
+
+  greeting(clue) {
+    return this.#canPost("fish") ? this.owner?.greeting(clue) : null;
+  }
+
+  async greet(lead, clue) {
+    const latest = this.greeting(clue);
+    if (!latest || latest.revision !== lead.revision || latest.id !== lead.id) return false;
+    return this.#post("fish", latest.id, latest.text, latest);
+  }
+
   async share(role, eventId, text) {
+    if (!this.canShare(role)) return false;
+    return this.#post(role, eventId, text);
+  }
+
+  async #post(role, eventId, text, lead) {
     const peer = this.#peers.get(role);
-    if (!this.canShare(role) || !this.book.claim(digest("post", role, eventId), "posts:" + role, this.now(), 1)) return false;
+    if (!this.book.claim(digest("post", role, eventId), "posts:" + role, this.now(), 1)) return false;
+    if (lead) peer.memory.markAsked(lead);
+    const revision = peer.memory?.state.revision;
     const key = "unanswered:" + peer.identity;
     this.book.set(key, (this.book.get(key) ?? 0) + 1);
     const sent = await this.#send(peer, { text });
-    if (sent && this.#live(peer)) peer.turns = [...peer.turns, { from: role, text: text.slice(0, 180) }].slice(-4);
+    if (sent && this.#live(peer) && revision === peer.memory?.state.revision) {
+      peer.turns = [...peer.turns, { from: role, text: text.slice(0, 180) }].slice(-4);
+    }
     return sent;
   }
 }

@@ -47,10 +47,21 @@ export function checkAccount(input) {
   return { appId: input.appId, appSecret: input.appSecret, owner: input.owner };
 }
 
-export function account(dir, role) {
+export function boundAccount(dir, role) {
   if (!ROLES.includes(role)) throw Error("未知角色");
-  try { return checkAccount(JSON.parse(privateFile(dir, role + ".qq"))); }
+  try {
+    const data = JSON.parse(privateFile(dir, role + ".qq"));
+    const credentials = checkAccount(data);
+    if (data.binding === undefined) return credentials;
+    if (typeof data.binding !== "string" || !/^[0-9a-f-]{36}$/.test(data.binding)) throw Error("绑定版本无效");
+    return { ...credentials, binding: data.binding };
+  }
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
+}
+
+export function account(dir, role) {
+  const data = boundAccount(dir, role);
+  return data && checkAccount(data);
 }
 
 export function bind(dir, role, input) {
@@ -58,5 +69,5 @@ export function bind(dir, role, input) {
   if (!ROLES.includes(role) || ROLES.some((r) => account(dir, r)?.appId === credentials.appId)) {
     throw Error("请为两位朋友分别选用不同的 QQ 机器人");
   }
-  createPrivateFile(dir, role + ".qq", JSON.stringify(credentials));
+  createPrivateFile(dir, role + ".qq", JSON.stringify({ ...credentials, binding: randomUUID() }));
 }

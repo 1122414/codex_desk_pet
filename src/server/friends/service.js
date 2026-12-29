@@ -153,7 +153,7 @@ export class Friendship {
     }
   }
 
-  async respond({ role, text, id, turns = [], channel = "qq", signal }) {
+  async respond({ role, text, id, turns = [], channel = "qq", signal, recall }) {
     if (signal.aborted || this.#life.signal.aborted) return null;
     const fish = role === "fish";
     const current = fish ? await this.body.read(true) : null;
@@ -175,17 +175,39 @@ export class Friendship {
     if (!linked) return null;
     const past = fish ? this.#notes().slice(-3).map(m => m.note) : [];
     const run = AbortSignal.any([signal, this.#life.signal, ...(fish ? [this.body.signal] : [])]);
+    const supported = fish && channel === "qq" && recall &&
+      (await this.peer.request({ op: "pulse" }, run))?.recall === 1;
+    if (run.aborted || !this.directEnabled) return null;
     const answer = await this.peer.request({ op: "direct", role, text, id, turns, world, past,
+      ...(supported ? { recall } : {}),
       ...(channel === "tide" ? { channel } : {}) }, run);
     if (fish && (await this.refreshLife(true)).state !== "awake") return this.#held();
     if (run.aborted || this.peer.mode() === "off" || !line(answer?.text, 180) ||
         turns.findLast(t => t.from === role)?.text === answer.text) return null;
-    return { text: answer.text, sticker: answer.sticker, origin: "workbuddy" };
+    return { text: answer.text, sticker: answer.sticker, origin: "workbuddy",
+      ...(supported && recall.propose && answer.candidate ? { candidate: answer.candidate } : {}) };
   }
 
   #held() {
     const { state, activity } = this.body.presence;
     return { held: state, activity };
+  }
+
+  greeting() {
+    if (!this.#eligible() || this.body.presence.state !== "awake") return;
+    return this.qq.greeting(this.tide.deskClue());
+  }
+
+  recentlyAsked(topic) {
+    const owner = this.qq.owner;
+    return owner?.enabled("greetings") && owner.state.asked[topic] > this.now() - 2 * DAY;
+  }
+
+  async greet(lead, signal) {
+    const live = () => !signal.aborted && this.tide.contactAllowed(lead.topic) &&
+      this.greeting()?.id === lead.id && this.qq.owner?.state.revision === lead.revision;
+    if (!live() || !await this.#available() || (await this.refreshLife(true)).state !== "awake" || !live()) return;
+    if (await this.tide.reserveContact(signal) && live()) await this.qq.greet(lead, this.tide.deskClue());
   }
 
   acceptsVideo(video) {

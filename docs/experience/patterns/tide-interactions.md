@@ -54,6 +54,12 @@ For an isolated check, combine the minute ticks and work intervals from [the sev
 
 T14. The source of an owner's message also matters. [QQChannel](../../../src/server/friends/qq.js) keeps four recent lines in memory. [The follow-up selector](../../../src/server/tide/curiosity.js) reads the local inbox. In a single simulated day with browsing and observation off and proactive contact on, sending the same new animation topic through the inbox produced one local follow-up. Sending it through QQ produced none. Both received a simulated direct answer. Check the source, destination and consent separately before changing the model or raising budgets. Do not copy private transcripts between channels to reproduce this.
 
+### Rechecking delivery after adding a separate destination
+
+The closed-inbox control exposed a second loss point. After 15 minutes of continuous work a silent local note was allowed. An unread inbox could consume a video slot through the separate-inbox exception while the actual QQ send still required a break. With desktop questions off this produced zero posts in the new closed-inbox fixture. Delay that QQ-only reservation until the break and recheck both inside the queued edit. Keep the local silent-note behavior when the local destination is open.
+
+In [the seven-day QQ test](../../../test/friends-service.test.js), the two authorized workloads now each yield 28 explorations, four questions and three videos. With desktop questions disabled the control yields zero questions and seven videos. With no answers only the first two attempts survive. The first two tests in that group also exercise owner-only recall across restart and withdrawal while a reply is pending. A synthetic gateway acceptance is not evidence of phone receipt. For rebind, decay, quotes, single-use permission and lost acknowledgement see [QQ tests](../../../test/friends-qq.test.js).
+
 ## Checks and limits
 
 - `npm run test:tide -- --native --live` uses synthetic activity, the installed local model, an offscreen WKWebView and a separate Chrome process. Inspect the printed seconds, the card and its message origin. A successful navigation alone cannot establish playback.
