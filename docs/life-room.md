@@ -63,6 +63,8 @@ npm run test:life-room
 
 需要连同 QQ 与 Lobuddy 一起验证时，先在相邻的 `Lobuddy` 仓库构建 `npm run build:packages`，再在本仓库执行 `npm run test:life-room -- --journey`。可用 `LOBUDDY_RUNTIME_ROOT` 指向待验应用的 `Contents/Resources/app`。测试在临时目录使用真实本机套接字协议、模拟 QQ 和模型、合成时钟及内存卡。它从同一份起始记录回放三天，分别验证回来翻完、只翻一张、取消和回执丢失后离线取消。测试不接触私聊账号、真实额度或板端。
 
+已连接实机时，`node scripts/check-life-device.mjs` 通过本机 Bridge 单次只读核对唯一已配对 USB 设备和本机信箱的作息。睡着时两边应一致，探索和新约定入口应关闭。它检查生活协议、存档、解码和成品船号，输出运行时间、帧数、数量和状态，不打印愿望、信箱或设备标识。无须开启语音、QQ 或主动联系。一次通过只能确认当时的情况，不能代替连续观察或实屏触摸。两次读数之间如恰逢睡醒，先核对时间再判断。
+
 ## 设计依据
 
 [Generative Agents](https://arxiv.org/abs/2304.03442) 提供了把经历用于后续行动的设计参考，[HermitClaw](https://github.com/brendanhogan/hermitclaw) 展示了让角色在独立环境里积累活动的实验。这里复用原有的 M5GFX、设备协议、RTC 和 microSD，活动选择和作品生成在板端执行，节省网络与推理开销。代价是活动范围、文字和创作题材受固件限制。

@@ -20,7 +20,7 @@ function event(id, type, occurredAt, extra = {}) {
   };
 }
 
-function runRecorder(arguments_, { stopAfterMs = null } = {}) {
+function runRecorder(arguments_, { stopAfterSamples = null } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [
       "scripts/run-hardware-care-acceptance.mjs",
@@ -31,14 +31,17 @@ function runRecorder(arguments_, { stopAfterMs = null } = {}) {
     });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+      stdout += chunk;
+      // The recorder emits this marker after its atomic checkpoint rename.
+      if (stopAfterSamples !== null && stdout.includes(`样本=${stopAfterSamples} `)) {
+        stopAfterSamples = null;
+        child.kill("SIGINT");
+      }
+    });
     child.stderr.on("data", (chunk) => { stderr += chunk; });
     child.once("error", reject);
-    if (stopAfterMs !== null) {
-      const timer = setTimeout(() => child.kill("SIGINT"), stopAfterMs);
-      timer.unref();
-    }
-    child.once("exit", (code) => resolve({ code, stdout, stderr }));
+    child.once("close", (code) => resolve({ code, stdout, stderr }));
   });
 }
 
@@ -248,8 +251,9 @@ test("hardware acceptance CLI checkpoints and completes against a controlled Bri
     "--output",
     outputPath,
     "--trigger-observation",
-  ], { stopAfterMs: 1_300 });
+  ], { stopAfterSamples: 2 });
   assert.equal(firstRun.code, 1, firstRun.stderr || firstRun.stdout);
+  assert.match(firstRun.stdout, /收到停止信号/);
   const checkpoint = JSON.parse(await readFile(outputPath, "utf8"));
   assert.equal(checkpoint.report.passed, false);
   assert.ok(checkpoint.samples.length >= 2);

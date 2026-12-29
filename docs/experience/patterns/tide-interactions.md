@@ -66,6 +66,12 @@ A fresh message can still arrive out of order. A synthetic delayed opt-in with a
 
 A second failure appeared at the return from the model. Dropping the uptime field let a proposal through because a less-than comparison against a missing value is false. Require positive proof that uptime **and** committed generation have not gone backwards before writing. See “current activity wins” in [the service tests](../../../test/friends-service.test.js). Verify both the installed receiver and the board logic in isolation with [the three-day journey](../../../scripts/life-journey.mjs). The four branches used real socket and store code with a synthetic model, owner and SD card.
 
+### Private requests without text
+
+A platform receipt only attests to a send. It says nothing about who saw the message or whether inference succeeded. On 2026-12-29, the bound recipient confirmed the one authorized QQ message. Two separate synthetic private requests occupied two local slots. The local model gateway recorded HTTP 499 cancellation at 44,975 and 45,065 ms with no output. These times are consistent with the 45-second caller deadline. The upstream reason and billing remain unknown. No retry was authorized. Do not treat a request counter, manual one-message note or an empty reply as automatic recall.
+
+For a no-credit differential, run [the packaged peer check](../../../scripts/check-life-peer.mjs) with `--timeout`. It uses temporary credentials, the packaged coordinator and runtime, and a local-only streaming fixture. Compare a valid reply, unsupported evidence, a 503 and a never-responding stream. Require one request per message ID, the slow stream to close and the next new message to succeed. Inspect the next-day request after reopening with no short history. For ideas compare conflicting usable windows and the rolling counter independently of direct and meeting usage. These checks cover local propagation and recovery only. Keep any real request counts and results separate.
+
 ## Checks and limits
 
 - `npm run test:tide -- --native --live` uses synthetic activity, the installed local model, an offscreen WKWebView and a separate Chrome process. Inspect the printed seconds, the card and its message origin. A successful navigation alone cannot establish playback.

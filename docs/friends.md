@@ -79,13 +79,21 @@
 - `npm run qq -- unbind fish` 或 `npm run qq -- unbind buddy` 移除这台 Mac 上对应的绑定。要在平台侧撤销请在 QQ 处理。更换绑定前核对身份。停用不会撤回已经送达的消息和已发出的模型请求。
 - 本机 `~/.codex-desk/friends/` 保存绑定、去重摘要、分享偏好和鱼的片段。Lobuddy 自己的资料目录保存浊蒂的片段、共享用量和本机套接字授权。目录仅用户可访问，授权文件权限为 0600，未额外加密。QQ 私聊上下文只在 Bridge 内存，服务重启时丢弃。普通对话会发往已配置的 WorkBuddy。不要把敏感数据发送给机器人。
 
+## 只用本机复验
+
+`node scripts/check-life-peer.mjs` 使用已安装 Lobuddy 应用包里的推理运行时和服务代码。默认位置是 `/Applications/Lobuddy.app/Contents/Resources/app`，可以用 `LOBUDDY_RUNTIME_ROOT` 指定其他已核验的包目录。测试在临时目录创建合成身份、数据库和套接字，只向回环测试服务请求模拟的流式回复和额度，使用完就清理。覆盖重复投递、重启后跨日接话、无依据的候选、服务故障和独处构思的最低窗口。不会绑定 QQ、访问个人聊天、联网推理或操作 Tab5。
+
+加上 `--timeout` 会用约 45 秒等待一条故意无响应的模拟请求取消，检查下一条能照常回复。真实私聊若显示「没有收到回复，未自动重试」，说明本机没有拿到可用正文。本次请求可能已占额度。先核对用量和服务状态，避免连续重发。「陪伴设置」「你记得什么」和「你的打算」走本地处理，不占模型次数。
+
 ## 需要回退时
 
-停用联动优先用 `npm run friends -- off`，无需降级或还原旧数据。若要回退本次本机部署，备份位于 `~/Library/Application Support/CodexDeskBuddy-backups/friends-*/`。较早的一份在启用联动前创建，后一份已经包含两人第一次相遇。目录可能含个人资料和本机加密凭据，不要上传或提交。
+停用联动优先用 `npm run friends -- off`，无需降级或还原旧数据。早期联系人版本的备份位于 `~/Library/Application Support/CodexDeskBuddy-backups/friends-*/`。较早的一份在启用联动前创建，后一份已经包含两人第一次相遇。目录可能含个人资料和本机加密凭据，不要上传或提交。
+
+首版数字生活升级的备份在同级的 `digital-life-*/` 私有目录。先检查 `local.sha256`、`ready.sha256` 与 `flash.sha256`。应用和 Bridge 分别见 `Lobuddy.previous`、`Bridge`，切换前的在线快照是 `lobuddy-ready.sqlite` 与 `friends-ready.sqlite`。这些快照不包含手机侧记录和完整绑定目录。Tab5 主程序备份独立于 SD 卡上的[生活存档](life-room.md#作品与恢复)，不能只降程序就续用 LIF4。
 
 1. 暂停后台活动，正常退出 Lobuddy、停止 Bridge，先另存当前资料。保留当前 `friends/` 原目录和最新的用量记录。回退旧存档会丢失之后发生的事情，也可能让旧请求再次占用额度。
-2. 同一份备份内的 `Lobuddy.previous` 为旧应用包，`Bridge/app` 是已安装的服务代码，`bridge.plist` 是对应的原启动设置。先核对版本和清单再切换，同一时间只运行一份服务。两次部署都保留了原 Electron 外壳、私有 Node 和启动设置。
-3. 仅在资料不兼容时，离线用对应的 `lobuddy-profile/` 恢复完整资料，避免混用不同时间的 SQLite 主库和日志。后一次备份的 `friends.sqlite` 是鱼的独立快照，未备份 QQ 的绑定密钥。若必须恢复旧用量账本，先保持联动关闭，核实剩余额度和最近的真实请求。
+2. 早期联系人版本的同一份备份内，`Lobuddy.previous` 为旧应用包，`Bridge/app` 是已安装的服务代码，`bridge.plist` 是对应的原启动设置。先核对版本和清单再切换，同一时间只运行一份服务。两次部署都保留了原 Electron 外壳、私有 Node 和启动设置。
+3. 仅在资料不兼容且旧备份含 `lobuddy-profile/` 时，离线用该目录恢复完整资料，避免混用不同时间的 SQLite 主库和日志。后一次备份的 `friends.sqlite` 是鱼的独立快照，未备份 QQ 的绑定密钥。若必须恢复旧用量账本，先保持联动关闭，核实剩余额度和最近的真实请求。
 4. 启动前确认目录归属与权限。支持联动的版本可运行 `npm run friends -- status`，核对两人的在线状态、分享选择与用量。不要用重放旧事件的方式验收。
 
 QQ 使用 [腾讯开源 Node SDK](https://github.com/tencent-connect/qqbot-nodejs/blob/main/USAGE.md) 和[扫码流程](https://raw.githubusercontent.com/tencent-connect/qqbot-agent-sdk/main/src/qqbot_agent_sdk/onboard.py)，不接管个人号。表情来自 [Fluent Emoji](../src/server/friends/stickers/README.md)，QQ 中按图片发出。

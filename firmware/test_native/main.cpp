@@ -820,6 +820,47 @@ void testLifeGoals() {
   resume.tick(1000, {now}, false, false);
   expect(until(resume, now, [&]() { return resume.memory().past.boats == 4; }) &&
       resume.memory().past.boat()->source.palette != 2, "next awake period changes the method");
+  // Seed only the previous attempt count. The night picture must actually finish.
+  for (unsigned previous : {2U, 3U}) {
+    unsigned evening = start + 10 * 3600;
+    auto challenge = setup(false, false, evening);
+    auto& project = challenge.storage().growth.project;
+    expect(until(challenge, evening, [&]() { return project.step == Step::Paint; }),
+        "the same night needs a new color");
+    project.attempts = previous;
+    const auto result = previous == 2 ? Step::Shelved : Step::Dropped;
+    expect(until(challenge, evening, [&]() { return project.step == result; }) &&
+        project.attempts == previous + 1 && !project.outcome && challenge.memory().completed == 4,
+        "a repeated color can put a project aside or end it without credit");
+    auto held = challenge.memory();
+    held.seal();
+    expect(held.valid(), "shelving and dropping both survive validation");
+    for (bool fresh : {false, true}) {
+      unsigned morning = start + 86400;
+      World next;
+      next.storage() = held;
+      if (fresh) {
+        auto& m = next.storage();
+        Picture art{91, Motif::Whale, 1, 0, morning};
+        m.paintings[m.completed++ % kAlbum] = art;
+        m.journal.collect(art, date + 1);
+      }
+      next.begin({morning}, 42);
+      expect(until(next, morning, [&]() { return next.action() == Activity::Window; }) &&
+          until(next, morning, [&]() { return next.action() != Activity::Window; }),
+          "a new day reaches the first choice after looking outside");
+      const auto& choice = next.memory().growth.project;
+      if (result == Step::Shelved) {
+        expect(choice.attempts == 3 && !choice.outcome &&
+            (fresh ? choice.step == Step::Fold && choice.source == 91 : choice.step == Step::Shelved),
+            "only a suitable new picture can resume the shelved project on the next morning");
+      } else {
+        expect((choice.aim != Aim::Skies || choice.step == Step::Dropped) && !choice.outcome,
+            "a discarded plan does not automatically return with a new date or picture");
+      }
+    }
+  }
+
   Growth habits;
   for (int i = 0; i < 3; ++i) {
     habits.newDay(1);
@@ -850,6 +891,21 @@ void testLifeGoals() {
   LifeStore card;
   card.load(idea, true);
   card.checkpoint(idea, 1000, true);
+  auto distant = request;
+  distant.idea.experiment = Aim::None;
+  Memory wishOnly;
+  expect(idea.prepare(wishOnly, distant), "a dream need not come with an achievable experiment");
+  wishOnly.seal();
+  expect(wishOnly.valid(), "a dream without a next step survives a restart");
+  World waiting;
+  waiting.storage() = wishOnly;
+  waiting.begin({start}, 31);
+  unsigned morning = start;
+  const auto& wish = waiting.memory().growth;
+  expect(until(waiting, morning, [&]() { return waiting.memory().past.boats == 4; }) &&
+      wish.dream.title == distant.idea.title && !wish.dream.explored && !wish.dream.reconsidered &&
+      wish.project.why != Reason::Idea && !waiting.reconsider(Need::Compose),
+      "ordinary projects continue without granting a capability or claiming a distant dream");
   auto stale = request;
   stale.expected = 0;
   auto unsafe = request;
