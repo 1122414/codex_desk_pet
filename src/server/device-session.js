@@ -240,7 +240,8 @@ export class DeviceSession extends EventEmitter {
       if (
         this.role === "bridge" &&
         this.transport.kind === "usb" &&
-        this.state !== "confirming" &&
+        // An empty line resets the board's sequences. Only wake a silent port.
+        this.#receiveWindow.lastAccepted === 0 &&
         this.#usbHandshakeWakeAttempts < this.maxUsbHandshakeWakeAttempts
       ) {
         this.#usbHandshakeWakeAttempts += 1;
@@ -681,9 +682,10 @@ export class DeviceSession extends EventEmitter {
         return;
       }
       const bridgeNonce = this.nonceFactory();
-      // A BLE peer can restart every 10 s, clearing the outbox before retries
-      // expire. Keep one deadline until the encrypted ready ACK succeeds.
-      if (this.transport.kind !== "ble" || this.ready) this.#handshakeStartedAt = this.now();
+      // The board can retry every 10 s, clearing the outbox before retries expire.
+      // USB gets a full window on the first hello. BLE counts from attachment.
+      const keepDeadline = this.transport.kind === "ble" || (this.transport.kind === "usb" && this.#handshake !== null);
+      if (this.ready || !keepDeadline) this.#handshakeStartedAt = this.now();
       this.state = "handshaking";
       this.sessionId = null;
       this.#rejectDeliveryWaiters(new Error("Session restarted before device confirmation"));

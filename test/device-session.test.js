@@ -716,14 +716,14 @@ test("an idle unauthenticated transport is closed after the handshake deadline",
   assert.equal(transports.left.open, false);
 });
 
-function sendBleHello({ device, transports }, sequence) {
+function sendHello({ device, transports }, sequence) {
   transports.right.send(createEnvelope({
     sequence,
     type: "hello",
     payload: {
       deviceId: device.deviceId,
       deviceNonce: randomUUID(),
-      transport: "ble",
+      transport: transports.right.kind,
       deviceInfo: device.deviceInfo,
       deviceInfoHash: device.deviceInfoHash,
     },
@@ -742,7 +742,7 @@ test("fresh BLE hellos every ten seconds cannot keep an unanswered challenge ope
   });
   bridge.start({ autoTick: false });
   for (let sequence = 1; sequence <= 3; sequence += 1) {
-    sendBleHello(pair, sequence);
+    sendHello(pair, sequence);
     await waitFor(() => challenges.includes(sequence));
     assert.equal(bridge.pendingAcknowledgements, 1);
     assert.equal(bridge.ready, false);
@@ -766,7 +766,7 @@ test("BLE reauthentication after a healthy session gets its own bounded deadline
   await waitFor(() => bridge.ready);
   transports.left.dropNext(2);
   clock.value += 60_000;
-  sendBleHello(pair, 3);
+  sendHello(pair, 3);
   await waitFor(() => bridge.state === "handshaking");
   bridge.tick();
   assert.equal(transports.left.open, true);
@@ -794,7 +794,7 @@ test("a lost BLE ready followed by new hellos expires the gap without accepting 
   // The board restarts its handshake on the same connection, retaining both windows.
   for (const sequence of [3, 4]) {
     clock.value += 10_000;
-    sendBleHello(pair, sequence);
+    sendHello(pair, sequence);
     await waitFor(() => gaps.length === sequence - 2);
     assert.equal(gaps.at(-1).code, "RESYNC_REQUIRED");
     assert.equal(gaps.at(-1).expectedSequence, 2);
@@ -815,7 +815,7 @@ test("a credential lookup resolving after the BLE deadline cannot reopen the clo
   const { bridge, clock } = pair;
   t.after(() => bridge.close());
   bridge.start({ autoTick: false });
-  sendBleHello(pair, 1);
+  sendHello(pair, 1);
   await waitFor(() => !!finish);
   clock.value += bridge.handshakeTimeoutMs;
   bridge.tick();
@@ -845,6 +845,79 @@ test("an unauthenticated error is not answered with another error", async (t) =>
   }));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(replies, []);
+});
+
+test("a fresh USB hello cannot extend an unanswered handshake or reset the board's sequence window", async t => {
+  const pair = createSessions({ transportKind: "usb", sessionOptions: { retry: undefined } });
+  const { bridge, clock, transports } = pair;
+  t.after(() => bridge.close());
+  const reasons = closeReasons(bridge);
+  let wakes = 0, online = 0;
+  transports.left.wakeDevice = () => { wakes++; };
+  bridge.on("ready", () => { online++; });
+  bridge.start({ autoTick: false });
+  // The first hello can arrive late. The board retries after ten seconds on the same link.
+  clock.value += 9_000;
+  sendHello(pair, 1);
+  await waitFor(() => bridge.pendingAcknowledgements === 1);
+  const first = clock.value;
+  while (clock.value - first < 10_000) {
+    bridge.tick();
+    assert.equal(bridge.state, "handshaking");
+    clock.value += 250;
+  }
+  sendHello(pair, 2);
+  await new Promise(resolve => setImmediate(resolve));
+  bridge.tick();
+  assert.deepEqual(reasons, ["handshake-timeout"]);
+  assert.equal(wakes, 0);
+  assert.equal(online, 0);
+  assert.equal(bridge.pendingAcknowledgements, 0);
+});
+
+test("USB reauthentication gets a new deadline only after a ready session", async t => {
+  const pair = createSessions({ transportKind: "usb", sessionOptions: { snapshotProvider: null, retry: undefined } });
+  const { bridge, device, clock, transports } = pair;
+  t.after(() => { bridge.close(); device.close(); });
+  const reasons = closeReasons(bridge);
+  let online = 0;
+  bridge.on("ready", () => { online++; });
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.ready && device.ready);
+  clock.value += 60_000;
+  transports.left.dropNext(10);
+  sendHello(pair, 3);
+  await waitFor(() => bridge.state === "handshaking");
+  bridge.tick();
+  assert.equal(transports.left.open, true);
+  clock.value += bridge.handshakeTimeoutMs;
+  sendHello(pair, 4);
+  await new Promise(resolve => setImmediate(resolve));
+  bridge.tick();
+  assert.equal(online, 1);
+  assert.deepEqual(reasons, ["handshake-timeout"]);
+  assert.equal(device.state, "closed");
+});
+
+test("a silent USB port can still wake and authenticate before the recovery deadline", async t => {
+  const { bridge, device, clock, transports } = createSessions({ transportKind: "usb" });
+  t.after(() => { bridge.close(); device.close(); });
+  let wakes = 0;
+  transports.left.wakeDevice = () => {
+    wakes++;
+    device.start({ autoTick: false });
+  };
+  bridge.start({ autoTick: false });
+  clock.value += bridge.handshakeTimeoutMs;
+  bridge.tick();
+  assert.equal(bridge.ready, false);
+  await waitFor(() => bridge.ready && device.ready && !bridge.pendingAcknowledgements);
+  assert.equal(wakes, 1);
+  clock.value += bridge.handshakeTimeoutMs;
+  bridge.tick();
+  assert.equal(bridge.ready, true);
+  assert.equal(wakes, 1);
 });
 
 test("an idle USB bridge wakes once and then releases the stale transport", () => {
