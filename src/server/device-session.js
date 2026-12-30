@@ -158,7 +158,7 @@ export class DeviceSession extends EventEmitter {
             deviceId: this.deviceId,
             reason: error.code,
           });
-          this.close();
+          this.#close("authentication");
         }
       });
     };
@@ -230,8 +230,10 @@ export class DeviceSession extends EventEmitter {
     }
     if (failed.length) {
       this.state = "stale";
+      const type = failed.length === 1 ? failed[0].type : null;
+      const reason = ["snapshot", "command", "event", "ready"].includes(type) ? `ack-${type}` : "ack-other";
       this.emit("reliabilityFailure", failed);
-      this.close();
+      this.#close(reason);
       return;
     }
     if (!this.ready && now - this.#handshakeStartedAt >= this.handshakeTimeoutMs) {
@@ -248,13 +250,13 @@ export class DeviceSession extends EventEmitter {
       }
       this.state = "stale";
       this.emit("timeout", { phase: "handshake" });
-      this.close();
+      this.#close("handshake-timeout");
       return;
     }
     if (this.ready && now - this.lastReceivedAt >= this.connectionTimeoutMs) {
       this.state = "stale";
       this.emit("timeout", { phase: "connection" });
-      this.close();
+      this.#close("connection-timeout");
       return;
     }
     if (this.ready && now - this.lastSentAt >= this.heartbeatIntervalMs) {
@@ -381,6 +383,10 @@ export class DeviceSession extends EventEmitter {
   }
 
   close() {
+    this.#close("local");
+  }
+
+  #close(reason) {
     if (!this.#started) return;
     this.#started = false;
     if (this.#timer) clearInterval(this.#timer);
@@ -401,7 +407,7 @@ export class DeviceSession extends EventEmitter {
       closeError = error;
     }
     this.state = "closed";
-    this.emit("closed");
+    this.emit("closed", reason);
     if (closeError) this.emit("sessionError", closeError);
   }
 
@@ -418,7 +424,7 @@ export class DeviceSession extends EventEmitter {
         const error = new Error("Reliable send queue exceeded its limit");
         delivery?.reject(error);
         this.emit("sessionError", error);
-        this.close();
+        this.#close("queue-limit");
         return null;
       }
       const entry = { type, payload, delivery };
@@ -620,7 +626,7 @@ export class DeviceSession extends EventEmitter {
       case "error":
         if (envelope.payload.code === "RESYNC_REQUIRED" && this.role === "bridge" && this.ready) {
           this.emit("remoteError", envelope.payload);
-          this.close();
+          this.#close("peer-resync");
           return;
         }
         this.emit("remoteError", envelope.payload);
@@ -806,13 +812,13 @@ export class DeviceSession extends EventEmitter {
     this.transport.off("close", this.onTransportClose);
     this.transport.off("error", this.onTransportError);
     this.state = "closed";
-    this.emit("closed");
+    this.emit("closed", "transport-close");
   }
 
   #handleTransportFailure(error) {
     if (!this.#started) return;
     this.emit("sessionError", error);
-    this.close();
+    this.#close("transport-error");
   }
 
   #rejectDeliveryWaiters(error) {

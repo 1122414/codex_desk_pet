@@ -729,7 +729,7 @@ export class DeviceHub extends EventEmitter {
         this.emit("diagnostic", `Device media error (${transport.kind}): ${error.message}`);
       }
     });
-    session.on("closed", () => {
+    session.on("closed", (reason) => {
       this.#sessions.delete(session);
       this.#bleSnapshotSignatures.delete(session);
       for (const [commandId, pending] of this.#pendingCameraCommands) {
@@ -776,7 +776,7 @@ export class DeviceHub extends EventEmitter {
         this.emit("diagnostic", `Device voice cleanup failed: ${error.message}`);
       });
       this.visionAgent?.disconnect(session);
-      this.emit("deviceDisconnected", { deviceId: session.deviceId, transport: transport.kind });
+      this.emit("deviceDisconnected", { deviceId: session.deviceId, transport: transport.kind, reason });
     });
     session.on("sessionError", (error) => this.emit("diagnostic", error.message));
     session.start();

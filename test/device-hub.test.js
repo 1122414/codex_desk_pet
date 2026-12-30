@@ -1217,6 +1217,40 @@ test("unauthenticated Wi-Fi sessions cannot use the local pairing-code flow", as
   assert.equal(failure.reason, "pairing-not-allowed-on-this-transport");
 });
 
+test("a USB snapshot with no ACK leaves only a bounded cause on the disconnect event", async (t) => {
+  const secret = "2".repeat(64);
+  const hub = new DeviceHub({
+    store: new DeskStore(),
+    bridge: {},
+    catalog: { list: () => [] },
+    settings: {},
+    credentials: { load: async () => {}, getSecret: () => secret, touch: async () => {} },
+  });
+  await hub.start();
+  t.after(() => hub.close());
+  const disconnected = [];
+  hub.on("deviceDisconnected", (details) => disconnected.push(details));
+  const { left, right } = createMemoryTransportPair({ kind: "usb" });
+  const bridge = hub.attachTransport(left);
+  const device = new DeviceSession({ role: "device", transport: right, deviceId: "tab5-ack", secret });
+  t.after(() => device.close());
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.ready && device.ready && bridge.pendingAcknowledgements === 0);
+
+  const deviceClosed = [];
+  device.on("closed", (reason) => deviceClosed.push(reason));
+  right.dropNext(6);
+  bridge.sendSnapshot({ revision: 99, title: "private contents" });
+  const start = Date.now();
+  for (let elapsed = 250; elapsed <= 12_000; elapsed += 250) {
+    await new Promise((resolve) => setImmediate(resolve));
+    bridge.tick(start + elapsed);
+  }
+  assert.equal(bridge.state, "closed");
+  assert.deepEqual(disconnected, [{ deviceId: "tab5-ack", transport: "usb", reason: "ack-snapshot" }]);
+  assert.deepEqual(deviceClosed, ["transport-close"]);
+});
+
 test("a reconnecting device receives a fresh snapshot instead of stale offline state", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codex-desk-hub-reconnect-"));
   const credentials = new DeviceCredentialRepository(path.join(root, "devices.json"));
@@ -1242,7 +1276,10 @@ test("a reconnecting device receives a fresh snapshot instead of stale offline s
   });
   firstDevice.start();
   await waitFor(() => firstBridge.ready && firstDevice.ready);
+  const closed = [];
+  firstDevice.on("closed", (reason) => closed.push(reason));
   firstDevice.close();
+  assert.deepEqual(closed, ["local"]);
 
   store.setTelemetry({ batteryPercent: 41, transport: "wifi" });
   const secondLink = createMemoryTransportPair({ kind: "wifi" });

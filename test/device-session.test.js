@@ -11,6 +11,12 @@ import {
 
 const SECRET = "b".repeat(64);
 
+function closeReasons(session) {
+  const reasons = [];
+  session.on("closed", (reason) => reasons.push(reason));
+  return reasons;
+}
+
 async function waitFor(predicate, timeoutMs = 500) {
   const startedAt = Date.now();
   while (!predicate()) {
@@ -114,6 +120,7 @@ test("hello diagnostic counters are bounded and cannot expose arbitrary device f
 
 test("missing final handshake acknowledgement times out without an online event", async (t) => {
   const { bridge, device, transports, clock } = createSessions({ transportKind: "usb" });
+  const closed = closeReasons(bridge);
   t.after(() => { bridge.close(); device.close(); });
   let readyEvents = 0;
   let blocked = false;
@@ -131,6 +138,7 @@ test("missing final handshake acknowledgement times out without an online event"
   assert.equal(bridge.state, "closed");
   assert.equal(readyEvents, 0);
   assert.equal(bridge.pendingAcknowledgements, 0);
+  assert.deepEqual(closed, ["handshake-timeout"]);
 });
 
 test("device and bridge mutually authenticate before the encrypted initial snapshot", async (t) => {
@@ -288,6 +296,7 @@ test("BLE sends one reliable envelope at a time and waits for its slower acknowl
 
 test("an authenticated session rejects a plaintext downgrade and closes the link", async (t) => {
   const { bridge, device, transports } = createSessions();
+  const closed = closeReasons(bridge);
   t.after(() => {
     bridge.close();
     device.close();
@@ -317,6 +326,7 @@ test("an authenticated session rejects a plaintext downgrade and closes the link
   }));
   await waitFor(() => sessionError !== null && bridge.state === "closed");
   assert.equal(sessionError.code, "ENCRYPTION_REQUIRED");
+  assert.deepEqual(closed, ["authentication"]);
   assert.equal(transports.left.open, false);
 });
 
@@ -412,6 +422,7 @@ test("USB heartbeats do not confirm a stalled event or release queued work", asy
   };
   const received = [];
   const failures = [];
+  const closed = closeReasons(bridge);
   let lastHeartbeat = 0;
   device.on("event", ({ event }) => received.push(event));
   bridge.on("heartbeat", () => { lastHeartbeat = clock.value; });
@@ -435,6 +446,7 @@ test("USB heartbeats do not confirm a stalled event or release queued work", asy
   assert.ok(clock.value - lastHeartbeat < 1_500);
   assert.equal(bridge.state, "closed");
   assert.deepEqual(failures, ["event"]);
+  assert.deepEqual(closed, ["ack-event"]);
   assert.deepEqual(received, ["first"]);
   for (const result of await deliveries) {
     assert.equal(result.status, "rejected");
@@ -444,6 +456,7 @@ test("USB heartbeats do not confirm a stalled event or release queued work", asy
 
 test("a remote sequence gap closes the bridge transport for a clean reconnect", async (t) => {
   const { bridge, device, transports } = createSessions();
+  const closed = closeReasons(bridge);
   t.after(() => {
     bridge.close();
     device.close();
@@ -462,6 +475,7 @@ test("a remote sequence gap closes the bridge transport for a clean reconnect", 
   bridge.sendEvent({ event: "test.gap" });
   await waitFor(() => bridge.state === "closed");
 
+  assert.deepEqual(closed, ["peer-resync"]);
   assert.equal(device.state, "closed");
   assert.equal(transports.left.open, false);
   assert.equal(transports.right.open, false);
@@ -469,6 +483,7 @@ test("a remote sequence gap closes the bridge transport for a clean reconnect", 
 
 test("a transport error closes the session so its host can reconnect", async (t) => {
   const { bridge, device, transports } = createSessions();
+  const closed = closeReasons(bridge);
   t.after(() => {
     bridge.close();
     device.close();
@@ -483,6 +498,7 @@ test("a transport error closes the session so its host can reconnect", async (t)
 
   await waitFor(() => bridge.state === "closed" && device.state === "closed");
   assert.match(sessionError.message, /corrupt USB frame/);
+  assert.deepEqual(closed, ["transport-error"]);
   assert.equal(transports.left.open, false);
 });
 
@@ -589,6 +605,7 @@ test("an overflowing reliable queue closes only the unhealthy link", async (t) =
     transportKind: "usb",
     sessionOptions: { maxReliableInFlight: 1, maxQueuedReliable: 1 },
   });
+  const closed = closeReasons(bridge);
   t.after(() => {
     bridge.close();
     device.close();
@@ -605,6 +622,7 @@ test("an overflowing reliable queue closes only the unhealthy link", async (t) =
   assert.doesNotThrow(() => bridge.sendEvent({ event: "queue.overflow" }));
   assert.equal(bridge.state, "closed");
   assert.match(sessionError.message, /queue exceeded/);
+  assert.deepEqual(closed, ["queue-limit"]);
 });
 
 test("snapshots remain responsive while a large resource waits in the reliable queue", async (t) => {
@@ -664,6 +682,8 @@ test("tracked events wait for the device ACK and run before queued resource chun
 
 test("heartbeat timeout closes an authenticated session so its transport can reconnect", async (t) => {
   const { bridge, device, clock } = createSessions();
+  const timedOut = closeReasons(device);
+  const disconnected = closeReasons(bridge);
   t.after(() => {
     bridge.close();
     device.close();
@@ -675,6 +695,8 @@ test("heartbeat timeout closes an authenticated session so its transport can rec
   device.tick(clock.value);
   assert.equal(device.state, "closed");
   assert.equal(bridge.state, "closed");
+  assert.deepEqual(timedOut, ["connection-timeout"]);
+  assert.deepEqual(disconnected, ["transport-close"]);
 });
 
 test("an idle unauthenticated transport is closed after the handshake deadline", () => {

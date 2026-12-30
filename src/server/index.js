@@ -314,7 +314,7 @@ const handleDeviceDisconnected = (details) => {
     type: "device.disconnected",
     deviceId: details.deviceId,
     summary: `${details.transport} 已断开`,
-    data: { transport: details.transport },
+    data: { transport: details.transport, reason: details.reason },
   });
 };
 const handleCaptureRequested = (details) => {
