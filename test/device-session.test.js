@@ -396,6 +396,52 @@ test("a lost ACK retries without resync or duplicate execution", async (t) => {
   assert.equal(snapshots.length, 1);
 });
 
+test("USB heartbeats do not confirm a stalled event or release queued work", async (t) => {
+  const { bridge, device, transports, clock } = createSessions({
+    transportKind: "usb",
+    sessionOptions: { retry: undefined, heartbeatIntervalMs: 1_000 },
+  });
+  t.after(() => { bridge.close(); device.close(); });
+  bridge.start({ autoTick: false });
+  device.start({ autoTick: false });
+  await waitFor(() => bridge.ready && device.ready && bridge.pendingAcknowledgements === 0);
+
+  const send = transports.right.send.bind(transports.right);
+  transports.right.send = (message) => {
+    if (message.type !== "ack") send(message);
+  };
+  const received = [];
+  const failures = [];
+  let lastHeartbeat = 0;
+  device.on("event", ({ event }) => received.push(event));
+  bridge.on("heartbeat", () => { lastHeartbeat = clock.value; });
+  bridge.on("reliabilityFailure", (batch) => failures.push(...batch.map(({ type }) => type)));
+  const deliveries = Promise.allSettled([
+    bridge.sendEventTracked({ event: "first" }),
+    bridge.sendEventTracked({ event: "second" }),
+  ]);
+
+  const start = clock.value;
+  // Default USB retry deadlines are 250, 750, 1,750, 3,750 and 7,750 ms, then close at 11,750 ms.
+  while (clock.value - start < 11_750) {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(bridge.ready, true);
+    assert.equal(bridge.pendingAcknowledgements, 1);
+    assert.equal(bridge.queuedMessages, 1);
+    clock.value += 250;
+    device.tick();
+    bridge.tick();
+  }
+  assert.ok(clock.value - lastHeartbeat < 1_500);
+  assert.equal(bridge.state, "closed");
+  assert.deepEqual(failures, ["event"]);
+  assert.deepEqual(received, ["first"]);
+  for (const result of await deliveries) {
+    assert.equal(result.status, "rejected");
+    assert.match(result.reason.message, /closed before device confirmation/);
+  }
+});
+
 test("a remote sequence gap closes the bridge transport for a clean reconnect", async (t) => {
   const { bridge, device, transports } = createSessions();
   t.after(() => {
