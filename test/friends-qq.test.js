@@ -228,6 +228,84 @@ test("questions about QQ switches, deletion or a pending game are not commands",
   assert.equal(f.qq.owner.enabled("reserve"), false);
 });
 
+for (const [kind, messages] of [
+  ["someone else's activity", ["我姐姐在练钢琴", "最近我的室友在学钢琴", "妈妈告诉我她在学钢琴"]],
+  ["an unpunctuated question", ["你觉得我该学钢琴还是吉他", "你还记得我想学钢琴", "我该不该开始学钢琴", "我该学钢琴还是吉他"]],
+  ["a denial", ["我并没有开始学钢琴", "我从来没学过钢琴", "我还没学会钢琴"]],
+]) {
+  test("QQ cannot turn " + kind + " into a new personal milestone", async t => {
+    const seen = [];
+    const f = fixture(t, async input => {
+      seen.push(input.recall);
+      return { text: "听见了", candidate: { subject: "钢琴", evidence: input.text, salience: "milestone" } };
+    });
+    await f.msg("on", "开启记忆");
+    await f.msg("plan", "我想学钢琴，但还没开始");
+    assert.equal(seen[0].propose, true);
+    const original = structuredClone(f.qq.owner.items);
+    assert.equal(original[0].evidence, "我想学钢琴，但还没开始");
+    assert.equal(original[0].level, "recent");
+    f.advance(DAY);
+    for (const message of messages) await f.msg(message, message);
+    assert.deepEqual(seen.slice(1).map(r => r.propose), messages.map(() => false));
+    assert.deepEqual(f.sent.slice(-messages.length).map(s => s.text), messages.map(() => "听见了"));
+    assert.deepEqual(f.qq.owner.items, original);
+    f.close();
+    const reopened = fixture(t, async () => null, f.dir);
+    reopened.advance(DAY);
+    assert.deepEqual(reopened.qq.owner.items, original);
+  });
+}
+
+test("a clipped prefix of a long QQ message cannot change what the owner bought", async t => {
+  const rest = "今天刚刚收到快递，打开之后发现封面是深蓝色的，准备等到周末有空的时候再仔细看看里面的内容。今天的作业已经完成了。";
+  const f = fixture(t, async () => ({ text: "听到了", candidate: {
+    subject: "机器人", evidence: "我买了机器人", salience: "recent",
+  } }));
+  await f.msg("on", "开启记忆");
+  await f.msg("clipped", "我买了机器人说明书。" + rest);
+  assert.equal(f.sent.at(-1).text, "听到了");
+  assert.deepEqual(f.qq.owner.items, []);
+  await f.msg("whole", "我买了机器人。" + rest);
+  assert.deepEqual(f.qq.owner.items.map(m => m.evidence), ["我买了机器人"]);
+  assert.equal(f.qq.owner.items[0].closed, false);
+});
+
+test("only the owner's sentence about the proposed subject decides its progress", async t => {
+  const f = fixture(t, async input => ({ text: "好", candidate: {
+    subject: "机器人", evidence: input.text, salience: "recent",
+  } }));
+  await f.msg("on", "开启记忆");
+  await f.msg("first", "我想做机器人。今天的作业完成了。");
+  assert.equal(f.qq.owner.items[0].closed, false);
+  assert.equal(f.qq.owner.items[0].evidence, "我想做机器人");
+  await f.msg("second", "今天上了钢琴课。我终于让机器人走起来了！");
+  assert.equal(f.qq.owner.items[0].evidence, "我终于让机器人走起来了");
+  assert.equal(f.qq.owner.items[0].level, "deep");
+});
+
+test("an explicit denial of a prior statement cancels only its named QQ follow-up", async t => {
+  const f = fixture(t, async input => ({ text: "明白", candidate: {
+    subject: input.text.includes("机器人") ? "机器人" : "钢琴", evidence: input.text, salience: "recent",
+  } }));
+  await f.msg("on", "开启记忆");
+  await f.msg("greet", "开启问候");
+  await f.msg("robot", "我想做能弹钢琴的机器人");
+  await f.msg("piano", "我在学钢琴");
+  await f.msg("mismatch", "我从来没说过我已经学会钢琴");
+  assert.match(f.sent.at(-1).text, /没有改动/);
+  assert.equal(f.qq.owner.items.at(-1).evidence, "我在学钢琴");
+  f.advance(DAY);
+  const old = f.qq.greeting();
+  assert.match(old.text, /钢琴/);
+  await f.msg("correction", "我从来没说过我在学钢琴");
+  assert.deepEqual(f.qq.owner.items.map(m => m.subject), ["机器人"]);
+  assert.equal(f.qq.owner.items[0].evidence, "我想做能弹钢琴的机器人");
+  assert.equal(await f.qq.greet(old), false);
+  f.advance(DAY);
+  assert.match(f.qq.greeting().text, /机器人/);
+});
+
 test("old statements, quoted grants and even a new scan of the same bot cannot transfer consent", async t => {
   const log = [];
   const reply = async input => {

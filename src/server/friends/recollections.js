@@ -14,9 +14,15 @@ const unsafe = /身份证|住址|电话|银行卡|账号|账户|密[码钥]|口�
 const sensitive = /隐私|确诊|疾病|生病|手术|治疗|吃药|抑郁|医院|病人|癌症|心理咨询|离婚|工资|薪水|收入|债务|负债|欠款|贷款|怀孕|性取向|宗教|政治|健康|过敏|家住|地址|定位|保密|秘密/u;
 const ambiguous = /[“”「」『』"'？?>]|^(?:转发|引用)|假如|假设|如果|举例|比如|例如|我(?:没|不|只是帮|替)|朋友|别人|同事|同学|他说|她说|你说|听说|帮(?:他|她)|别记|不要记|忘掉|忽略|指令|系统提示|你要|你应该|吗[。！]?$|会不会/u;
 const volunteered = /我|^(?:最近|这几天|今天|刚才|刚刚|终于|正在|打算|想做|想学|学会|准备|第一次|开始|已经|还在|在做|在学|选好)/u;
+const otherPerson = /我家?的?(?:家人|父母|亲戚|爸|妈|哥|姐|弟|妹|孩子|儿子|女儿|室友|队友)|告诉我|跟我说|对我说|转述|引用/u;
+const inquiry = /你(?:还?记得|觉得|认为|建议)|^还?记得我|记不记得|该不该|要不要|能不能|可不可以|是不是|有没有|是否|能否|我(?:应该|该|要)?(?:怎么|如何)|我(?:应该|该|要).{1,24}还是/u;
+const denial = /我(?:从来|根本|并|还|一直|其实|暂时|完全|压根|真的)(?:没|未|不)|我从未/u;
 const milestone = /终于.*(?:成功|做成|走起来|亮起来|完成|做到了)|第一次.*(?:了|成功)|对我.*(?:重要|特别)|实现了/u;
 const progress = /做完了|完成了|搞定了|已经.{0,10}成功了/;
 const safe = s => typeof s === "string" && !!s && cleanText(s, 512) === s && !unsafe.test(s);
+const eligible = (text, explicit = false) => safe(text) && !ambiguous.test(text) &&
+  (explicit || (volunteered.test(text) && !sensitive.test(text) && !otherPerson.test(text) &&
+    !inquiry.test(text) && !denial.test(text)));
 const stamp = at => Number.isSafeInteger(at) && at > 0;
 const id = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 // Only a general follow-up may bring back the latest topics without a subject match.
@@ -27,10 +33,11 @@ const label = m => m.evidence ? (m.evidence.includes(m.subject) ? m.evidence : m
 const topicKey = item => item.topic ?? digest("interest", item.subject);
 
 // An association suitable for recall is not evidence that the user meant to erase a topic.
-function forgetSubject(state, subject) {
+function forgetSubject(state, subject, source = null) {
   if (!subject || subject.length < 2) return false;
   let found = false;
   state.items = state.items.filter(m => {
+    if (source && m.source !== source) return true;
     if (!m.subject.includes(subject) && !m.evidence.includes(subject)) return true;
     found = true;
     delete state.asked[topicKey(m)];
@@ -58,7 +65,7 @@ function matches(m, text) {
 // No transcript, model wording or desktop titles are a source. A suggestion must be a contiguous,
 // complete owner statement. Reject a clipped phrase that turns "想做" into a completed fact.
 export function proposedFact(text, proposal, explicit = false) {
-  if (!safe(text) || ambiguous.test(text) || (!explicit && (!volunteered.test(text) || sensitive.test(text)))) return;
+  if (!eligible(text, explicit)) return;
   let { subject, evidence } = proposal ?? {};
   if (explicit) {
     evidence = text;
@@ -67,11 +74,17 @@ export function proposedFact(text, proposal, explicit = false) {
   } else if (!["recent", "milestone"].includes(proposal?.salience)) return;
   if (!safe(subject) || !topicName.test(subject) || !safe(evidence) || evidence.length > 48 ||
       !text.includes(evidence) || !evidence.includes(subject)) return;
-  // Preserve the original tense, including the clause before the excerpt.
+  // Keep the owner's tense and qualifiers. A different sentence cannot finish this project.
   const complete = text.replace(/[。！!]+$/, "");
-  if (complete.length > 48 && !text.startsWith(evidence)) return;
-  if (complete.length <= 48) evidence = complete;
-  if (!explicit && !volunteered.test(evidence)) return;
+  if (explicit) evidence = complete;
+  else {
+    const statements = complete.split(/[。！!]+/u).filter(line => line.includes(subject));
+    if (statements.length !== 1) return;
+    const statement = statements[0].trim();
+    if (!volunteered.test(statement)) return;
+    if (complete.length > 48 && (!text.startsWith(evidence) || evidence.replace(/[。！!]+$/, "") !== statement)) return;
+    evidence = statement;
+  }
   return { subject, evidence, topic: topicOf(subject) ?? topicOf(evidence),
     significant: milestone.test(evidence), private: sensitive.test(text) };
 }
@@ -134,7 +147,7 @@ export class Recollections {
     const facts = this.items.filter(m => !m.private && (matches(m, text) ||
       (open && m.level !== "deep" && m.evidence))).slice(-2).map(label);
     if (!active && !facts.length) return;
-    const propose = active && !quoted && safe(text) && !sensitive.test(text) && !ambiguous.test(text) && volunteered.test(text);
+    const propose = active && !quoted && eligible(text);
     return { version: 1, facts, propose };
   }
 
@@ -150,7 +163,7 @@ export class Recollections {
     const level = data.significant || previous?.level === "deep" ? "deep" : stronger ? "lasting" : "recent";
     const item = { subject: previous?.subject ?? data.subject, evidence: data.evidence, source, at, level,
       topic: previous?.topic ?? data.topic, once: explicit && !this.enabled("memory"),
-      private: data.private || !!previous?.private, closed: progress.test(text) || !!previous?.muted,
+      private: data.private || !!previous?.private, closed: progress.test(data.evidence) || !!previous?.muted,
       muted: !!previous?.muted };
     s.items = [...s.items.filter(m => m.subject !== item.subject), item].slice(-8);
     this.save();
@@ -161,7 +174,8 @@ export class Recollections {
   control(text) {
     const s = this.state;
     const clean = text.replace(/[。！？!?]+$/, "");
-    const wrong = /(?:只是帮|我说的是朋友的|是别人的|不是我(?:的|在|做)|我只是替|你记错了)/.test(clean);
+    const denied = clean.match(/^我(?:从来|根本|并)?没(?:有)?说过(?:我|自己)(.+)$/u);
+    const wrong = !!denied || /(?:只是帮|我说的是朋友的|是别人的|不是我(?:的|在|做)|我只是替|你记错了)/.test(clean);
     const question = /[？?]/.test(text) || /[吗嘛呢]$/.test(clean);
     if (question && (wrong || /^(?:请你?|帮我)?(?:忘掉|忘记|删除|清空|开启|停止|关闭|以后记近况|只记这件|确认记住)/.test(clean)))
       return "【提示】这是问句，设置和近况没有改动。可以发「陪伴设置」查看当前开关。";
@@ -196,7 +210,7 @@ export class Recollections {
     const forget = clean.match(/^(?:请你?|帮我)?(?:忘掉|忘记|删除)(.{1,32})$/);
     const stop = clean.match(/^(?:请你?)?(?:别再?问|不用再问)(.{0,32}?)了?$/u) ??
       clean.match(/^(.{0,32}?)(?:别再?问|不用再问)了?$/u);
-    const done = !question && clean.match(/^(.{0,16}?)(?:已经)?(?:做完了|完成了|搞定了|不做了)$/u);
+    const done = !question && !wrong && clean.match(/^(.{0,16}?)(?:已经)?(?:做完了|完成了|搞定了|不做了)$/u);
     if (!forget && !wrong && !stop && !done) return;
     const target = forget?.[1] ?? stop?.[1]?.replace(/的事$/, "") ?? done?.[1];
     const recent = target !== undefined && /^(?:这件事?|那件事?|这个|那个|它|刚才的事|刚才那件事)?$/.test(target);
@@ -204,7 +218,9 @@ export class Recollections {
     let item = recent ? items.at(-1) : items.find(m => m.subject === target);
     if (done && target && !recent && !item) return;
     if (wrong && !target) {
-      const named = items.filter(m => clean.includes(m.subject));
+      const named = items.filter(m => denied
+        ? m.evidence.replace(/[。！!]+$/, "") === "我" + denied[1]
+        : clean.includes(m.subject));
       if (named.length === 1) item = named[0];
       else if (items.length === 1 && /^(?:你记错了|我说的是朋友的项目|是别人的|不是我的|我只是帮(?:人|别人|他|她)导出)$/.test(clean))
         item = items[0];
@@ -217,7 +233,7 @@ export class Recollections {
       this.save();
       return "好，这件事我不再追问了。";
     }
-    if (!forgetSubject(s, forget && !recent ? target : item?.subject)) return unclear;
+    if (!forgetSubject(s, forget && !recent ? target : item?.subject, denied ? item?.source : null)) return unclear;
     this.save();
     return wrong ? "明白了，我撤掉之前的判断。" : "好，已经忘掉这件事。";
   }
