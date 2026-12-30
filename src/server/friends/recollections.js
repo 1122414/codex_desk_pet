@@ -19,10 +19,30 @@ const progress = /做完了|完成了|搞定了|已经.{0,10}成功了/;
 const safe = s => typeof s === "string" && !!s && cleanText(s, 512) === s && !unsafe.test(s);
 const stamp = at => Number.isSafeInteger(at) && at > 0;
 const id = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
-const reference = /这件|那个|后来|还记得|之前|上次|最近在做什么|在忙什么/;
+// Only a general follow-up may bring back the latest topics without a subject match.
+const reference = /^(?:你?还?记得|上次|之前|最近|我最近|我在忙|后来|这件事|那个)/;
+const openQuestion = /^你?(?:还?记得)?我?(?:上次|之前|最近|后来)?我?(?:(?:正在|在|想要?|打算|准备)?(?:做|学|忙|练|说过?|提过?|聊过?)?(?:什么|啥)|这件事|那件事|那个)?(?:吗|呢)?[？?。]*$/;
 const label = m => m.evidence ? (m.evidence.includes(m.subject) ? m.evidence : m.subject + " · " + m.evidence) :
   (m.level === "deep" ? "你曾很在意的" : "你提过的") + m.subject;
 const topicKey = item => item.topic ?? digest("interest", item.subject);
+
+// An association suitable for recall is not evidence that the user meant to erase a topic.
+function forgetSubject(state, subject) {
+  if (!subject || subject.length < 2) return false;
+  let found = false;
+  state.items = state.items.filter(m => {
+    if (!m.subject.includes(subject) && !m.evidence.includes(subject)) return true;
+    found = true;
+    delete state.asked[topicKey(m)];
+    if (m.subject.includes(subject)) return false;
+    // Another subject may share the same sentence. Remove the excerpt without inventing a new one.
+    m.evidence = "";
+    m.topic = topicOf(m.subject);
+    m.closed = true;
+    return true;
+  });
+  return found;
+}
 
 function validMemory(m) {
   return m && safe(m.subject) && topicName.test(m.subject) && (m.evidence === "" ||
@@ -110,8 +130,9 @@ export class Recollections {
 
   recall(text, at, quoted) {
     const active = this.enabled("memory") && at >= this.state.flags.memory;
+    const open = reference.test(text) && openQuestion.test(text);
     const facts = this.items.filter(m => !m.private && (matches(m, text) ||
-      (reference.test(text) && m.level !== "deep" && m.evidence))).slice(-2).map(m => label(m));
+      (open && m.level !== "deep" && m.evidence))).slice(-2).map(label);
     if (!active && !facts.length) return;
     const propose = active && !quoted && safe(text) && !sensitive.test(text) && !ambiguous.test(text) && volunteered.test(text);
     return { version: 1, facts, propose };
@@ -121,9 +142,9 @@ export class Recollections {
     const data = proposedFact(text, proposal, explicit);
     if (!data || !id(source) || !stamp(at) || at > this.now() || (!explicit &&
         (!this.enabled("memory") || at < this.state.flags.memory))) return false;
-    this.prune();
+    const visible = this.items;
     const s = this.state;
-    const previous = s.items.findLast(m => m.subject === data.subject) ?? s.items.findLast(m => matches(m, text));
+    const previous = visible.findLast(m => m.subject === data.subject) ?? visible.findLast(m => matches(m, data.subject));
     if (previous && (at < previous.at || previous.source === source || previous.evidence === data.evidence)) return false;
     const stronger = previous && (previous.level === "lasting" || localDay(previous.at) !== localDay(at));
     const level = data.significant || previous?.level === "deep" ? "deep" : stronger ? "lasting" : "recent";
@@ -131,7 +152,7 @@ export class Recollections {
       topic: previous?.topic ?? data.topic, once: explicit && !this.enabled("memory"),
       private: data.private || !!previous?.private, closed: progress.test(text) || !!previous?.muted,
       muted: !!previous?.muted };
-    s.items = [...s.items.filter(m => m !== previous), item].slice(-8);
+    s.items = [...s.items.filter(m => m.subject !== item.subject), item].slice(-8);
     this.save();
     return true;
   }
@@ -140,6 +161,10 @@ export class Recollections {
   control(text) {
     const s = this.state;
     const clean = text.replace(/[。！？!?]+$/, "");
+    const wrong = /(?:只是帮|我说的是朋友的|是别人的|不是我(?:的|在|做)|我只是替|你记错了)/.test(clean);
+    const question = /[？?]/.test(text) || /[吗嘛呢]$/.test(clean);
+    if (question && (wrong || /^(?:请你?|帮我)?(?:忘掉|忘记|删除|清空|开启|停止|关闭|以后记近况|只记这件|确认记住)/.test(clean)))
+      return "【提示】这是问句，设置和近况没有改动。可以发「陪伴设置」查看当前开关。";
     const option = (clean === "以后记近况" ? "开启记忆" : clean).match(/^(开启|停止|关闭)(记忆|问候|桌面线索|留牌|独处构思)$/);
     if (option) {
       const name = settings[option[2]], on = option[1] === "开启";
@@ -169,22 +194,32 @@ export class Recollections {
       return last ? "这是你 " + localDay(last.at) + " 在这里告诉我的，记下的是「" + label(last) + "」。" : "我现在没有可核对的近况。";
     }
     const forget = clean.match(/^(?:请你?|帮我)?(?:忘掉|忘记|删除)(.{1,32})$/);
-    const wrong = /(?:只是帮|我说的是朋友的|是别人的|不是我(?:的|在|做)|我只是替|你记错了)/.test(clean);
-    const close = /^(?:这件事|这个|那个)?(?:已经)?(?:做完了|完成了|搞定了|不做了|别问了|不用再问了|别再问了)$/.test(clean);
-    if (!forget && !wrong && !close) return;
-    const named = forget?.[1];
-    const item = s.items.findLast(m => matches(m, named || clean) || (named && m.evidence.includes(named))) ??
-      (!named || /^(?:这件事?|这个|它|刚才的事|刚才那件事)$/.test(named) ? s.items.at(-1) : null);
-    if (!item) return "没有找到对应的近况，这次对话的上下文也清空了。";
-    if (close) {
-      item.closed = true;
-      item.muted = clean.includes("问");
-    } else {
-      s.items = s.items.filter(m => m !== item);
-      delete s.asked[topicKey(item)];
+    const stop = clean.match(/^(?:请你?)?(?:别再?问|不用再问)(.{0,32}?)了?$/u) ??
+      clean.match(/^(.{0,32}?)(?:别再?问|不用再问)了?$/u);
+    const done = !question && clean.match(/^(.{0,16}?)(?:已经)?(?:做完了|完成了|搞定了|不做了)$/u);
+    if (!forget && !wrong && !stop && !done) return;
+    const target = forget?.[1] ?? stop?.[1]?.replace(/的事$/, "") ?? done?.[1];
+    const recent = target !== undefined && /^(?:这件事?|那件事?|这个|那个|它|刚才的事|刚才那件事)?$/.test(target);
+    const items = this.items;
+    let item = recent ? items.at(-1) : items.find(m => m.subject === target);
+    if (done && target && !recent && !item) return;
+    if (wrong && !target) {
+      const named = items.filter(m => clean.includes(m.subject));
+      if (named.length === 1) item = named[0];
+      else if (items.length === 1 && /^(?:你记错了|我说的是朋友的项目|是别人的|不是我的|我只是帮(?:人|别人|他|她)导出)$/.test(clean))
+        item = items[0];
     }
+    const unclear = "没确定是哪一件，近况没有改动。可以发「你记得什么」核对，再点名告诉我。这次对话的上下文已清空。";
+    if (stop || done) {
+      if (!item) return unclear;
+      item.closed = true;
+      item.muted = item.muted || !!stop;
+      this.save();
+      return "好，这件事我不再追问了。";
+    }
+    if (!forgetSubject(s, forget && !recent ? target : item?.subject)) return unclear;
     this.save();
-    return close ? "好，这件事我不再追问了。" : wrong ? "明白了，我撤掉之前的判断。" : "好，已经忘掉这件事。";
+    return wrong ? "明白了，我撤掉之前的判断。" : "好，已经忘掉这件事。";
   }
 
   greeting(clue) {

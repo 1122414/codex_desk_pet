@@ -200,6 +200,34 @@ test("unlink during a pending reply drops the result and stops the gateway", asy
   assert.deepEqual(f.sent, []);
 });
 
+test("questions about QQ switches, deletion or a pending game are not commands", async t => {
+  const f = fixture(t, async input => ({ text: "听到了", candidate: {
+    subject: "钢琴", evidence: input.text, salience: "recent",
+  } }));
+  const actions = [];
+  f.qq.agreements = { handle: async ({ op }) => { actions.push(op); return "已核对"; } };
+  for (const label of ["记忆", "留牌", "问候", "独处构思", "桌面线索"]) {
+    await f.msg(label, "开启" + label + "？");
+    assert.match(f.sent.at(-1).text, /没有改动/);
+  }
+  assert.deepEqual(f.qq.owner.state.flags, {});
+  await f.msg("on", "开启记忆！");
+  await f.msg("topic", "我在练钢琴");
+  await f.msg("reserve", "开启留牌");
+  await f.msg("maybe", "关闭留牌?");
+  assert.deepEqual(actions, []);
+  assert.ok(f.qq.owner.enabled("reserve"));
+  await f.msg("unsure", "忘掉钢琴吗？");
+  await f.msg("all", "忘掉所有近况？");
+  await f.msg("confirm", "钢琴不是我在学？");
+  assert.equal(f.qq.owner.items.length, 1);
+  await f.msg("forget", "忘掉刚才的事");
+  assert.equal(f.qq.owner.items.length, 0);
+  await f.msg("off", "关闭留牌。");
+  assert.deepEqual(actions, ["release"]);
+  assert.equal(f.qq.owner.enabled("reserve"), false);
+});
+
 test("old statements, quoted grants and even a new scan of the same bot cannot transfer consent", async t => {
   const log = [];
   const reply = async input => {

@@ -178,7 +178,7 @@ export class QQChannel {
         "可以问「你记得什么」「你怎么知道的」，说「这件事别问了」「忘掉这件事」「停止记忆」。" +
         "发「开启留牌」再约下一局，或问「留牌进度」「你的打算」。" : ""));
     const control = memory?.control(text);
-    const releasing = memory && /^(?:关闭|停止)留牌[。！？!?]*$/u.test(text);
+    const releasing = memory && /^(?:关闭|停止)留牌[。！!]*$/u.test(text);
     const op = releasing ? "release" : memory && !control && agreementIntent(text);
     if (control || op === "release") interrupt();
     if (control && !(releasing && this.agreements)) return send(control);

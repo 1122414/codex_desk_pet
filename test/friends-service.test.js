@@ -557,6 +557,114 @@ test("authorized QQ memories survive unrelated turns and restart, corrections re
   assert.match(f.trace.sent.at(-1).text, /没有/);
 });
 
+test("a named QQ question or correction cannot pick up a different recent topic", async t => {
+  const f = await fixture(t);
+  const seen = recallPeer(f);
+  await f.startQQ();
+  await f.dm("开启记忆");
+  await f.dm("我想做机器人");
+  await f.dm("我在学钢琴");
+  f.trace.time += DAY;
+  await f.dm("还记得我在学钢琴吗？");
+  assert.deepEqual(seen.at(-1).turns, []);
+  assert.deepEqual(seen.at(-1).recall.facts, ["我在学钢琴"]);
+  await f.dm("还记得上次的吉他吗？");
+  assert.deepEqual(seen.at(-1).recall.facts, []);
+  await f.dm("你记错了，吉他不是我在学");
+  await f.dm("我说的是朋友的项目");
+  assert.deepEqual(f.friends.qq.owner.items.map(m => m.subject), ["机器人", "钢琴"]);
+  await f.dm("机器人不是我做的");
+  await f.dm("你记错了，吉他不是我在学");
+  assert.deepEqual(f.friends.qq.owner.items.map(m => m.subject), ["钢琴"]);
+  await f.dm("还记得我上次想做什么吗？");
+  assert.deepEqual(seen.at(-1).recall.facts, ["我在学钢琴"]);
+  assert.deepEqual(seen.at(-1).turns, []);
+});
+
+test("stopping questions or closing a named QQ topic is local and survives a restart", async t => {
+  const f = await fixture(t);
+  const seen = recallPeer(f);
+  await f.startQQ();
+  await f.dm("开启记忆");
+  await f.dm("开启问候");
+  await f.dm("我想做机器人");
+  await f.dm("我在学钢琴");
+  f.trace.time += DAY;
+  const lead = f.friends.qq.greeting();
+  assert.match(lead.text, /钢琴/);
+  await f.dm("这件事别再问");
+  assert.equal(await f.friends.qq.greet(lead), false);
+  f.trace.time += DAY;
+  assert.match(f.friends.qq.greeting().text, /机器人/);
+  await f.dm("机器人已经做完了");
+  await f.reload();
+  f.friends.qq.refresh();
+  f.trace.time += DAY;
+  assert.equal(f.friends.qq.greeting(), undefined);
+  assert.deepEqual(f.friends.qq.owner.items.map(m => [m.subject, m.closed, m.muted]),
+    [["机器人", true, false], ["钢琴", true, true]]);
+  await f.dm("别再问机器人了");
+  assert.equal(f.friends.qq.owner.items[0].muted, true);
+  assert.equal(seen.length, 2);
+});
+
+test("one explicit QQ note while paused cannot inherit an inactive topic or its importance", async t => {
+  const f = await fixture(t);
+  const seen = recallPeer(f);
+  await f.startQQ();
+  await f.dm("开启记忆");
+  await f.dm("我终于让机器人走起来了");
+  await f.dm("停止记忆");
+  await f.dm("只记这件：我在调试电机");
+  await f.dm("你记得什么");
+  assert.match(f.trace.sent.at(-1).text, /我在调试电机.*近况/);
+  assert.doesNotMatch(f.trace.sent.at(-1).text, /机器人|深刻印象/);
+  await f.reload();
+  f.friends.qq.refresh();
+  f.trace.time += DAY;
+  await f.dm("还记得机器人吗");
+  assert.equal(seen.at(-1).recall, undefined);
+  await f.dm("还记得我在调试电机吗");
+  assert.deepEqual(seen.at(-1).recall, { version: 1, facts: ["我在调试电机"], propose: false });
+  await f.dm("开启记忆");
+  assert.equal(f.friends.qq.owner.items[0].evidence, "我终于让机器人走起来了");
+});
+
+test("a new QQ subject stays separate and forgetting removes shared details after reopening", async t => {
+  const f = await fixture(t);
+  const seen = recallPeer(f);
+  await f.startQQ();
+  await f.dm("开启记忆");
+  await f.dm("我想做机器人");
+  await f.dm("我在练钢琴，想给机器人弹首歌");
+  assert.deepEqual(f.friends.qq.owner.items.map(m => m.subject), ["机器人", "钢琴"]);
+  await f.dm("忘掉机器人");
+  await f.reload();
+  f.friends.qq.refresh();
+  assert.doesNotMatch(JSON.stringify(f.friends.book.get("qq:fish:recollections")), /机器人/);
+  assert.deepEqual(f.friends.qq.owner.items.map(m => m.subject), ["钢琴"]);
+  await f.dm("还记得钢琴吗？");
+  assert.deepEqual(seen.at(-1).turns, []);
+  assert.deepEqual(seen.at(-1).recall.facts, ["你提过的钢琴"]);
+});
+
+test("forgetting a detail never deletes a different QQ topic or guesses from an association", async t => {
+  const f = await fixture(t);
+  recallPeer(f);
+  await f.startQQ();
+  await f.dm("开启记忆");
+  await f.dm("我在练钢琴，想给机器人弹首歌");
+  await f.dm("忘掉机器人");
+  await f.dm("你记得什么");
+  assert.match(f.trace.sent.at(-1).text, /钢琴/);
+  assert.doesNotMatch(f.trace.sent.at(-1).text, /机器人/);
+  await f.dm("我在做机器人");
+  await f.dm("忘掉电机");
+  assert.deepEqual(f.friends.qq.owner.items.map(m => m.subject), ["钢琴", "机器人"]);
+  await f.dm("机器人已经完成了？");
+  assert.equal(f.friends.qq.owner.items.at(-1).closed, false);
+});
+
 test("old peers, fabricated evidence, one-time consent, held messages and in-flight forgetting", async t => {
   const f = await fixture(t);
   await f.startQQ();
@@ -711,6 +819,24 @@ function pairedRoom(f) {
   };
   return { ops, last: () => trace.sent.at(-1).text };
 }
+
+test("a question about reserving or canceling cards cannot write to the room", async t => {
+  const f = await fixture(t);
+  const { ops } = pairedRoom(f);
+  await f.startQQ();
+  await f.dm("开启留牌");
+  await f.dm("留牌？");
+  assert.deepEqual(ops, []);
+  await f.dm("下次把最后一对留给我好吗？");
+  assert.deepEqual(ops.map(o => o.op), ["reserve"]);
+  await f.dm("取消留牌？");
+  await f.dm("关闭留牌？");
+  assert.deepEqual(ops.map(o => o.op), ["reserve"]);
+  await f.dm("留牌进度？");
+  await f.dm("取消留牌。");
+  assert.deepEqual(ops.map(o => o.op), ["reserve", "query", "query", "release"]);
+  assert.equal(f.trace.requests.length, 0);
+});
 
 test("only a fresh opt-in and matching committed receipt can promise a pair, then ask the original event", async t => {
   const f = await fixture(t);

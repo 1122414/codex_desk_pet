@@ -13,7 +13,10 @@ const capabilities = s => s?.lifeApi === 1 && Number.isInteger(s.lifeRevision) &
 
 export function agreementIntent(input) {
   const text = input.replace(/[\s，,。！!？?]/gu, "");
-  if (/^(?:取消留牌|不用等我了?|别等我了?|不用留了?|不用给我留了?|最后一对你自己翻吧?|不留牌了)$/.test(text)) return "release";
+  const question = /[？?]/.test(input);
+  if (question && text === "留牌") return "help";
+  if (/^(?:取消留牌|不用等我了?|别等我了?|不用留了?|不用给我留了?|最后一对你自己翻吧?|不留牌了)$/.test(text))
+    return question ? "help" : "release";
   if (/^(?:留牌进度|留好了吗|留牌了吗|最后一对(?:还在吗|留好了吗|还有吗)|你给我留牌了吗)$/.test(text)) return "query";
   if (/^(?:请|帮我)?(?:下次|下一局)?(?:翻贝壳时?)?(?:把)?(?:最后一对(?:贝壳)?留给我|给我留(?:下)?最后一对(?:贝壳)?|留牌)(?:吧|好吗|可以吗)?$/.test(text))
     return "reserve";
